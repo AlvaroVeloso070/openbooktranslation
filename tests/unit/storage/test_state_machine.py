@@ -1,14 +1,16 @@
 """The translation state machine (architecture §3), one transition at a time.
 
-Legal transitions:
+Legal transitions (``requeue`` is the user's retranslate action):
 
-| from \\ operation | mark_in_progress | save_translations | mark_failed | edit | reset_stale |
-|------------------|------------------|-------------------|-------------|------|-------------|
-| pending          | in_progress      | raise             | raise       | edited | unchanged |
-| in_progress      | raise            | done              | failed      | edited | pending   |
-| done             | raise            | raise             | raise       | edited | unchanged |
-| failed           | in_progress      | raise             | raise       | edited | unchanged |
-| edited           | raise            | skipped           | skipped     | edited | unchanged |
+| from        | mark_in_progress | save_translations | mark_failed | edit   | reset   | requeue |
+|-------------|------------------|-------------------|-------------|--------|---------|---------|
+| pending     | in_progress      | raise             | raise       | edited | -       | -       |
+| in_progress | raise            | done              | failed      | edited | pending | raise   |
+| done        | raise            | raise             | raise       | edited | -       | pending |
+| failed      | in_progress      | raise             | raise       | edited | -       | pending |
+| edited      | raise            | skipped           | skipped     | edited | -       | pending |
+
+(``reset`` is ``reset_stale_in_progress``; ``-``: left unchanged.)
 """
 
 from __future__ import annotations
@@ -222,6 +224,56 @@ async def test_reset_stale_in_progress_goes_back_to_pending(repo: Repository) ->
     assert await repo.reset_stale_in_progress() == 0
 
 
+# ---------------------------------------------------------------- requeue (user retranslate)
+
+
+@pytest.mark.parametrize("start", [S.DONE, S.FAILED, S.EDITED])
+async def test_requeue_moves_finished_blocks_back_to_pending(
+    repo: Repository, start: TranslationStatus
+) -> None:
+    await bring_to(repo, BLOCK, start)
+    before = await repo.get_translation(BLOCK)
+
+    assert await repo.requeue([BLOCK, BLOCK]) == [BLOCK]
+
+    record = await repo.get_translation(BLOCK)
+    assert record.status is S.PENDING
+    assert record.error is None
+    # The previous text and the attempt count stay until a new translation is saved.
+    assert (record.text, record.attempts) == (before.text, before.attempts)
+
+
+async def test_requeue_leaves_pending_blocks_alone(repo: Repository) -> None:
+    await bring_to(repo, BLOCK, S.DONE)
+    before = await repo.get_translation(OTHER)
+
+    assert await repo.requeue([OTHER, BLOCK]) == [BLOCK]
+    assert await repo.get_translation(OTHER) == before
+    assert await repo.requeue([]) == []
+
+
+async def test_requeue_is_illegal_for_blocks_in_progress(repo: Repository) -> None:
+    await bring_to(repo, OTHER, S.DONE)
+    await repo.mark_in_progress([BLOCK], await _job(repo))
+
+    with pytest.raises(InvalidTransition) as excinfo:
+        await repo.requeue([OTHER, BLOCK])
+
+    assert excinfo.value.offending == {BLOCK: S.IN_PROGRESS}
+    assert await status_of(repo, OTHER) is S.DONE  # atomic
+
+
+async def test_get_block_returns_the_block_with_its_state(repo: Repository) -> None:
+    await bring_to(repo, OTHER, S.DONE)
+
+    block = await repo.get_block(OTHER)
+
+    assert (block.id, block.document_idx, block.status) == (OTHER, 0, S.DONE)
+    assert block.translation == "translated"
+    assert block.spans
+    assert block.source == "Beta ⟦1⟧bold⟦/1⟧."
+
+
 # ---------------------------------------------------------------- unknown ids and no-ops
 
 
@@ -232,6 +284,8 @@ OPERATIONS: dict[str, Operation] = {
     "mark_failed": lambda repo, _job: repo.mark_failed(["nope"], "boom"),
     "edit_translation": lambda repo, _job: repo.edit_translation("nope", "x"),
     "get_translation": lambda repo, _job: repo.get_translation("nope"),
+    "get_block": lambda repo, _job: repo.get_block("nope"),
+    "requeue": lambda repo, _job: repo.requeue(["nope"]),
 }
 
 

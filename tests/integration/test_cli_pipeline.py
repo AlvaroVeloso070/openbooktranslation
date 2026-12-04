@@ -318,3 +318,22 @@ def test_export_reports_invalid_edits(data_dir: Path) -> None:
     result = obt(data_dir, "export", slug)
     assert result.exit_code == 0
     assert "1 translation(s) broke inline markup and kept the source" in result.stdout
+
+
+def test_translate_refuses_a_project_another_process_works_on(data_dir: Path, epub: Path) -> None:
+    """``obt serve`` (or another ``obt translate``) holds the project's lock while its job
+    runs: the CLI must not treat that job as a crash leftover."""
+    from openbooktranslation.storage.lock import ProjectLock
+    from openbooktranslation.storage.paths import ProjectPaths
+
+    assert obt(data_dir, "translate", str(epub), "--to", "pt-BR", "--engine", "fake").exit_code == 0
+    lock = ProjectPaths(data_dir, SLUG).lock
+
+    with ProjectLock(lock):
+        resumed = obt(data_dir, "translate", "--resume", SLUG)
+        deleted = obt(data_dir, "projects", "delete", SLUG, "--yes")
+
+    assert resumed.exit_code == 1
+    assert f"project {SLUG} is in use by another process" in resumed.stderr
+    assert deleted.exit_code == 1
+    assert project_dir(data_dir).is_dir()

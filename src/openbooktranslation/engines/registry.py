@@ -6,7 +6,7 @@ Factories import their engine module lazily, so listing engines (``obt doctor``,
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -122,3 +122,28 @@ def get_engine_info(engine_id: str) -> EngineInfo:
 def create_engine(engine_id: str, **options: Any) -> Engine:
     """Build an engine by id, passing ``options`` to its constructor."""
     return get_engine_info(engine_id).create(**options)
+
+
+class EngineRegistry:
+    """A set of engines, injectable where the built-in registry would be used (the server).
+
+    The default holds every built-in engine; tests pass their own :class:`EngineInfo` list.
+    """
+
+    def __init__(self, engines: Iterable[EngineInfo] | None = None) -> None:
+        infos = list_engines() if engines is None else list(engines)
+        self._engines = {info.id: info for info in infos}
+
+    def list(self) -> list[EngineInfo]:
+        """Every engine, in display order."""
+        return list(self._engines.values())
+
+    def get(self, engine_id: str) -> EngineInfo:
+        """Metadata for ``engine_id``; raises :class:`UnknownEngineError`."""
+        try:
+            return self._engines[engine_id]
+        except KeyError:
+            raise UnknownEngineError(engine_id, list(self._engines)) from None
+
+    def create(self, engine_id: str, **options: Any) -> Engine:
+        return self.get(engine_id).create(**options)

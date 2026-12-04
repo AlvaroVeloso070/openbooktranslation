@@ -1,0 +1,166 @@
+"""``--engine-override fake`` and the ``OBT_FAKE_ENGINE_SCRIPT`` test hook."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from openbooktranslation.engines.base import BlockIn, TranslationRequest
+from openbooktranslation.engines.errors import (
+    AuthRequired,
+    ContentRefused,
+    EngineUnavailable,
+    InvalidOutput,
+    RateLimited,
+)
+from openbooktranslation.pipeline.config import PipelineConfig
+from openbooktranslation.server import ServerOptions, create_app
+from openbooktranslation.server.fake_script import (
+    FAKE_SCRIPT_ENV,
+    FakeEngineFactory,
+    FakeFailure,
+    FakeScript,
+    FakeScriptError,
+    override_factory,
+)
+from openbooktranslation.settings import Settings
+from openbooktranslation.storage.project import ProjectStore
+
+from .conftest import SAMPLE_MD, client_for
+
+CONFIG = PipelineConfig(target_language="pt-BR")
+
+
+def request(block_id: str = "b1") -> TranslationRequest:
+    return TranslationRequest(system="s", blocks=[BlockIn(id=block_id, text="Hello")], model="m")
+
+
+async def test_without_a_script_the_fake_engine_prefixes_the_target() -> None:
+    engine = FakeEngineFactory()(CONFIG)
+
+    result = await engine.translate(request())
+
+    assert result.translations == {"b1": "[pt-BR] Hello"}
+
+
+async def test_scripted_failures_fire_once_across_engines() -> None:
+    script = FakeScript(
+        failures=[FakeFailure(call=2, error="rate_limited", retry_after=30, message="limit")]
+    )
+    factory = FakeEngineFactory(script)
+
+    first = factory(CONFIG)
+    await first.translate(request())
+    with pytest.raises(RateLimited) as excinfo:
+        await first.translate(request())
+    # A new engine (a resumed job) shares the call counter: no second failure.
+    second = factory(CONFIG)
+    result = await second.translate(request())
+
+    assert excinfo.value.retry_after == 30
+    assert excinfo.value.message == "limit"
+    assert result.translations == {"b1": "[pt-BR] Hello"}
+    assert factory.calls == 3
+
+
+@pytest.mark.parametrize(
+    ("kind", "error"),
+    [
+        ("rate_limited", RateLimited),
+        ("auth_required", AuthRequired),
+        ("unavailable", EngineUnavailable),
+        ("refused", ContentRefused),
+        ("invalid_output", InvalidOutput),
+    ],
+)
+async def test_every_failure_kind_maps_to_its_engine_error(
+    kind: str, error: type[Exception]
+) -> None:
+    script = FakeScript.model_validate({"failures": [{"call": 1, "error": kind}]})
+    engine = FakeEngineFactory(script)(CONFIG)
+
+    with pytest.raises(error):
+        await engine.translate(request())
+
+
+async def test_the_script_options_apply() -> None:
+    script = FakeScript(mode="identity", prefix="ignored ")
+    assert (await FakeEngineFactory(script)(CONFIG).translate(request())).translations == {
+        "b1": "Hello"
+    }
+    custom = FakeScript(prefix=">> ")
+    assert (await FakeEngineFactory(custom)(CONFIG).translate(request())).translations == {
+        "b1": ">> Hello"
+    }
+
+
+def test_the_override_reads_the_script_file(tmp_path: Path) -> None:
+    path = tmp_path / "script.json"
+    path.write_text(json.dumps({"latency": 0.5, "failures": []}), encoding="utf-8")
+
+    factory = override_factory("fake", {FAKE_SCRIPT_ENV: str(path)})
+
+    assert factory is not None
+    assert factory.script.latency == 0.5
+    assert override_factory(None) is None
+    assert override_factory("fake", {}) is not None
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["not json", json.dumps({"mode": "scripted"}), json.dumps({"failures": [{"call": 0}]})],
+)
+def test_a_bad_script_is_refused(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "script.json"
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(FakeScriptError, match=FAKE_SCRIPT_ENV):
+        override_factory("fake", {FAKE_SCRIPT_ENV: str(path)})
+
+
+def test_a_missing_script_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(FakeScriptError, match="cannot read"):
+        override_factory("fake", {FAKE_SCRIPT_ENV: str(tmp_path / "missing.json")})
+
+
+def test_only_fake_can_be_forced() -> None:
+    with pytest.raises(FakeScriptError, match="only accepts fake"):
+        override_factory("anthropic-api", {})
+
+
+async def test_the_override_replaces_the_configured_engine(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project configured for claude-subscription still runs on the fake engine, and a
+    scripted rate limit pauses the job (what the E06 e2e suite relies on)."""
+    script = tmp_path / "script.json"
+    script.write_text(
+        json.dumps({"failures": [{"call": 2, "error": "rate_limited", "retry_after": 60}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(FAKE_SCRIPT_ENV, str(script))
+    source = tmp_path / "book.md"
+    source.write_text(SAMPLE_MD, encoding="utf-8")
+    project = await ProjectStore(data_dir).create_project(source, "pt-BR")
+    assert project.load_pipeline().engine.id == "claude-subscription"
+    app = create_app(
+        Settings(data_dir=data_dir),
+        options=ServerOptions(static_dir=None, engine_override="fake"),
+    )
+    manager = app.state.obt.manager
+
+    async with client_for(app) as client:
+        job = (await client.post(f"/api/projects/{project.slug}/jobs")).json()
+        await manager.wait(project)
+        paused = (await client.get(f"/api/projects/{project.slug}/jobs/{job['id']}")).json()
+        await client.post(f"/api/projects/{project.slug}/jobs/{job['id']}/resume")
+        await manager.wait(project)
+        done = (await client.get(f"/api/projects/{project.slug}/jobs/{job['id']}")).json()
+        page = (await client.get(f"/api/projects/{project.slug}/documents/1/blocks")).json()
+
+    assert (paused["status"], paused["reason"]) == ("paused", "rate_limited")
+    assert done["status"] == "completed"
+    assert page["items"][1]["translation"] == "[pt-BR] Delta paragraph."
+    await manager.shutdown()

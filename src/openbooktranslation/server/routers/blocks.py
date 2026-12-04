@@ -1,0 +1,96 @@
+"""Blocks: paginated listing, manual edits and single-block retranslation."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Query
+
+from openbooktranslation.placeholders import validate
+from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorResponse
+from openbooktranslation.server.schemas import (
+    BlockEditIn,
+    BlockOut,
+    BlockPage,
+    JobOut,
+    RetranslateIn,
+    RetranslateOut,
+)
+from openbooktranslation.server.state import ProjectDep, StateDep
+from openbooktranslation.storage.repository import TranslationStatus
+
+router = APIRouter(tags=["blocks"], responses=ERROR_RESPONSES)
+
+MAX_PAGE = 500
+
+
+@router.get("/projects/{slug}/documents/{idx}/blocks")
+async def list_blocks(
+    project: ProjectDep,
+    idx: int,
+    status: TranslationStatus | None = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 100,
+) -> BlockPage:
+    """The blocks of one document in reading order, optionally filtered by status."""
+    progress = await project.repo.progress()
+    counts = next((doc.counts for doc in progress.documents if doc.idx == idx), None)
+    if counts is None:
+        raise ApiError(404, "document_not_found", f"no document {idx} in {project.slug}")
+    total = counts.total if status is None else counts.count(status)
+    blocks = await project.repo.blocks(idx, status, offset, limit)
+    return BlockPage(
+        items=[BlockOut.of(block) for block in blocks], total=total, offset=offset, limit=limit
+    )
+
+
+@router.get("/projects/{slug}/blocks/{block_id}")
+async def get_block(project: ProjectDep, block_id: str) -> BlockOut:
+    """One block with its translation state."""
+    return BlockOut.of(await project.repo.get_block(block_id))
+
+
+@router.patch("/projects/{slug}/blocks/{block_id}")
+async def edit_block(project: ProjectDep, block_id: str, body: BlockEditIn) -> BlockOut:
+    """Save a manual translation (status ``edited``; the pipeline never overwrites it).
+
+    The text must keep the source's placeholders (422 ``invalid_placeholders`` lists the
+    problems otherwise).
+    """
+    block = await project.repo.get_block(block_id)
+    problems = validate(body.text, block.spans)
+    if problems:
+        message = "; ".join(problem.message for problem in problems)
+        raise ApiError(422, "invalid_placeholders", message, problems=problems)
+    await project.repo.edit_translation(block_id, body.text)
+    return BlockOut.of(await project.repo.get_block(block_id))
+
+
+@router.post(
+    "/projects/{slug}/blocks/{block_id}/retranslate",
+    responses={
+        429: {"model": ErrorResponse, "description": "The engine is rate limited"},
+        502: {"model": ErrorResponse, "description": "The engine failed to translate it"},
+        503: {"model": ErrorResponse, "description": "The engine needs a sign-in"},
+        504: {"model": ErrorResponse, "description": "Timed out"},
+    },
+)
+async def retranslate_block(
+    project: ProjectDep,
+    block_id: str,
+    state: StateDep,
+    body: Annotated[RetranslateIn | None, Body()] = None,
+) -> RetranslateOut:
+    """Translate one block again, now, and return the result (one-chunk job, with a timeout).
+
+    409 while a job runs, and for an ``edited`` block unless ``force`` is true.
+    """
+    request = body or RetranslateIn()
+    outcome = await state.manager.retranslate(
+        project, [block_id], force=request.force, timeout=state.options.retranslate_timeout
+    )
+    if outcome.failed:
+        message = outcome.error or "the engine could not translate the block"
+        raise ApiError(502, "translation_failed", message)
+    block = await project.repo.get_block(block_id)
+    return RetranslateOut(block=BlockOut.of(block), job=JobOut.of(outcome.job))

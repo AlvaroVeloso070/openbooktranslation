@@ -45,3 +45,13 @@ class ProjectNotFoundError(StorageError, LookupError):
     def __init__(self, slug: str) -> None:
         self.slug = slug
         super().__init__(f"project not found: {slug}")
+
+
+class ProjectLockedError(StorageError):
+    """Another process (or another job manager) is working on this project right now."""
+
+    def __init__(self, slug: str, pid: int | None = None) -> None:
+        self.slug = slug
+        self.pid = pid
+        holder = "another process" if pid is None else f"another process (pid {pid})"
+        super().__init__(f"project {slug} is in use by {holder}; try again when it is done")

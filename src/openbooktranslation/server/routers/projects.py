@@ -1,0 +1,238 @@
+"""Projects: list, import (upload), details, delete, documents and the source file."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Annotated, BinaryIO
+
+from fastapi import APIRouter, Form, UploadFile
+from fastapi.responses import FileResponse, Response
+
+from openbooktranslation.pipeline.config import AUTO_LANGUAGE, is_language_tag, valid_output_formats
+from openbooktranslation.pipeline.jobs import JobManager
+from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorResponse, FieldError
+from openbooktranslation.server.schemas import (
+    DocumentOut,
+    EngineRef,
+    JobOut,
+    ProjectOut,
+    ProjectSummaryOut,
+)
+from openbooktranslation.server.state import ProjectDep, StateDep
+from openbooktranslation.storage.errors import ProjectLockedError
+from openbooktranslation.storage.project import DEFAULT_PRESET, Project
+from openbooktranslation.storage.repository import ProjectInfo, StatusCounts
+
+router = APIRouter(tags=["projects"], responses=ERROR_RESPONSES)
+
+BOOK_SUFFIXES = {".epub": "epub", ".txt": "txt", ".md": "md", ".markdown": "md"}
+MEDIA_TYPES = {
+    "epub": "application/epub+zip",
+    "md": "text/markdown; charset=utf-8",
+    "txt": "text/plain; charset=utf-8",
+}
+_ZIP_MAGIC = b"PK\x03\x04"
+# Formats that are clearly not plain text, even when they hold no NUL byte early on.
+_BINARY_MAGIC = (b"%PDF", _ZIP_MAGIC, b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"\xd0\xcf\x11\xe0")
+_HEAD_BYTES = 8192
+_COPY_CHUNK = 1024 * 1024
+_UNSAFE_NAME = re.compile(r"[^\w.\- ]+")
+
+
+async def project_summary(project: Project, info: ProjectInfo) -> ProjectSummaryOut:
+    progress = await project.repo.progress()
+    return _summary(info, progress.overall, await _latest_job(project))
+
+
+def _summary(info: ProjectInfo, progress: StatusCounts, latest: JobOut | None) -> ProjectSummaryOut:
+    return ProjectSummaryOut(
+        slug=info.slug,
+        title=info.title,
+        authors=info.authors,
+        source_format=info.source_format,
+        original_filename=info.original_filename,
+        source_language=info.source_language,
+        target_language=info.target_language,
+        created_at=info.created_at,
+        updated_at=info.updated_at,
+        progress=progress,
+        latest_job=latest,
+    )
+
+
+async def _latest_job(project: Project) -> JobOut | None:
+    job = await project.repo.latest_job()
+    return None if job is None else JobOut.of(job)
+
+
+async def project_details(project: Project) -> ProjectOut:
+    repo = project.repo
+    info = await repo.project_info()
+    progress = await repo.progress()
+    counts = {doc.idx: doc.counts for doc in progress.documents}
+    config = project.load_pipeline()
+    summary = _summary(info, progress.overall, await _latest_job(project))
+    return ProjectOut(
+        **summary.model_dump(),
+        book_language=info.book_language,
+        engine=EngineRef(id=config.engine.id, model=config.engine.model),
+        output_formats=list(valid_output_formats(info.source_format)),
+        documents=[
+            DocumentOut(
+                idx=doc.idx,
+                href=doc.href,
+                title=doc.title,
+                blocks=doc.blocks,
+                progress=counts.get(doc.idx, StatusCounts()),
+            )
+            for doc in await repo.documents()
+        ],
+        usage=await repo.usage_summary(),
+    )
+
+
+@router.get("/projects")
+async def list_projects(state: StateDep) -> list[ProjectSummaryOut]:
+    """Every project with its progress and latest job, most recently updated first."""
+    result: list[ProjectSummaryOut] = []
+    for summary in await state.store.list_projects():
+        project = await state.store.open_project(summary.info.slug)
+        await state.manager.ensure_recovered(project)
+        result.append(await project_summary(project, summary.info))
+    return result
+
+
+@router.post(
+    "/projects",
+    status_code=201,
+    responses={
+        413: {"model": ErrorResponse, "description": "File too large"},
+        415: {"model": ErrorResponse, "description": "Not a supported book file"},
+    },
+)
+async def import_project(
+    state: StateDep,
+    file: UploadFile,
+    target_language: Annotated[str, Form()],
+    preset: Annotated[str, Form()] = DEFAULT_PRESET,
+    source_language: Annotated[str | None, Form()] = None,
+    title: Annotated[str | None, Form()] = None,
+) -> ProjectOut:
+    """Import a book (``.epub``, ``.txt``, ``.md``) as a new project."""
+    fields: list[FieldError] = []
+    if not is_language_tag(target_language):
+        fields.append(_language_error("target_language", target_language))
+    source = None if source_language in (None, "", AUTO_LANGUAGE) else source_language
+    if source is not None and not is_language_tag(source):
+        fields.append(_language_error("source_language", source))
+    if fields:
+        raise ApiError(422, "validation_error", fields[0].message, fields=fields)
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in BOOK_SUFFIXES:
+        raise ApiError(
+            415, "unsupported_media_type", "only .epub, .txt and .md books can be imported"
+        )
+
+    uploads = state.settings.data_dir / "tmp"
+    limit = state.options.max_upload_bytes or state.settings.max_upload_mb * 1024 * 1024
+    folder = await asyncio.to_thread(_make_upload_dir, uploads)
+    try:
+        path = folder / _safe_filename(file.filename or "", suffix)
+        await asyncio.to_thread(_save_upload, file.file, path, BOOK_SUFFIXES[suffix], limit)
+        project = await state.store.create_project(
+            path,
+            target_language,
+            preset,
+            title=title.strip() if title and title.strip() else None,
+            source_language=source,
+        )
+    finally:
+        await asyncio.to_thread(shutil.rmtree, folder, True)
+    return await project_details(project)
+
+
+def _language_error(field: str, value: str) -> FieldError:
+    return FieldError(path=field, message=f"not a language tag: {value!r}", type="value_error")
+
+
+def _make_upload_dir(root: Path) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix="upload-", dir=root))
+
+
+def _safe_filename(name: str, suffix: str) -> str:
+    """The upload's base name, without directories or odd characters (it is stored as the
+    project's ``original_filename``)."""
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    stem = _UNSAFE_NAME.sub("_", base[: -len(suffix)] if suffix else base).strip(" .")
+    return f"{stem[:120] or 'book'}{suffix}"
+
+
+def check_magic(head: bytes, kind: str) -> bool:
+    """Whether the first bytes of a file fit the format its extension claims."""
+    if kind == "epub":
+        return head.startswith(_ZIP_MAGIC)
+    return b"\x00" not in head and not head.startswith(_BINARY_MAGIC)
+
+
+def _save_upload(source: BinaryIO, path: Path, kind: str, limit: int) -> None:
+    source.seek(0)
+    head = source.read(_HEAD_BYTES)
+    if not check_magic(head, kind):
+        raise ApiError(415, "unsupported_media_type", f"the file does not look like a .{kind} book")
+    size = 0
+    with path.open("wb") as out:
+        chunk = head
+        while chunk:
+            size += len(chunk)
+            if size > limit:
+                raise ApiError(413, "too_large", "the book file is too large")
+            out.write(chunk)
+            chunk = source.read(_COPY_CHUNK)
+
+
+@router.get("/projects/{slug}")
+async def get_project(project: ProjectDep) -> ProjectOut:
+    """Project details: metadata, progress per document, latest job, token usage."""
+    return await project_details(project)
+
+
+@router.delete("/projects/{slug}", status_code=204)
+async def delete_project(slug: str, state: StateDep) -> Response:
+    """Delete a project and all its files. 409 while a job runs on it."""
+    project = await state.store.open_project(slug)
+    _check_idle(state.manager, project)
+    await state.store.delete_project(slug)
+    return Response(status_code=204)
+
+
+def _check_idle(manager: JobManager, project: Project) -> None:
+    if manager.is_running(project):
+        raise ProjectLockedError(project.slug)
+
+
+@router.get("/projects/{slug}/documents")
+async def list_documents(project: ProjectDep) -> list[DocumentOut]:
+    """The book's documents (chapters) with per-document progress."""
+    return (await project_details(project)).documents
+
+
+@router.get(
+    "/projects/{slug}/source",
+    response_class=FileResponse,
+    responses={200: {"content": {media: {} for media in MEDIA_TYPES.values()}}},
+)
+async def get_source(project: ProjectDep) -> FileResponse:
+    """The original book file (for the preview)."""
+    info = await project.repo.project_info()
+    path = await asyncio.to_thread(lambda: project.paths.source)
+    return FileResponse(
+        path,
+        media_type=MEDIA_TYPES.get(info.source_format, "application/octet-stream"),
+        filename=info.original_filename,
+        content_disposition_type="inline",
+    )

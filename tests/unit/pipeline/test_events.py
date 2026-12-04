@@ -150,3 +150,38 @@ def test_default_clock_is_utc() -> None:
     event = EventBus().publish("job.started", project="p")
     assert event.at.tzinfo is UTC
     assert event.droppable is False
+
+
+def test_without_history_nothing_can_be_replayed() -> None:
+    events = EventBus()
+    events.publish("job.started", project="p", job_id=1)
+
+    assert events.since(0) == ([], False)
+
+
+def test_the_history_replays_events_after_a_seq() -> None:
+    events = EventBus(history_size=10)
+    first = events.publish("job.started", project="p", job_id=1)
+    events.publish("job.started", project="q", job_id=1)
+    events.publish("job.progress", project="p", job_id=2)
+    third = events.publish("job.progress", project="p", job_id=1)
+
+    replay, complete = events.since(first.seq, project="p", job_id=1)
+
+    assert complete
+    assert replay == [third]
+    assert len(events.since(0)[0]) == 4
+    assert events.since(third.seq) == ([], True)
+
+
+def test_the_history_is_a_bounded_ring_buffer() -> None:
+    events = EventBus(history_size=2)
+    published = [events.publish("job.progress", project="p", job_id=1) for _ in range(5)]
+
+    replay, complete = events.since(published[0].seq)
+
+    assert replay == published[-2:]
+    assert not complete  # events 2 and 3 were evicted
+    assert events.since(published[2].seq) == (published[-2:], True)
+    with pytest.raises(ValueError, match="history_size"):
+        EventBus(history_size=-1)

@@ -14,6 +14,12 @@ A job translates every block in its scope that is ``pending`` or ``failed``; ``d
   ``in_progress`` are reset to ``pending`` and jobs left ``running`` become ``interrupted``.
   If the job's task is cancelled outright (process shutdown), nothing is cleaned up: the next
   manager's recovery handles it, exactly as after a crash.
+- **Project lock**: a manager holds the project's lock file (``storage/lock.py``) while a job
+  runs and while it recovers or changes the project's jobs, so another process (``obt serve``
+  next to ``obt translate``) gets :class:`ProjectLockedError` instead of "recovering" a live
+  job.
+- **Retranslate**: :meth:`JobManager.retranslate` runs a one-chunk job over a few blocks and
+  waits for it (with a timeout); it never pauses (a rate limit fails it).
 
 The job row's ``config`` column holds a :class:`JobSpec`: the pipeline configuration the job
 started with and its scope (document indexes, or ``None`` for the whole book).
@@ -23,7 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -34,11 +40,20 @@ from pydantic import BaseModel, ConfigDict
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import AuthRequired, RateLimited
 from openbooktranslation.engines.registry import create_engine
+from openbooktranslation.pipeline.chunker import Chunk
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.events import EventBus, EventType
 from openbooktranslation.pipeline.runner import PipelineRunner, progress_counts, progress_data
+from openbooktranslation.pipeline.stages.translate import TranslateStage
+from openbooktranslation.storage.errors import ProjectLockedError
+from openbooktranslation.storage.lock import ProjectLock
 from openbooktranslation.storage.project import Project
-from openbooktranslation.storage.repository import JobRecord, JobStatus
+from openbooktranslation.storage.repository import (
+    BlockRecord,
+    JobRecord,
+    JobStatus,
+    TranslationStatus,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +86,25 @@ class JobNotRunning(JobError):
         self.slug = slug
 
 
+class BlockEditedError(JobError):
+    """Retranslating would discard a manual edit and ``force`` was not given."""
+
+    def __init__(self, block_ids: list[str]) -> None:
+        super().__init__(
+            f"block(s) {', '.join(block_ids)} have a manual edit; retranslate with force to"
+            " replace it"
+        )
+        self.block_ids = block_ids
+
+
+class RetranslateTimeout(JobError):
+    """A retranslation took longer than its timeout; the job was stopped and marked failed."""
+
+    def __init__(self, timeout: float) -> None:
+        super().__init__(f"the retranslation did not finish within {timeout:g} s")
+        self.timeout = timeout
+
+
 class JobSpec(BaseModel):
     """What a job runs: stored as JSON in the job row's ``config`` column."""
 
@@ -79,6 +113,20 @@ class JobSpec(BaseModel):
     pipeline: PipelineConfig
     scope: list[int] | None = None
     """Document indexes to translate; ``None`` for the whole book."""
+    blocks: list[str] | None = None
+    """For a retranslation job: the blocks it translates (``scope`` then names their
+    documents)."""
+
+
+@dataclass(frozen=True)
+class RetranslateOutcome:
+    """What :meth:`JobManager.retranslate` did."""
+
+    job: JobRecord
+    done: list[str]
+    failed: list[str]
+    error: str | None = None
+    """The engine error that failed the blocks, if any."""
 
 
 @dataclass(frozen=True)
@@ -112,10 +160,12 @@ class JobHandle:
     project: Project
     job_id: int
     scope: list[int] | None
-    task: asyncio.Task[JobRecord] | None = None
+    task: asyncio.Task[Any] | None = None
     stop: Literal["pause", "cancel"] | None = None
     timer: asyncio.Task[None] | None = None
     engine: Engine | None = field(default=None, repr=False)
+    lock: ProjectLock | None = field(default=None, repr=False)
+    """Held from the start of the job until its task ends."""
 
     @property
     def running(self) -> bool:
@@ -155,8 +205,29 @@ class JobManager:
 
     async def recover(self, project: Project) -> RecoveryReport:
         """Crash recovery for ``project``: ``in_progress`` → ``pending``, ``running`` jobs →
-        ``interrupted``. Must not be called while this manager runs a job of the project."""
+        ``interrupted``. Must not be called while this manager runs a job of the project.
+
+        Raises :class:`ProjectLockedError` when another process holds the project's lock.
+        """
         self._check_not_running(project)
+        with self._lock(project):
+            return await self._recover(project)
+
+    async def ensure_recovered(self, project: Project) -> bool:
+        """Run :meth:`recover` once per project (the first time it is needed).
+
+        Returns ``False``, without waiting, when another process holds the project's lock (its
+        running job is live, not a crash leftover); read-only callers can go on.
+        """
+        if project.paths.root in self._recovered or self.is_running(project):
+            return True
+        try:
+            await self.recover(project)
+        except ProjectLockedError:
+            return False
+        return True
+
+    async def _recover(self, project: Project) -> RecoveryReport:
         reset = await project.repo.reset_stale_in_progress()
         interrupted = await project.repo.interrupt_running_jobs()
         self._recovered.add(project.paths.root)
@@ -170,8 +241,9 @@ class JobManager:
         return RecoveryReport(reset_blocks=reset, interrupted_jobs=interrupted)
 
     async def _ensure_recovered(self, project: Project) -> None:
+        """Recover if needed; the caller holds the project's lock."""
         if project.paths.root not in self._recovered:
-            await self.recover(project)
+            await self._recover(project)
 
     # ------------------------------------------------------------ control
 
@@ -180,18 +252,25 @@ class JobManager:
 
         Raises :class:`JobAlreadyRunning` if the project has a running job.
         """
-        await self._ensure_recovered(project)
         self._check_not_running(project)
-        config = project.load_pipeline()
-        engine = self._engine_factory(config)
-        scope_list = None if scope is None else sorted(set(scope))
-        self._cancel_timer(project)
-        job = await project.repo.create_job(JobSpec(pipeline=config, scope=scope_list))
-        handle = JobHandle(project=project, job_id=job.id, scope=scope_list, engine=engine)
-        self._handles[project.paths.root] = handle
-        counts = await progress_counts(
-            project.repo, None if scope_list is None else set(scope_list)
+        lock = self._lock(project)
+        try:
+            await self._ensure_recovered(project)
+            config = project.load_pipeline()
+            engine = self._engine_factory(config)
+            scope_list = None if scope is None else sorted(set(scope))
+            self._cancel_timer(project)
+            job = await project.repo.create_job(JobSpec(pipeline=config, scope=scope_list))
+            counts = await progress_counts(
+                project.repo, None if scope_list is None else set(scope_list)
+            )
+        except BaseException:
+            lock.release()
+            raise
+        handle = JobHandle(
+            project=project, job_id=job.id, scope=scope_list, engine=engine, lock=lock
         )
+        self._handles[project.paths.root] = handle
         self._publish(
             handle,
             "job.started",
@@ -209,17 +288,23 @@ class JobManager:
         Either way, the job continues with the blocks that are pending or failed, using the
         current ``pipeline.yaml`` (so a fix such as another engine applies).
         """
-        await self._ensure_recovered(project)
         self._check_not_running(project)
-        latest = await project.repo.latest_job()
-        if latest is None or latest.status is not JobStatus.PAUSED:
-            return await self.start(project)
-        config = project.load_pipeline()
-        engine = self._engine_factory(config)
-        self._cancel_timer(project)
-        scope = _stored_scope(latest)
-        job = await project.repo.update_job_status(latest.id, JobStatus.RUNNING)
-        handle = JobHandle(project=project, job_id=job.id, scope=scope, engine=engine)
+        lock = self._lock(project)
+        try:
+            await self._ensure_recovered(project)
+            latest = await project.repo.latest_job()
+            if latest is None or latest.status is not JobStatus.PAUSED:
+                lock.release()
+                return await self.start(project)
+            config = project.load_pipeline()
+            engine = self._engine_factory(config)
+            self._cancel_timer(project)
+            scope = _stored_scope(latest)
+            job = await project.repo.update_job_status(latest.id, JobStatus.RUNNING)
+        except BaseException:
+            lock.release()
+            raise
+        handle = JobHandle(project=project, job_id=job.id, scope=scope, engine=engine, lock=lock)
         self._handles[project.paths.root] = handle
         self._publish(handle, "job.resumed", engine=config.engine.id, model=config.engine.model)
         handle.task = asyncio.create_task(self._run(handle, config, engine))
@@ -240,13 +325,14 @@ class JobManager:
         if handle is not None and handle.running:
             handle.stop = "cancel"
             return None
-        await self._ensure_recovered(project)
-        latest = await project.repo.latest_job()
-        if latest is None or latest.status is not JobStatus.PAUSED:
-            raise JobNotRunning(project.slug)
-        self._cancel_timer(project)
-        record = await project.repo.update_job_status(latest.id, JobStatus.CANCELLED)
-        counts = await progress_counts(project.repo, _set(_stored_scope(latest)))
+        with self._lock(project):
+            await self._ensure_recovered(project)
+            latest = await project.repo.latest_job()
+            if latest is None or latest.status is not JobStatus.PAUSED:
+                raise JobNotRunning(project.slug)
+            self._cancel_timer(project)
+            record = await project.repo.update_job_status(latest.id, JobStatus.CANCELLED)
+            counts = await progress_counts(project.repo, _set(_stored_scope(latest)))
         self.bus.publish(
             "job.cancelled", project=project.slug, job_id=latest.id, **progress_data(counts)
         )
@@ -257,8 +343,125 @@ class JobManager:
         returns the final row, or the latest job when nothing is running."""
         handle = self.handle(project)
         if handle is not None and handle.task is not None:
-            return await asyncio.shield(handle.task)
+            result = await asyncio.shield(handle.task)
+            return result.job if isinstance(result, RetranslateOutcome) else result
         return await project.repo.latest_job()
+
+    async def retranslate(
+        self,
+        project: Project,
+        block_ids: Sequence[str],
+        *,
+        force: bool = False,
+        timeout: float | None = None,  # noqa: ASYNC109 - a timed-out job needs cleanup
+    ) -> RetranslateOutcome:
+        """Translate ``block_ids`` again as one chunk, in a job of their own, and wait for it.
+
+        The blocks are requeued (``done``/``failed``/``edited`` → ``pending``) and sent in one
+        request with the current ``pipeline.yaml``. Edited blocks need ``force=True``
+        (otherwise :class:`BlockEditedError`). Raises :class:`JobAlreadyRunning` if a job runs.
+
+        Engine errors that would pause a normal job (:class:`RateLimited`,
+        :class:`AuthRequired`) fail this job instead, put the blocks back to ``pending`` and
+        are re-raised. Other engine errors mark the blocks ``failed`` (see
+        :attr:`RetranslateOutcome.error`). After ``timeout`` seconds the job is stopped,
+        marked ``failed`` and :class:`RetranslateTimeout` is raised.
+        """
+        ids = list(dict.fromkeys(block_ids))
+        if not ids:
+            raise ValueError("retranslate needs at least one block id")
+        self._check_not_running(project)
+        repo = project.repo
+        lock = self._lock(project)
+        try:
+            await self._ensure_recovered(project)
+            current = [await repo.get_block(block_id) for block_id in ids]
+            edited = [b.id for b in current if b.status is TranslationStatus.EDITED]
+            if edited and not force:
+                raise BlockEditedError(edited)
+            config = project.load_pipeline()
+            engine = self._engine_factory(config)
+            self._cancel_timer(project)
+            await repo.requeue(ids)
+            blocks = [await repo.get_block(block_id) for block_id in ids]
+            scope = sorted({block.document_idx for block in blocks})
+            job = await repo.create_job(JobSpec(pipeline=config, scope=scope, blocks=ids))
+        except BaseException:
+            lock.release()
+            raise
+        handle = JobHandle(project=project, job_id=job.id, scope=scope, engine=engine, lock=lock)
+        self._handles[project.paths.root] = handle
+        task = asyncio.create_task(self._retranslate(handle, config, engine, blocks))
+        handle.task = task
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), timeout)
+        except TimeoutError:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await repo.reset_stale_in_progress()
+            error = RetranslateTimeout(timeout or 0.0)
+            await repo.update_job_status(job.id, JobStatus.FAILED, reason=str(error))
+            counts = await progress_counts(repo, set(scope))
+            self._publish(handle, "job.failed", error=str(error), **progress_data(counts))
+            raise error from None
+
+    async def _retranslate(
+        self,
+        handle: JobHandle,
+        config: PipelineConfig,
+        engine: Engine,
+        blocks: list[BlockRecord],
+    ) -> RetranslateOutcome:
+        project = handle.project
+        repo = project.repo
+        scope = _set(handle.scope)
+
+        def emit(type: EventType, data: dict[str, Any]) -> None:
+            self._publish(handle, type, **data)
+
+        try:
+            counts = await progress_counts(repo, scope)
+            self._publish(
+                handle,
+                "job.started",
+                engine=config.engine.id,
+                model=config.engine.model,
+                scope=handle.scope,
+                blocks=[block.id for block in blocks],
+                **progress_data(counts),
+            )
+            stage = TranslateStage(
+                repo=repo,
+                engine=engine,
+                config=config,
+                glossary=project.load_glossary(),
+                job_id=handle.job_id,
+                emit=emit,
+            )
+            try:
+                outcome = await stage.run_chunk(Chunk(tuple(blocks)))
+            except Exception as exc:
+                if not isinstance(exc, RateLimited | AuthRequired):
+                    logger.exception(
+                        "retranslation job %d of %s failed", handle.job_id, project.slug
+                    )
+                await repo.reset_stale_in_progress()
+                reason = f"{type(exc).__name__}: {exc}"[:_MAX_REASON_CHARS]
+                await repo.update_job_status(handle.job_id, JobStatus.FAILED, reason=reason)
+                counts = await progress_counts(repo, scope)
+                self._publish(handle, "job.failed", error=reason, **progress_data(counts))
+                raise
+            error = None
+            if outcome.failed:
+                error = (await repo.get_block(outcome.failed[0])).error
+            record = await repo.update_job_status(handle.job_id, JobStatus.COMPLETED)
+            counts = await progress_counts(repo, scope)
+            self._publish(handle, "job.completed", **progress_data(counts))
+            return RetranslateOutcome(
+                job=record, done=outcome.done, failed=outcome.failed, error=error
+            )
+        finally:
+            _release(handle)
 
     async def shutdown(self) -> None:
         """Stop every task at once (like a crash: the next start recovers the projects)."""
@@ -272,6 +475,10 @@ class JobManager:
         self._handles.clear()
 
     # ------------------------------------------------------------ internals
+
+    def _lock(self, project: Project) -> ProjectLock:
+        """Take the project's lock (raises :class:`ProjectLockedError` if it is taken)."""
+        return ProjectLock(project.paths.lock, project.slug).acquire()
 
     def _check_not_running(self, project: Project) -> None:
         handle = self.handle(project)
@@ -295,6 +502,14 @@ class JobManager:
         self.bus.publish(type, project=handle.project.slug, job_id=handle.job_id, **data)
 
     async def _run(self, handle: JobHandle, config: PipelineConfig, engine: Engine) -> JobRecord:
+        try:
+            return await self._run_job(handle, config, engine)
+        finally:
+            _release(handle)
+
+    async def _run_job(
+        self, handle: JobHandle, config: PipelineConfig, engine: Engine
+    ) -> JobRecord:
         project = handle.project
         repo = project.repo
         scope = _set(handle.scope)
@@ -382,6 +597,12 @@ class JobManager:
             await self.resume(handle.project)
         except Exception:
             logger.exception("auto-resume of %s failed", handle.project.slug)
+
+
+def _release(handle: JobHandle) -> None:
+    lock, handle.lock = handle.lock, None
+    if lock is not None:
+        lock.release()
 
 
 def _set(scope: list[int] | None) -> set[int] | None:

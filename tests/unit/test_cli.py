@@ -6,14 +6,13 @@ import pytest
 from typer.testing import CliRunner
 
 from openbooktranslation import cli
-from openbooktranslation.cli import NOT_IMPLEMENTED_MESSAGE, app
+from openbooktranslation.cli import app
 from openbooktranslation.engines.base import EngineHealth, HealthStatus
 from openbooktranslation.engines.fake import FakeEngine
 
 runner = CliRunner()
 
 COMMANDS = ("version", "doctor", "translate", "projects", "export", "serve")
-STUBS = ("serve",)
 
 HEALTH = {
     "claude-subscription": EngineHealth(
@@ -57,23 +56,6 @@ def test_no_arguments_shows_help() -> None:
 
     for command in COMMANDS:
         assert command in result.output
-
-
-@pytest.mark.parametrize("command", STUBS)
-def test_stub_exits_with_code_2_and_message(command: str) -> None:
-    result = runner.invoke(app, [command])
-
-    assert result.exit_code == 2
-    assert NOT_IMPLEMENTED_MESSAGE == "not implemented yet (see docs/epics)"
-    assert NOT_IMPLEMENTED_MESSAGE in result.stderr
-
-
-@pytest.mark.parametrize("command", STUBS)
-def test_stub_accepts_planned_arguments(command: str) -> None:
-    result = runner.invoke(app, [command, "book.epub", "--to", "pt-BR"])
-
-    assert result.exit_code == 2
-    assert NOT_IMPLEMENTED_MESSAGE in result.stderr
 
 
 def test_doctor_reports_claude_found(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

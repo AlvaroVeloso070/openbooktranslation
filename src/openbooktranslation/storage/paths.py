@@ -8,6 +8,7 @@
       pipeline.yaml
       glossary.yaml
       output/
+      .lock                 # held while a job runs (storage/lock.py)
 
 A slug is ASCII, lowercase and hyphenated (``[a-z0-9]+(-[a-z0-9]+)*``, at most
 :data:`SLUG_MAX_LENGTH` characters). :class:`ProjectPaths` refuses anything else, so a slug can
@@ -27,6 +28,7 @@ DB_FILENAME = "project.sqlite"
 PIPELINE_FILENAME = "pipeline.yaml"
 GLOSSARY_FILENAME = "glossary.yaml"
 OUTPUT_DIRNAME = "output"
+LOCK_FILENAME = ".lock"
 SOURCE_STEM = "source"
 
 SLUG_MAX_LENGTH = 64
@@ -151,6 +153,11 @@ class ProjectPaths:
     @property
     def output_dir(self) -> Path:
         return self.root / OUTPUT_DIRNAME
+
+    @property
+    def lock(self) -> Path:
+        """The lock file held while a job runs (see :mod:`openbooktranslation.storage.lock`)."""
+        return self.root / LOCK_FILENAME
 
     @property
     def source(self) -> Path:

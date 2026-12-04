@@ -9,7 +9,8 @@ Resolution order for every field (highest first):
    ``127.0.0.1``, port ``0`` = pick a free port)
 
 ``default_engine`` comes from ``settings.yaml`` only: the engine of new projects when
-``obt translate`` gets no ``--engine`` (otherwise the preset's engine is used).
+``obt translate`` gets no ``--engine`` (otherwise the preset's engine is used). So does
+``max_upload_mb``, the largest book the web UI accepts (default 200 MB).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 APP_NAME = "openbooktranslation"
 SETTINGS_FILENAME = "settings.yaml"
 DEFAULT_HOST = "127.0.0.1"
+DEFAULT_MAX_UPLOAD_MB = 200
 
 ENV_DATA_DIR = "OBT_DATA_DIR"
 ENV_LOG_LEVEL = "OBT_LOG_LEVEL"
@@ -56,6 +58,8 @@ class FileSettings(BaseModel):
     port: int | None = Field(default=None, ge=0, le=65535)
     default_engine: str | None = None
     """Engine id for new projects (``claude-subscription``, ``anthropic-api``, ``fake``)."""
+    max_upload_mb: int | None = Field(default=None, ge=1)
+    """The largest book file the web UI accepts, in MB."""
 
 
 class Settings(BaseModel):
@@ -68,6 +72,7 @@ class Settings(BaseModel):
     host: str = DEFAULT_HOST
     port: int = Field(default=0, ge=0, le=65535)
     default_engine: str | None = None
+    max_upload_mb: int = Field(default=DEFAULT_MAX_UPLOAD_MB, ge=1)
 
     @property
     def settings_file(self) -> Path:
@@ -129,6 +134,8 @@ def load_settings(
         "data_dir": resolved_dir,
         "default_engine": file_settings.default_engine,
     }
+    if file_settings.max_upload_mb is not None:
+        values["max_upload_mb"] = file_settings.max_upload_mb
     candidates: dict[str, tuple[Any, str | None, Any]] = {
         "log_level": (log_level, environ.get(ENV_LOG_LEVEL), file_settings.log_level),
         "host": (host, environ.get(ENV_HOST), file_settings.host),

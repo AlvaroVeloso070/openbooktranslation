@@ -12,18 +12,20 @@ committed or rolled back as a whole.
 
 Translation state machine (architecture §3):
 
-=============  ================  =================  ===========  ======  ===========
-from           mark_in_progress  save_translations  mark_failed  edit    reset_stale
-=============  ================  =================  ===========  ======  ===========
-pending        in_progress       illegal            illegal      edited  —
-in_progress    illegal           done               failed       edited  pending
-done           illegal           illegal            illegal      edited  —
-failed         in_progress       illegal            illegal      edited  —
-edited         illegal           skipped            skipped      edited  —
-=============  ================  =================  ===========  ======  ===========
+=============  ================  =================  ===========  ======  ===========  =======
+from           mark_in_progress  save_translations  mark_failed  edit    reset_stale  requeue
+=============  ================  =================  ===========  ======  ===========  =======
+pending        in_progress       illegal            illegal      edited  —            —
+in_progress    illegal           done               failed       edited  pending      illegal
+done           illegal           illegal            illegal      edited  —            pending
+failed         in_progress       illegal            illegal      edited  —            pending
+edited         illegal           skipped            skipped      edited  —            pending
+=============  ================  =================  ===========  ======  ===========  =======
 
 "Skipped" means the block is left untouched and left out of the returned ids: a user edit made
-while a chunk is in flight always wins over the pipeline's result.
+while a chunk is in flight always wins over the pipeline's result. ``requeue`` is the
+user-driven way back to ``pending`` (the retranslate action); it is the only operation besides
+``edit`` that moves a block out of ``edited``.
 """
 
 from __future__ import annotations
@@ -79,6 +81,8 @@ TERMINAL_JOB_STATUSES = frozenset(
 S = TranslationStatus
 _TO_IN_PROGRESS = frozenset({S.PENDING, S.FAILED})
 _PIPELINE_RESULT_FROM = frozenset({S.IN_PROGRESS})
+_REQUEUE_FROM = frozenset({S.DONE, S.FAILED, S.EDITED})
+_PENDING = frozenset({S.PENDING})
 
 
 # ---------------------------------------------------------------- models
@@ -552,6 +556,18 @@ class Repository:
 
         return await self._read(query)
 
+    async def get_block(self, block_id: str) -> BlockRecord:
+        """One block with its translation state; raises :class:`UnknownBlockError`."""
+        sql = f"SELECT {_BLOCK_COLUMNS}{_BLOCK_FROM} WHERE b.id = ?"
+
+        def query(conn: sqlite3.Connection) -> BlockRecord:
+            row = conn.execute(sql, (block_id,)).fetchone()
+            if row is None:
+                raise UnknownBlockError([block_id])
+            return _block_record(row)
+
+        return await self._read(query)
+
     async def pending_blocks(self, scope: Iterable[int] | None = None) -> list[BlockRecord]:
         """Blocks a job should translate (``pending`` or ``failed``), in reading order.
 
@@ -734,6 +750,30 @@ class Repository:
             self._touch(conn, stamp)
 
         await self._write(update)
+
+    async def requeue(self, ids: Iterable[str]) -> list[str]:
+        """A user-driven retranslation request: ``done``/``failed``/``edited`` → ``pending``.
+
+        ``pending`` blocks stay as they are; ``in_progress`` raises :class:`InvalidTransition`
+        (a job owns them). The previous text and the attempt count are kept (the text is only
+        replaced when a new translation is saved); ``error`` is cleared. Returns the ids that
+        moved.
+        """
+        unique = list(dict.fromkeys(ids))
+        stamp = _ts(self.clock())
+
+        def update(conn: sqlite3.Connection) -> list[str]:
+            moving = _check("requeue", _statuses(conn, unique), _REQUEUE_FROM, skipped=_PENDING)
+            conn.executemany(
+                "UPDATE translations SET status = 'pending', error = NULL, updated_at = ?"
+                " WHERE block_id = ?",
+                [(stamp, block_id) for block_id in moving],
+            )
+            if moving:
+                self._touch(conn, stamp)
+            return moving
+
+        return await self._write(update)
 
     async def reset_stale_in_progress(self) -> int:
         """``in_progress`` → ``pending`` for every block (crash recovery); returns the count."""

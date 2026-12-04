@@ -114,6 +114,17 @@ def test_default_engine_comes_from_settings_yaml(data_dir: Path) -> None:
     assert load_settings(data_dir).default_engine == "fake"
 
 
+def test_max_upload_mb_comes_from_settings_yaml(data_dir: Path) -> None:
+    assert load_settings(data_dir).max_upload_mb == 200
+    (data_dir / "settings.yaml").write_text("max_upload_mb: 50\n", encoding="utf-8")
+
+    assert load_settings(data_dir).max_upload_mb == 50
+
+    (data_dir / "settings.yaml").write_text("max_upload_mb: 0\n", encoding="utf-8")
+    with pytest.raises(SettingsError, match="max_upload_mb"):
+        load_settings(data_dir)
+
+
 def test_empty_settings_yaml_is_accepted(data_dir: Path) -> None:
     (data_dir / "settings.yaml").write_text("", encoding="utf-8")
 

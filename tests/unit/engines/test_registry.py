@@ -57,3 +57,24 @@ def test_unknown_id_raises() -> None:
     assert "fake" in str(info.value)
     with pytest.raises(LookupError):
         create_engine("nope")
+
+
+def test_an_engine_registry_holds_the_builtin_engines_by_default() -> None:
+    from openbooktranslation.engines.registry import EngineRegistry
+
+    registry = EngineRegistry()
+
+    assert [info.id for info in registry.list()] == [info.id for info in list_engines()]
+    assert isinstance(registry.create("fake", mode="prefix"), FakeEngine)
+    with pytest.raises(UnknownEngineError):
+        registry.get("ollama")
+
+
+def test_an_engine_registry_can_hold_other_engines() -> None:
+    from openbooktranslation.engines.registry import EngineRegistry
+
+    registry = EngineRegistry([get_engine_info("fake")])
+
+    assert [info.id for info in registry.list()] == ["fake"]
+    with pytest.raises(UnknownEngineError, match="known engines: fake"):
+        registry.get("claude-subscription")

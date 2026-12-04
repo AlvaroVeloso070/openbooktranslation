@@ -36,6 +36,7 @@ from openbooktranslation.pipeline.config import (
 from openbooktranslation.pipeline.glossary import GlossaryEntry, load_glossary, save_glossary
 from openbooktranslation.storage.db import MigrationError, connect, open_db
 from openbooktranslation.storage.errors import ProjectNotFoundError, StorageError
+from openbooktranslation.storage.lock import ProjectLock
 from openbooktranslation.storage.paths import (
     DB_FILENAME,
     GLOSSARY_FILENAME,
@@ -303,10 +304,17 @@ class ProjectStore:
         return matches
 
     async def delete_project(self, slug: str) -> None:
-        """Delete a project folder and everything in it."""
+        """Delete a project folder and everything in it.
+
+        Raises :class:`ProjectLockedError` while a job runs on the project.
+        """
         paths = self.paths(slug)
         if not paths.root.is_dir():
             raise ProjectNotFoundError(slug)
+        # Refuse while a job holds the lock. The lock is released again before the folder is
+        # moved: Windows cannot rename a folder with an open file inside.
+        with ProjectLock(paths.lock, slug):
+            pass
 
         def remove() -> None:
             # Move it out of sight first, so a half-deleted project never shows up as a project.

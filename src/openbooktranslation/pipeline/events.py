@@ -5,6 +5,9 @@ subscriber's queue is full, the oldest *progress* event in it (``job.progress``,
 ``chunk.completed``, ``chunk.failed``) is dropped to make room. Lifecycle events
 (``job.started``, ``job.paused``, ``job.resumed`` and the terminal ones) are never dropped: if
 the queue holds nothing droppable, it grows past its bound for them.
+
+With ``history_size``, the bus also keeps the last events in a ring buffer, so a subscriber
+that reconnects (SSE ``Last-Event-ID``) can replay what it missed (:meth:`EventBus.since`).
 """
 
 from __future__ import annotations
@@ -158,11 +161,16 @@ class EventBus:
         *,
         queue_size: int = DEFAULT_QUEUE_SIZE,
         clock: Callable[[], datetime] | None = None,
+        history_size: int = 0,
     ) -> None:
+        if history_size < 0:
+            raise ValueError("history_size must be >= 0")
         self.queue_size = queue_size
         self._clock = clock or (lambda: datetime.now(UTC))
         self._seq = itertools.count(1)
         self._subscribers: list[Subscription] = []
+        self._history: deque[Event] = deque(maxlen=history_size or None)
+        self._keep_history = history_size > 0
 
     def subscribe(self, *, project: str | None = None, maxsize: int | None = None) -> Subscription:
         """A new subscription to every event, or to one project's events."""
@@ -191,7 +199,27 @@ class EventBus:
             at=self._clock(),
             data=data,
         )
+        if self._keep_history:
+            self._history.append(event)
         for subscription in list(self._subscribers):
             if subscription.wants(event):
                 subscription._offer(event)  # pyright: ignore[reportPrivateUsage]
         return event
+
+    def since(
+        self, seq: int, *, project: str | None = None, job_id: int | None = None
+    ) -> tuple[list[Event], bool]:
+        """The kept events after ``seq`` (optionally of one project and job), oldest first,
+        and whether the history is complete (no event after ``seq`` was evicted)."""
+        if not self._keep_history:
+            return [], False
+        events = list(self._history)
+        complete = not events or events[0].seq <= seq + 1
+        selected = [
+            event
+            for event in events
+            if event.seq > seq
+            and (project is None or event.project == project)
+            and (job_id is None or event.job_id == job_id)
+        ]
+        return selected, complete

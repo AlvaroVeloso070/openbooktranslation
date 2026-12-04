@@ -22,14 +22,17 @@ dependencies = [
     "anthropic>=2.17.0",
     "claude-agent-sdk>=0.2.189",
     "cssselect>=1.6.0",
+    "fastapi>=0.165.1",
     "jinja2>=3.1.6",
     "lxml>=6.2.1",
     "markdown-it-py>=4.3.0",
     "platformdirs>=4.14.9",
     "pydantic>=2.14.4",
+    "python-multipart>=0.0.34",
     "pyyaml>=6.0.4",
     "rich>=15.0.0",
     "typer>=0.29.3",
+    "uvicorn[standard]>=0.55.0",
 ]
 
 [project.scripts]
@@ -42,6 +45,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "hypothesis>=6.170.28",
     "pip-licenses>=6.0.1",
     "pre-commit>=4.7.0",

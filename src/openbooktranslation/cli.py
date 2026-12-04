@@ -42,13 +42,11 @@ from openbooktranslation.pipeline.events import Event, EventBus, Subscription
 from openbooktranslation.pipeline.jobs import JobManager
 from openbooktranslation.pipeline.stages.rebuild import ExportError, ExportReport, export
 from openbooktranslation.settings import Settings, SettingsError, load_settings
-from openbooktranslation.storage.errors import ProjectNotFoundError
+from openbooktranslation.storage.errors import ProjectLockedError, ProjectNotFoundError
 from openbooktranslation.storage.paths import InvalidSlugError
 from openbooktranslation.storage.project import DEFAULT_PRESET, Project, ProjectStore
 from openbooktranslation.storage.repository import JobRecord, JobStatus
 
-NOT_IMPLEMENTED_MESSAGE = "not implemented yet (see docs/epics)"
-NOT_IMPLEMENTED_EXIT_CODE = 2
 CLAUDE_CLI = "claude"
 
 EXIT_FAILURE = 1
@@ -72,10 +70,6 @@ projects_app = typer.Typer(
     help="List, show and delete projects.", no_args_is_help=True, add_completion=False
 )
 app.add_typer(projects_app, name="projects")
-
-# Stubs accept any arguments so that the planned usage reaches the "not implemented" message
-# instead of a usage error.
-_STUB_CONTEXT = {"allow_extra_args": True, "ignore_unknown_options": True}
 
 
 @dataclass(frozen=True)
@@ -135,7 +129,7 @@ def _run[T](coro: Coroutine[Any, Any, T]) -> T:
     """Run a coroutine, turning the expected errors into clean messages and exit codes."""
     try:
         return asyncio.run(coro)
-    except ProjectNotFoundError as exc:
+    except (ProjectNotFoundError, ProjectLockedError) as exc:
         _fail(str(exc))
     except InvalidSlugError as exc:
         _fail(str(exc), EXIT_USAGE)
@@ -607,15 +601,75 @@ def projects_delete(
     typer.echo(f"Deleted project {slug}.")
 
 
-# ---------------------------------------------------------------- stubs
+# ---------------------------------------------------------------- serve
 
 
-def _not_implemented() -> None:
-    typer.echo(NOT_IMPLEMENTED_MESSAGE, err=True)
-    raise typer.Exit(code=NOT_IMPLEMENTED_EXIT_CODE)
+@app.command()
+def serve(
+    ctx: typer.Context,
+    host: Annotated[
+        str | None,
+        typer.Option(
+            "--host", help="Address to listen on (default: 127.0.0.1).", show_default=False
+        ),
+    ] = None,
+    port: Annotated[
+        int | None,
+        typer.Option(
+            "--port",
+            min=0,
+            max=65535,
+            help="Port (default: 0 = any free port).",
+            show_default=False,
+        ),
+    ] = None,
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Do not open the browser.")
+    ] = False,
+    engine_override: Annotated[
+        str | None,
+        typer.Option(
+            "--engine-override",
+            metavar="fake",
+            help="Use the fake engine for every job (tests and demos; only 'fake' is accepted).",
+            show_default=False,
+        ),
+    ] = None,
+    auto_resume: Annotated[
+        bool,
+        typer.Option(
+            "--auto-resume", help="Resume rate-limited jobs by themselves when the limit resets."
+        ),
+    ] = False,
+    remote: Annotated[
+        bool,
+        typer.Option(
+            "--i-understand-remote-access",
+            help="Allow listening on a non-loopback address. The API has no authentication.",
+        ),
+    ] = False,
+) -> None:
+    """Start the local web UI and open it in the browser."""
+    from openbooktranslation.server.fake_script import FakeScriptError
+    from openbooktranslation.server.serve import RemoteBindRefused, ServeConfig
+    from openbooktranslation.server.serve import serve as run_server
+    from openbooktranslation.server.state import ServerOptions
 
-
-@app.command(context_settings=_STUB_CONTEXT)
-def serve() -> None:
-    """Start the local web UI (planned: E05)."""
-    _not_implemented()
+    settings = _state(ctx).settings()
+    configure_logging(settings.log_level, settings.data_dir)
+    config = ServeConfig(
+        host=host or settings.host,
+        port=settings.port if port is None else port,
+        open_browser=not no_browser,
+        allow_remote=remote,
+        options=ServerOptions(engine_override=engine_override, auto_resume=auto_resume),
+    )
+    try:
+        run_server(settings, config, announce=typer.echo)
+    except KeyboardInterrupt:
+        # uvicorn shuts down gracefully on Ctrl-C, then re-raises the signal.
+        typer.echo("Stopped.")
+    except (RemoteBindRefused, FakeScriptError) as exc:
+        _fail(str(exc), EXIT_USAGE)
+    except OSError as exc:
+        _fail(f"cannot listen on {config.host}:{config.port}: {exc}")

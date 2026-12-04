@@ -2,8 +2,9 @@
 
 The machine keeps a model of every block's ``(status, text)`` and applies the transition table
 from ``test_state_machine.py``. After every step it checks that the database matches the model,
-that an ``edited`` block's text only ever changes through ``edit_translation``, and that the
-status counts always sum to the number of blocks.
+that an ``edited`` block's text only ever changes through ``edit_translation`` (and only leaves
+``edited`` through the user's ``requeue``), and that the status counts always sum to the number
+of blocks.
 """
 
 from __future__ import annotations
@@ -102,6 +103,22 @@ class TranslationStateMachine(RuleBasedStateMachine):
         self.run(self.repo.edit_translation(block_id, text))
         self.model[block_id] = (S.EDITED, text)
         self.edited[block_id] = text
+
+    @rule(ids=ids_strategy)
+    def requeue(self, ids: list[str]) -> None:
+        if self._expect_illegal(ids, {S.PENDING, S.DONE, S.FAILED, S.EDITED}):
+            try:
+                self.run(self.repo.requeue(ids))
+            except InvalidTransition:
+                return
+            raise AssertionError("expected InvalidTransition")
+        moved = self.run(self.repo.requeue(ids))
+        assert moved == [i for i in ids if self.model[i][0] is not S.PENDING]
+        for i in moved:
+            self.model[i] = (S.PENDING, self.model[i][1])
+            # A user-driven requeue (retranslate) is the only way out of `edited` besides an
+            # edit; the pipeline still never overwrites an edit by itself.
+            self.edited.pop(i, None)
 
     @rule()
     def reset_stale(self) -> None:

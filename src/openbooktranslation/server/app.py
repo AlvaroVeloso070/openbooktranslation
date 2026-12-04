@@ -1,0 +1,160 @@
+"""The FastAPI application: routes under ``/api``, local security, the static UI.
+
+:func:`create_app` builds a self-contained app; tests inject fakes (an engine registry, a job
+manager, a fake ``sleep`` for SSE heartbeats). ``obt serve`` runs it with uvicorn.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import FileResponse, JSONResponse, Response
+
+from openbooktranslation import __version__
+from openbooktranslation.engines.registry import EngineRegistry
+from openbooktranslation.pipeline.events import EventBus
+from openbooktranslation.pipeline.jobs import JobManager, default_engine_factory
+from openbooktranslation.server.errors import ApiError, install_error_handlers
+from openbooktranslation.server.fake_script import override_factory
+from openbooktranslation.server.health import HealthCache
+from openbooktranslation.server.routers import blocks, config, exports, jobs, projects, system
+from openbooktranslation.server.security import (
+    LocalSecurityMiddleware,
+    content_security_policy,
+    inline_script_hashes,
+)
+from openbooktranslation.server.sse import SleepFn
+from openbooktranslation.server.state import EVENT_HISTORY, AppState, ServerOptions
+from openbooktranslation.settings import Settings
+from openbooktranslation.storage.project import ProjectStore
+
+logger = logging.getLogger(__name__)
+
+API_PREFIX = "/api"
+UPLOAD_SLACK_BYTES = 1024 * 1024
+"""Allowance for the multipart framing and form fields on top of the file size limit."""
+UI_NOT_BUILT = (
+    "The web UI is not built. Run `pnpm -C web install && pnpm -C web build`, then restart "
+    "`obt serve`. The API is available under /api."
+)
+
+
+def create_app(
+    settings: Settings,
+    *,
+    engine_registry: EngineRegistry | None = None,
+    job_manager: JobManager | None = None,
+    options: ServerOptions | None = None,
+    sleep: SleepFn = asyncio.sleep,
+    health_cache: HealthCache | None = None,
+) -> FastAPI:
+    """Build the app.
+
+    Without ``job_manager``, one is created with its own :class:`EventBus` (keeping a ring
+    buffer of recent events for SSE replays); ``options.engine_override`` (``fake``) replaces
+    the configured engine of every job. ``sleep`` paces the SSE heartbeats (tests pass a fake
+    clock). Raises :class:`~openbooktranslation.server.fake_script.FakeScriptError` for an
+    invalid engine override.
+    """
+    opts = options or ServerOptions()
+    registry = engine_registry or EngineRegistry()
+    if job_manager is None:
+        factory = override_factory(opts.engine_override) or default_engine_factory
+        job_manager = JobManager(
+            EventBus(history_size=EVENT_HISTORY),
+            engine_factory=factory,
+            auto_resume=opts.auto_resume,
+        )
+    state = AppState(
+        settings=settings,
+        options=opts,
+        store=ProjectStore(settings.data_dir),
+        manager=job_manager,
+        registry=registry,
+        health=health_cache or HealthCache(registry, ttl=opts.health_ttl),
+        run_id=secrets.token_hex(4),
+        sleep=sleep,
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        yield
+        await state.manager.shutdown()
+
+    app = FastAPI(
+        title="OpenBookTranslation",
+        version=__version__,
+        summary="Local API of the OpenBookTranslation web UI.",
+        openapi_url=f"{API_PREFIX}/openapi.json",
+        docs_url=None,  # Swagger UI loads scripts from a CDN: not for a local-only app
+        redoc_url=None,
+        lifespan=lifespan,
+        # Operation ids are the route function names: readable names in the generated client.
+        generate_unique_id_function=lambda route: route.name,
+    )
+    app.state.obt = state
+    install_error_handlers(app)
+    for module in (system, projects, blocks, config, jobs, exports):
+        app.include_router(module.router, prefix=API_PREFIX)
+
+    index = None if opts.static_dir is None else opts.static_dir / "index.html"
+    _mount_ui(app, opts.static_dir)
+    max_upload = opts.max_upload_bytes or settings.max_upload_mb * 1024 * 1024
+    app.add_middleware(
+        LocalSecurityMiddleware,
+        bind_host=settings.host,
+        max_body_bytes=max_upload + UPLOAD_SLACK_BYTES,
+        csp=content_security_policy(inline_script_hashes(index)),
+    )
+    app.openapi = lambda: _openapi(app)
+    return app
+
+
+def _openapi(app: FastAPI) -> dict[str, Any]:
+    """The OpenAPI schema, plus the SSE message models (only named in a description)."""
+    if app.openapi_schema is None:
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            summary=app.summary,
+            routes=app.routes,
+        )
+        components: dict[str, Any] = schema.setdefault("components", {}).setdefault("schemas", {})
+        for model in jobs.SSE_MODELS:
+            model_schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
+            for name, definition in model_schema.pop("$defs", {}).items():
+                components.setdefault(name, definition)
+            components[model.__name__] = model_schema
+        app.openapi_schema = schema
+    return app.openapi_schema
+
+
+def _mount_ui(app: FastAPI, static_dir: Path | None) -> None:
+    """Serve the built SPA (with ``index.html`` as the fallback for client-side routes), or a
+    JSON hint when it is not built."""
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def ui(path: str) -> Response:
+        if path == "api" or path.startswith("api/"):
+            raise ApiError(404, "not_found", f"no such API route: /{path}")
+        index = None if static_dir is None else static_dir / "index.html"
+        if static_dir is None or index is None or not index.is_file():
+            return JSONResponse({"message": UI_NOT_BUILT})
+        root = static_dir.resolve()
+        if path:
+            candidate = (root / path).resolve()
+            if candidate.is_relative_to(root) and candidate.is_file():
+                immutable = path.startswith("_app/immutable/")
+                cache = "public, max-age=31536000, immutable" if immutable else "no-cache"
+                return FileResponse(candidate, headers={"Cache-Control": cache})
+            if path.startswith("_app/"):
+                raise ApiError(404, "not_found", f"no such file: /{path}")
+        return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-cache"})
