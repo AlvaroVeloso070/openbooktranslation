@@ -30,6 +30,10 @@ Implement the backend, the pipeline and the CLI in **Python 3.12+**, managed wit
 - Ship as a wheel with the built frontend included, runnable with `uvx openbooktranslation`.
 - PyInstaller builds can be considered in E10.
 
+**Update (E10):**
+- The build backend is **hatchling** with **hatch-vcs** (the version comes from the git tag), instead of `uv_build`: a build hook makes sure the git-ignored UI build is in the package, and `uv_build` has neither build hooks nor VCS versions. `uv` still manages the environment, the lockfile and `uv build`.
+- PyInstaller or native installers were not built for the MVP; they stay a possible follow-up if users ask for a download without uv.
+
 ## Alternatives considered
 
 - **Go:**

@@ -4,7 +4,7 @@
 
 OpenBookTranslation runs on your own machine. You pick a book, preview it, tune a translation pipeline in a web interface, and get back a translated (or bilingual) EPUB. It keeps the original layout, styles, images and footnotes. The LLM work goes through engines you already have access to. The first one is **your own Claude subscription**, through the official Claude Agent SDK. An Anthropic API key works too.
 
-**Status:** pre-alpha, docs-first. The architecture and the implementation plan are written; the code is being built epic by epic. See [the epics](docs/epics/README.md).
+**Status:** pre-alpha. The MVP works: EPUB, text and Markdown books, the Claude subscription and API key engines, resumable jobs and the web interface. More is planned; see [the epics](docs/epics/README.md).
 
 ---
 
@@ -69,13 +69,21 @@ OpenBookTranslation is an independent project. It is not affiliated with or endo
 
 ---
 
-## Quick start (planned)
+## Quick start
+
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) (it installs Python for you; no Node.js needed):
 
 ```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh     # Linux and macOS; see the uv docs for Windows
+
 uvx openbooktranslation serve      # opens http://127.0.0.1:<port> in your browser
 # or, headless:
 uvx openbooktranslation translate my-book.epub --to pt-BR --engine claude-subscription
+# try the interface without any account (the fake engine):
+uvx openbooktranslation serve --engine-override fake
 ```
+
+`uvx openbooktranslation doctor` checks your setup. The [user guide](docs/user-guide.md) covers choosing an engine, the whole translation flow, troubleshooting and where your data lives.
 
 Development setup: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -85,6 +93,8 @@ Development setup: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Document | What it covers |
 |---|---|
+| [docs/user-guide.md](docs/user-guide.md) | Installing, choosing an engine, translating a book, troubleshooting, backups |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
 | [docs/case-study.md](docs/case-study.md) | Why Python, which libraries, and how the subscription engine is allowed to work |
 | [docs/architecture.md](docs/architecture.md) | Components, domain model, pipeline, engines, storage, API, UI |
 | [docs/testing.md](docs/testing.md) | Test strategy and the mandatory test policy |

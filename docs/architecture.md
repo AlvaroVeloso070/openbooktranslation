@@ -85,10 +85,13 @@ src/openbooktranslation/
     serve.py              # `obt serve`: bind checks, uvicorn, browser
     openapi.py            # exports the schema to web/src/lib/api/openapi.json
     routers/              # system.py, projects.py, blocks.py, config.py, jobs.py, exports.py
-    static/               # built frontend (generated; git-ignored)
+    static/               # built frontend (generated; git-ignored; shipped in the wheel)
 web/                      # SvelteKit source
-tests/                    # mirrors src/ ; fixtures/ ; contract/ ; e2e lives in web/
+scripts/                  # build and release helpers: hatch_build.py, check_dist.py, wheel_smoke.py, release_notes.py
+tests/                    # mirrors src/ ; fixtures/ ; contract/ ; packaging/ ; e2e lives in web/
 ```
+
+**Packaging** (E10): the build backend is hatchling, with the version taken from the git tag by `hatch-vcs` (`v0.1.0` → `0.1.0`; `__version__` reads the installed metadata). `server/static/` is declared as a build *artifact*, so the git-ignored UI build goes into both the wheel and the sdist; the sdist also carries the `web/` sources. A build hook (`scripts/hatch_build.py`) fails the sdist/wheel build when `static/index.html` is missing, after trying `pnpm -C web install --frozen-lockfile && pnpm -C web build` when pnpm is available; editable installs skip it. The result runs with `uvx openbooktranslation serve`, without Node.js. Releases: see [CONTRIBUTING.md](../CONTRIBUTING.md#releasing).
 
 ## 3. Domain model
 
@@ -460,6 +463,7 @@ Job ids are numbered per project (each project has its own database), so job rou
 - Request bodies are limited to `max_upload_mb` (`settings.yaml`, default 200) plus 1 MiB of form overhead, by `Content-Length` and while streaming (413). Uploads also need a known extension and matching magic bytes (415); archive paths are sanitized against zip-slip.
 - Every response carries `Content-Security-Policy` (`default-src 'self'`, `object-src 'none'`, `frame-ancestors 'self'`; inline scripts of the built `index.html` allowed by SHA-256 hash; `blob:` allowed for styles, images, fonts, media, frames and workers because foliate-js turns a book's resources into `blob:` URLs, never for scripts, so scripts inside a book do not run; a Playwright fixture fails on any CSP violation), `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`.
 - API keys are never returned: engine routes expose metadata and health only.
+- **No telemetry:** `create_app` switches FastAPI's native OpenTelemetry support off (`tracing`, `metrics`, `logs`, `auto_configure`), so no spans are created and `FASTAPI_OTEL_AUTO_CONFIGURE` cannot add an exporter. (With it on, FastAPI 0.165 failed every request once `opentelemetry-api` 1.46 was installed; the E10 clean-venv smoke test caught it.)
 
 **`obt serve`** `[--host] [--port] [--no-browser] [--engine-override fake] [--auto-resume] [--i-understand-remote-access]` starts uvicorn on a pre-bound socket, prints the URL and opens the browser at the actual port. It uses one `JobManager` + `EventBus` per process and shuts the manager down on exit (an interrupted job is recovered on next access). `--engine-override fake` (tests, demos) runs every job on the fake engine, configured by the JSON file named in `OBT_FAKE_ENGINE_SCRIPT`; job rows still name the project's configured engine.
 

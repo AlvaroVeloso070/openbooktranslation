@@ -54,6 +54,8 @@ web/e2e/*.spec.ts             # Playwright
 - **Web unit tests** (`web/src/**/*.test.ts`) run in jsdom. `vitest-setup.ts` adds jest-dom matchers and a `<dialog>` polyfill. Components that call the API mock `#lib/api/client.ts` (`vi.mock` keeping `ApiError`, replacing `api`). The job stream uses `MockEventSource` (`src/lib/testing/mockEventSource.ts`: `open()`, `emit(type, data, id)`, `fail()`), passed in through the components' `EventSourceImpl` prop. Countdowns use Vitest fake timers (`setTimeout`, `setInterval`, `Date`). The chip editor is tested on its DOM helpers (`chipEditor.test.ts`) and as a component, with hand-made clipboard events (jsdom has no `DataTransfer`). `schema.test.ts` fails when `schema.d.ts` no longer matches `openapi.json`.
 - **E2E** (`web/e2e/`, `pnpm -C web test:e2e`, after `pnpm -C web build`): `playwright.config.ts` starts two `obt serve --engine-override fake --no-browser` servers on fixed loopback ports (41731 and 41732, or `OBT_E2E_PORT` and the next one) with temporary data dirs. The second one gets an `OBT_FAKE_ENGINE_SCRIPT` with scripted `rate_limited` failures and runs only `rate-limit.spec.ts`. `global-setup.ts` builds the fixture EPUB with `tests/helpers/books.py`. The `problems` fixture in `e2e/helpers.ts` fails a test on any CSP violation or uncaught page error. `a11y.spec.ts` runs axe (WCAG 2 A/AA) on every screen in light and dark and fails on serious or critical violations.
 - **Screenshots:** `OBT_E2E_SCREENSHOTS=<dir> pnpm -C web exec playwright test --project=main screenshots` saves every screen in light and dark at 1280×800 (skipped otherwise).
+- **Packaging** (`tests/packaging/`): the build and release helpers in `scripts/` (importable in tests through `pythonpath = ["scripts"]`) are tested offline. `check_dist.py` runs on small hand-made wheels and sdists (leaked files, missing UI, wrong version); `wheel_smoke.py` runs against a fake `obt` script that serves on loopback (broken UI, wrong version, early exit, ignoring Ctrl-C); `hatch_build.py` with a fake `pnpm`; `release_notes.py` on a sample changelog; `test_workflows.py` pins the release workflow's shape (tag trigger, CI first, trusted publishing). The real artifacts are checked in CI (`package` job).
+- **Docs links** (`tests/test_docs_links.py`): every relative link (and `#anchor`) in `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `CLAUDE.md` and `docs/**` must resolve. External links are not fetched.
 - Keep binary fixtures to a minimum. A real Gutenberg EPUB (with its license notice kept) may be added later; for now `public-domain-short/` stands in for it.
 
 ## Markers
@@ -109,8 +111,11 @@ The opt-in smoke tests `test_live_claude_subscription_smoke` and `test_live_anth
 | `web` | `pnpm install` → `pnpm lint` (Prettier + ESLint) → `svelte-check` → `vitest run` → `build` |
 | `e2e` | needs `python` and `web`; builds the UI, installs Chromium, then runs `playwright test` against `obt serve --engine-override fake`; uploads `web/test-results/` when it fails |
 | `epubcheck` | Java + epubcheck; `pytest -m epubcheck` |
+| `package` | needs `python` and `web`; builds the UI, `uv build`, then `scripts/check_dist.py dist/` (the wheel has `server/static/index.html`, the scripts, styles and fonts it references, the console scripts; no `web/`, `node_modules`, tests or fixtures; the sdist has the `web/` sources and the built UI, and no local folders) and `scripts/wheel_smoke.py dist/` (clean venv: `obt --version`, `obt doctor --engine fake`, `obt serve --engine-override fake`, `GET /api/health` = 200 with the version, `GET /` = the UI's HTML, one of its scripts loads, Ctrl-C exits 0) |
 
 `live` tests never run in CI.
+
+The release workflow (`.github/workflows/release.yml`, on `v*` tags) calls this CI workflow first, then repeats the packaging checks with `--version <tag>` and runs the smoke test on Linux and macOS with Python 3.12 and 3.13, with `--expect-version <tag>`, before publishing.
 
 A `detect` job looks for `web/e2e/*.spec.ts` and for `mark.epubcheck` in `tests/`, and skips the `e2e` and `epubcheck` jobs when there is nothing to run (both run since E06 and E01).
 

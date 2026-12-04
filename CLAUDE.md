@@ -57,6 +57,8 @@ pnpm -C web check                    # svelte-check (types)
 pnpm -C web test                     # Vitest
 pnpm -C web test:e2e                 # Playwright (starts `obt serve` with the fake engine, from E06)
 pnpm -C web build                    # builds into src/openbooktranslation/server/static
+uv build                             # sdist + wheel with the built UI (see CONTRIBUTING.md#building-the-package)
+uv run python scripts/check_dist.py dist/ && uv run python scripts/wheel_smoke.py dist/
 ```
 
 Running a subset of tests by path (e.g. `uv run pytest tests/unit/test_cli.py`) trips the coverage gate; add `--no-cov` for quick loops. Marker-selected runs (`-m ...`) drop the gate automatically.
