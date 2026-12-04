@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en-US" xml:lang="en-US">
+<head>
+  <title>The Inline Chapter</title>
+  <style>p { margin: 0; }</style>
+</head>
+<body>
+  <section epub:type="chapter" id="c1">
+    <h1 id="title">The <em>Inline</em> Chapter</h1>
+    <p>He said <em>never <strong>ever</strong></em> to <a href="notes.xhtml#n1" epub:type="noteref"><sup>1</sup></a> anyone.</p>
+    <p>First line<br/>second line with an image <img src="../images/dot.svg" alt="dot"/> inside.</p>
+    <p>Run <code>make all</code> to build; <span translate="no">Lorem Ipsum</span> stays.</p>
+    <pre>preformatted text
+  is skipped</pre>
+    <div class="note">Text directly in a div.</div>
+    <div class="mixed">Intro text before a list.
+      <ul>
+        <li>First item</li>
+        <li>Second <a href="https://example.com/">link</a> item</li>
+      </ul>
+      Closing text after the list.
+    </div>
+    <blockquote><p>A quoted paragraph.</p></blockquote>
+    <table>
+      <caption>A small table</caption>
+      <tr><th>Name</th><th>Value</th></tr>
+      <tr><td>Alpha</td><td>1</td></tr>
+    </table>
+    <p class="latin">Gallia est omnis divisa in partes tres.</p>
+    <p>Page break here<span epub:type="pagebreak" id="p2" role="doc-pagebreak" aria-label="2"></span> and literal ⟦brackets⟧ too.<!-- an editorial comment --></p>
+    <figure><img src="../images/dot.svg" alt="A dot"/><figcaption>Figure 1: a dot.</figcaption></figure>
+    <dl><dt>Term</dt><dd>Definition of the term.</dd></dl>
+    <aside id="sidebar"><p>An aside paragraph.</p></aside>
+    <p><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math> is a variable.</p>
+  </section>
+</body>
+</html>
