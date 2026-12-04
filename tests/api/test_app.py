@@ -17,7 +17,13 @@ from openbooktranslation.pipeline.jobs import JobManager
 from openbooktranslation.server import ServerOptions, create_app
 from openbooktranslation.server.app import UI_NOT_BUILT
 from openbooktranslation.server.health import HealthCache
-from openbooktranslation.server.openapi import OPENAPI_PATH, main, openapi_schema, render
+from openbooktranslation.server.openapi import (
+    EXPORTED_VERSION,
+    OPENAPI_PATH,
+    main,
+    openapi_schema,
+    render,
+)
 from openbooktranslation.settings import Settings
 
 from .conftest import Api, client_for
@@ -33,6 +39,29 @@ async def test_health_reports_the_version(api: Api) -> None:
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "version": __version__, "engine_override": None}
+
+
+async def test_fastapi_native_telemetry_is_off(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No telemetry: even when OpenTelemetry providers look configured (as FastAPI 0.165 wrongly
+    # concluded with opentelemetry-api 1.46, which then failed every request), and with the
+    # auto-configure switch set, FastAPI's telemetry wrapper never runs.
+    monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
+    monkeypatch.setattr("fastapi.telemetry._asgi._unconfigured", lambda _provider: False)
+
+    async def telemetry_wrapper(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("FastAPI telemetry must stay off")
+
+    monkeypatch.setattr(
+        "fastapi.telemetry._asgi.NativeTelemetry.__call__", telemetry_wrapper, raising=True
+    )
+    app = create_app(settings, options=ServerOptions(static_dir=None))
+
+    async with client_for(app) as client:
+        response = await client.get("/api/health")
+
+    assert response.status_code == 200
 
 
 async def test_an_unknown_api_route_is_a_json_404(api: Api) -> None:
@@ -337,6 +366,14 @@ def test_the_openapi_schema_generates() -> None:
     components = schema["components"]["schemas"]
     for name in ("ErrorResponse", "JobSnapshot", "JobEvent", "PipelineConfig", "BlockOut"):
         assert name in components
+
+
+async def test_the_exported_schema_does_not_carry_the_app_version(api: Api) -> None:
+    # The version changes with every commit (hatch-vcs); the checked-in file must not.
+    assert openapi_schema()["info"]["version"] == EXPORTED_VERSION
+
+    served = await api.client.get("/api/openapi.json")
+    assert served.json()["info"]["version"] == __version__
 
 
 def test_the_exported_openapi_file_is_up_to_date() -> None:

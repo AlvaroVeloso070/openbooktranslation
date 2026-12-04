@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.telemetry import TelemetryConfig
 
 from openbooktranslation import __version__
 from openbooktranslation.engines.registry import EngineRegistry
@@ -45,6 +46,18 @@ UI_NOT_BUILT = (
     "The web UI is not built. Run `pnpm -C web install && pnpm -C web build`, then restart "
     "`obt serve`. The API is available under /api."
 )
+
+
+# FastAPI's native OpenTelemetry support stays off: no telemetry, and no exporter set up from
+# the environment (FASTAPI_OTEL_AUTO_CONFIGURE). Leaving it on also broke every request with
+# opentelemetry-api 1.46, which FastAPI 0.165 mistakes for a configured provider.
+NO_TELEMETRY: TelemetryConfig = {
+    "tracing": False,
+    "metrics": False,
+    "logs": False,
+    "operation_spans": False,
+    "auto_configure": False,
+}
 
 
 def create_app(
@@ -99,6 +112,7 @@ def create_app(
         lifespan=lifespan,
         # Operation ids are the route function names: readable names in the generated client.
         generate_unique_id_function=lambda route: route.name,
+        telemetry=NO_TELEMETRY,
     )
     app.state.obt = state
     install_error_handlers(app)

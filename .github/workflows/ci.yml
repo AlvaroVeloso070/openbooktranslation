@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: ["**"] # tags run this workflow through release.yml
   pull_request:
+  workflow_call: # the release workflow runs the full CI first
 
 permissions:
   contents: read
@@ -64,6 +66,42 @@ jobs:
         run: pnpm test
       - name: build
         run: pnpm build
+
+  # Builds the sdist and wheel with the UI, checks their contents and smoke-tests the wheel
+  # in a clean venv (see scripts/check_dist.py and scripts/wheel_smoke.py).
+  package:
+    needs: [python, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # hatch-vcs derives the version from the git tags
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm -C web install --frozen-lockfile
+      - run: pnpm -C web build
+      - name: Build the sdist and wheel
+        run: uv build
+      - name: Check the wheel and sdist contents
+        run: uv run --no-project python scripts/check_dist.py dist/
+      - name: Smoke-test the wheel in a clean venv
+        run: uv run --no-project python scripts/wheel_smoke.py dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
 
   # Decides whether the e2e and epubcheck jobs have anything to run yet.
   detect:

@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenBookTranslation",
     "summary": "Local API of the OpenBookTranslation web UI.",
-    "version": "0.1.0"
+    "version": "0.0.0"
   },
   "paths": {
     "/api/health": {

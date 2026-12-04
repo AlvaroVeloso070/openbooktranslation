@@ -1,6 +1,7 @@
 [project]
 name = "openbooktranslation"
-version = "0.1.0"
+# The version comes from the git tag (hatch-vcs); see [tool.hatch.version].
+dynamic = ["version"]
 description = "Local-first, open-source pipelines for translating whole books with LLMs you already have access to."
 readme = "README.md"
 license = "Apache-2.0"
@@ -39,12 +40,65 @@ dependencies = [
 obt = "openbooktranslation.cli:app"
 openbooktranslation = "openbooktranslation.cli:app"
 
+[project.urls]
+Homepage = "https://github.com/AlvaroVeloso070/openbooktranslation"
+Documentation = "https://github.com/AlvaroVeloso070/openbooktranslation/blob/main/docs/user-guide.md"
+Changelog = "https://github.com/AlvaroVeloso070/openbooktranslation/blob/main/CHANGELOG.md"
+Issues = "https://github.com/AlvaroVeloso070/openbooktranslation/issues"
+
 [build-system]
-requires = ["uv_build>=0.13.12,<0.14.0"]
-build-backend = "uv_build"
+requires = ["hatchling>=1.33", "hatch-vcs>=0.5"]
+build-backend = "hatchling.build"
+
+# ---------------------------------------------------------------- build
+
+[tool.hatch.version]
+# Single version source: the git tag (v0.1.0 -> 0.1.0). Untagged commits get a dev version
+# such as 0.1.dev42+g1234abc. An sdist carries its version in PKG-INFO. Building from a source
+# tree needs its git history (a clone, not a ZIP download).
+source = "vcs"
+
+[tool.hatch.build.hooks.custom]
+# Fails the sdist/wheel build when the web UI is not built (and builds it when pnpm is there).
+path = "scripts/hatch_build.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openbooktranslation"]
+# The built UI is git-ignored; artifacts are included anyway.
+artifacts = ["src/openbooktranslation/server/static/**"]
+
+[tool.hatch.build.targets.sdist]
+# A whitelist, so local folders (.claude/, .venv/, caches) never end up in the sdist. The sdist
+# carries the web sources *and* the built UI, so installing from it needs no Node.
+only-include = [
+    "src",
+    "tests",
+    "web",
+    "docs",
+    "scripts",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    "LICENSE",
+    "uv.lock",
+]
+artifacts = ["src/openbooktranslation/server/static/**"]
+exclude = [
+    "web/node_modules",
+    "web/.svelte-kit",
+    "web/build",
+    "web/test-results",
+    "web/playwright-report",
+    "docs/images", # screenshots for the user guide; they only make the sdist bigger
+]
+
+[tool.uv]
+# The version is derived from git: refresh the editable install when tags or commits change.
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [dependency-groups]
 dev = [
+    "hatchling>=1.33.0",
     "httpx>=0.29.0",
     "hypothesis>=6.170.28",
     "pip-licenses>=6.0.1",
@@ -95,7 +149,8 @@ exclude = ["*.md"]
 # ---------------------------------------------------------------- pyright
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts"]
+extraPaths = ["src", "scripts"]
 exclude = ["**/node_modules", "**/__pycache__", ".venv", "web"]
 pythonVersion = "3.12"
 venvPath = "."
@@ -109,6 +164,8 @@ strict = ["src"]
 [tool.pytest.ini_options]
 minversion = "9.0"
 testpaths = ["tests"]
+# Build and release helpers (scripts/) are imported by their tests.
+pythonpath = ["scripts"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = [

@@ -9,6 +9,7 @@ A test fails while ``web/src/lib/api/openapi.json`` is out of date.
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 import tempfile
@@ -23,11 +24,19 @@ OPENAPI_PATH = Path("web/src/lib/api/openapi.json")
 """Relative to the repository root."""
 
 
+EXPORTED_VERSION = "0.0.0"
+"""``info.version`` of the exported file. The app version comes from git (hatch-vcs) and changes
+with every commit, so the checked-in file does not carry it; ``/api/openapi.json`` and
+``/api/health`` report the real one."""
+
+
 def openapi_schema() -> dict[str, Any]:
-    """The schema, independent of any data directory or built UI."""
+    """The schema, independent of any data directory, built UI or app version."""
     with tempfile.TemporaryDirectory(prefix="obt-openapi-") as tmp:
         app = create_app(Settings(data_dir=Path(tmp)), options=ServerOptions(static_dir=None))
-        return app.openapi()
+        schema = copy.deepcopy(app.openapi())
+    schema["info"]["version"] = EXPORTED_VERSION
+    return schema
 
 
 def render(schema: dict[str, Any]) -> str:

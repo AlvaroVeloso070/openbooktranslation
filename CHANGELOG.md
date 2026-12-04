@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Versions come from git tags (`v0.1.0` → `0.1.0`); see [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
+
+## [Unreleased]
+
+The first release (MVP). Rename this section to `## [0.1.0] - YYYY-MM-DD` before tagging `v0.1.0` (or `v0.1.0rc1` for a release candidate).
+
+### Added
+
+- **Books:** EPUB 2 and 3 (the XHTML is rewritten in place, so styles, fonts, images, links, footnotes and the table of contents survive), plain text and Markdown. DRM-protected EPUBs are rejected with a clear error.
+- **Engines:**
+  - `claude-subscription`: your own Claude plan, through the official Claude Agent SDK and your logged-in `claude` CLI. OpenBookTranslation never reads or stores credentials.
+  - `anthropic-api`: an Anthropic API key, found by the official SDK (`ANTHROPIC_API_KEY` or `ant auth login`).
+  - `fake`: for trying the interface and for tests.
+- **Pipeline:** `fast` and `quality` presets, editable as `pipeline.yaml` or in the interface; languages, model, effort, chunk size, context, style prompt and a glossary. Translations are checked for placeholders (inline formatting) and retried or split when the engine returns invalid output.
+- **Resumable jobs:** every block is tracked in a per-project SQLite database. A usage or rate limit pauses the job (with the reset time when the engine reports it); resume it later without resending finished work. Crashes and restarts are recovered.
+- **Web interface** (`obt serve`, on `127.0.0.1` only): Library, Configure (with an engine health check), Run (live progress, pause, resume, cancel), Review (side-by-side editor with placeholder chips, retranslate a block), Preview (in-browser reader) and Export. Fonts and scripts are bundled; nothing is fetched from the internet.
+- **Command line:** `obt translate`, `obt projects list|show|delete`, `obt export`, `obt doctor`, `obt serve`, `obt version`.
+- **Packaging:** one command runs everything: `uvx openbooktranslation serve`. The wheel ships the built interface, so Node.js is not needed.
+- **Documentation:** a [user guide](docs/user-guide.md).
+
+### Security
+
+- The server binds to `127.0.0.1`, checks `Host` and `Origin`, limits upload sizes and sends a strict Content Security Policy. FastAPI's built-in OpenTelemetry support is switched off: there is no telemetry.
+
+[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/commits/main
