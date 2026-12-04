@@ -19,7 +19,8 @@
 | Frontend unit | Vitest + `@testing-library/svelte`, in `jsdom` (no browser download needed) |
 | End-to-end | Playwright, against `obt serve --engine-override fake --data-dir <tmp>` |
 | EPUB validity | [epubcheck](https://github.com/w3c/epubcheck) (opt-in marker; runs in CI where Java is available) |
-| Static checks | `ruff` (lint and format), `pyright` (strict on `src/`), `svelte-check` |
+| Static checks | `ruff` (lint and format), `pyright` (strict on `src/`), `svelte-check`, Prettier + ESLint for `web/` (`pnpm -C web lint`) |
+| Accessibility | `@axe-core/playwright` in the e2e suite |
 
 ## Test layout
 
@@ -50,6 +51,9 @@ web/e2e/*.spec.ts             # Playwright
 - **API tests** (`tests/api/`) call the real app from `create_app()` in-process through `httpx.AsyncClient` with `ASGITransport` and base URL `http://127.0.0.1:8000` (so the Host and Origin checks see a loopback origin). The engine registry and the `JobManager` are injected with fake or `HookEngine` engines. `ASGITransport` buffers whole responses, so SSE tests read the stream in a task while the test drives the job (e.g. a `HookEngine` hook held on an `asyncio.Event`). Heartbeats use the app's injectable `sleep` (`FakeSleep` in `tests/api/conftest.py`), never real time.
 - **`obt serve`** is tested in-process with a fake runner (bind checks, URL, browser, shutdown), plus one `slow` subprocess test on an ephemeral loopback port (`enable_socket` + `allow_hosts(["127.0.0.1"])`) that imports a book, keeps an SSE stream open and stops the server with SIGINT. `--engine-override fake` reads `OBT_FAKE_ENGINE_SCRIPT`, a JSON file: `{"mode": "prefix", "prefix": "...", "latency": 0.5, "failures": [{"call": 3, "error": "rate_limited", "retry_after": 60}]}` (`mode`: `prefix` or `identity`; `error`: `rate_limited`, `auth_required`, `unavailable`, `refused`, `invalid_output`); the E06 Playwright suite uses it.
 - **OpenAPI:** after changing a route or schema, run `uv run python -m openbooktranslation.server.openapi` to refresh `web/src/lib/api/openapi.json`; a test fails while the file is stale.
+- **Web unit tests** (`web/src/**/*.test.ts`) run in jsdom. `vitest-setup.ts` adds jest-dom matchers and a `<dialog>` polyfill. Components that call the API mock `#lib/api/client.ts` (`vi.mock` keeping `ApiError`, replacing `api`). The job stream uses `MockEventSource` (`src/lib/testing/mockEventSource.ts`: `open()`, `emit(type, data, id)`, `fail()`), passed in through the components' `EventSourceImpl` prop. Countdowns use Vitest fake timers (`setTimeout`, `setInterval`, `Date`). The chip editor is tested on its DOM helpers (`chipEditor.test.ts`) and as a component, with hand-made clipboard events (jsdom has no `DataTransfer`). `schema.test.ts` fails when `schema.d.ts` no longer matches `openapi.json`.
+- **E2E** (`web/e2e/`, `pnpm -C web test:e2e`, after `pnpm -C web build`): `playwright.config.ts` starts two `obt serve --engine-override fake --no-browser` servers on fixed loopback ports (41731 and 41732, or `OBT_E2E_PORT` and the next one) with temporary data dirs. The second one gets an `OBT_FAKE_ENGINE_SCRIPT` with scripted `rate_limited` failures and runs only `rate-limit.spec.ts`. `global-setup.ts` builds the fixture EPUB with `tests/helpers/books.py`. The `problems` fixture in `e2e/helpers.ts` fails a test on any CSP violation or uncaught page error. `a11y.spec.ts` runs axe (WCAG 2 A/AA) on every screen in light and dark and fails on serious or critical violations.
+- **Screenshots:** `OBT_E2E_SCREENSHOTS=<dir> pnpm -C web exec playwright test --project=main screenshots` saves every screen in light and dark at 1280×800 (skipped otherwise).
 - Keep binary fixtures to a minimum. A real Gutenberg EPUB (with its license notice kept) may be added later; for now `public-domain-short/` stands in for it.
 
 ## Markers
@@ -102,12 +106,12 @@ The opt-in smoke tests `test_live_claude_subscription_smoke` and `test_live_anth
 | Job | Steps |
 |---|---|
 | `python` | `uv sync` → `ruff check` → `ruff format --check` → `pyright` → `pytest` (coverage gate) on Ubuntu, with Python 3.12 and 3.13 |
-| `web` | `pnpm install` → `svelte-check` → `vitest run` → `build` |
-| `e2e` | needs `python` and `web`; builds the UI, then runs `playwright test` against `obt serve --engine-override fake` |
+| `web` | `pnpm install` → `pnpm lint` (Prettier + ESLint) → `svelte-check` → `vitest run` → `build` |
+| `e2e` | needs `python` and `web`; builds the UI, installs Chromium, then runs `playwright test` against `obt serve --engine-override fake`; uploads `web/test-results/` when it fails |
 | `epubcheck` | Java + epubcheck; `pytest -m epubcheck` |
 
 `live` tests never run in CI.
 
-The `e2e` and `epubcheck` jobs are defined from E00 on but skipped until they have something to run: a `detect` job looks for `web/e2e/*.spec.ts` and for `mark.epubcheck` in `tests/`.
+A `detect` job looks for `web/e2e/*.spec.ts` and for `mark.epubcheck` in `tests/`, and skips the `e2e` and `epubcheck` jobs when there is nothing to run (both run since E06 and E01).
 
 A license test (`tests/test_licenses.py`) runs `pip-licenses` over the transitive runtime dependencies and fails on GPL/AGPL/LGPL, or on any license outside the ADR 0006 allowlist.
