@@ -1,0 +1,45 @@
+# ADR 0002: LLM engines through the user's own tools, never their credentials
+
+- **Status:** Accepted
+- **Date:** 2026-12-04
+
+## Context
+
+Users want to translate with the LLM subscriptions they already pay for, starting with Claude. Anthropic's [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) terms (as of December 2026) say the following.
+
+**Third-party developers may not:**
+- offer claude.ai login
+- route requests through Free, Pro, Max or Ultra credentials on behalf of their users
+- collect, store or intermediate claude.ai credentials or tokens
+
+**What is allowed:**
+- an end user signing in to the **unmodified Claude Code binary** with their own subscription
+- the Claude Agent SDK, which runs that binary
+- API keys, for developers and products
+
+These terms changed several times during 2026.
+
+## Decision
+
+1. **All LLM access goes through an `Engine` adapter** (see [architecture](../architecture.md#5-engines)).
+2. **The `claude-subscription` engine** uses the official `claude-agent-sdk` to drive the user's installed, unmodified `claude` binary.
+   - The user signs in themselves (`claude`, then `/login`).
+   - OpenBookTranslation never reads, stores, copies, logs or forwards credential files or tokens, and never automates login.
+3. **The `anthropic-api` engine is first-class.** It uses the official SDK's own credential resolution (env var or `ant auth login` profile); we store nothing.
+4. **The same rule applies to future vendors.** Codex CLI, Gemini CLI and others are driven through the vendor's own tool and authentication.
+5. **Branding.** The product is never named or presented as "Claude Code". "Powered by Claude" is allowed.
+6. **The project is local and single-user.** It must not become a hosted service that runs other people's subscriptions.
+7. **Engine settings isolate the call.** No tools, a single turn, our own system prompt. The user's personal Claude configuration (memory, skills, plugins, settings) must not be loaded.
+
+## Consequences
+
+- We stay within the published terms for personal, local use.
+- If Anthropic changes the terms, users can switch to `anthropic-api` without any other change.
+- Subscription usage limits apply. Jobs must be resumable, and must pause cleanly on rate limits.
+- Tests enforce the "no credential access" rule; see [testing.md](../testing.md#the-engine-contract-suite).
+- The README carries a clear notice and links to the official terms.
+
+## Revisit when
+
+- Anthropic's terms for the Agent SDK or subscription use change
+- a vendor ships an official, documented way for local apps to use subscription access

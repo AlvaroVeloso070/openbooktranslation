@@ -1,0 +1,87 @@
+# Epics: implementation plan
+
+The implementation is split into epics. Each one is sized for one or a few focused coding sessions. Start a session by pointing it at one epic file; each file has a ready-made **kick-off prompt**.
+
+## Index
+
+| Epic | Title | Depends on | MVP | Status |
+|---|---|---|---|---|
+| [E00](E00-foundation.md) | Foundation: tooling, CI, CLI skeleton | none | ✅ | Not started |
+| [E01](E01-document-model-and-formats.md) | Document model and formats (EPUB, TXT, MD) | E00 | ✅ | Not started |
+| [E02](E02-project-storage.md) | Project storage (folder + SQLite) | E01 | ✅ | Not started |
+| [E03](E03-engines.md) | Engine abstraction, fake and Claude engines | E00 | ✅ | Not started |
+| [E04](E04-pipeline-core-and-cli.md) | Pipeline core, jobs and CLI | E02, E03 | ✅ | Not started |
+| [E05](E05-web-api.md) | Web API (FastAPI + SSE) | E04 | ✅ | Not started |
+| [E06](E06-web-ui.md) | Web UI (SvelteKit + foliate-js) | E05 | ✅ | Not started |
+| [E07](E07-quality-stages.md) | Quality stages: analyze, QA, review, bilingual | E04 (UI parts: E06) | | Not started |
+| [E08](E08-more-input-formats.md) | More input formats: PDF, DOCX | E01, E04 | | Not started |
+| [E09](E09-more-engines.md) | More engines: Codex CLI, Gemini CLI, Ollama | E03 | | Not started |
+| [E10](E10-packaging-and-release.md) | Packaging, release, user guide | E06 | ✅ (last) | Not started |
+
+Status values: `Not started`, `In progress`, `Done`. Update this table when an epic changes status.
+
+## Dependency graph
+
+```
+E00 ──┬──► E01 ──► E02 ──┐
+      │                  ├──► E04 ──► E05 ──► E06 ──► E10
+      └──► E03 ──────────┘     │                │
+             │                 ├──► E07 ◄───────┘ (UI parts)
+             └──► E09          └──► E08 (also needs E01)
+```
+
+- **MVP:** E00 → E01 → E02 → E03 → E04 → E05 → E06 → E10. E03 can run in parallel with E01 and E02.
+- **After the MVP:** E07, E08 and E09 are independent of each other.
+
+## Definition of Done
+
+This applies to every epic and every story:
+
+- [ ] All stories' acceptance criteria are met and demonstrated (command output, screenshots for UI).
+- [ ] **Every item in the epic's *Required tests* section exists and passes.** New behaviour without tests is not done.
+- [ ] `uv run pytest` is green and offline; branch coverage on `src/` is ≥ 85%.
+- [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` are clean (and `pnpm -C web check` / `test` for web epics).
+- [ ] No code reads, stores, logs or forwards LLM credentials ([ADR 0002](../adr/0002-llm-engines-via-user-owned-cli-no-credentials.md)).
+- [ ] No new GPL or AGPL dependency ([ADR 0006](../adr/0006-license-apache-2.md)).
+- [ ] [architecture.md](../architecture.md), [testing.md](../testing.md) and the ADRs are updated wherever reality diverged from the plan.
+- [ ] The epic file's checklist is ticked and its status updated in the index above.
+- [ ] Follow-ups discovered along the way are written down in the epic file's *Notes / follow-ups* section, not silently dropped.
+
+## Epic file template
+
+```markdown
+# EXX — Title
+
+**Status:** Not started · **Depends on:** … · **MVP:** yes/no
+
+## Goal
+One paragraph: what exists after this epic that didn't before.
+
+## Context
+Links to architecture sections and ADRs.
+
+## Scope
+**In:** …
+**Out:** … (and which epic owns it)
+
+## Stories
+### EXX-1 Title
+As a …, I want …, so that …
+**Acceptance criteria**
+- …
+
+## Required tests
+- [ ] concrete test case …
+
+## Deliverables
+Files and modules expected.
+
+## Definition of Done
+- [ ] Global DoD (docs/epics/README.md#definition-of-done)
+- [ ] Epic-specific items …
+
+## Kick-off prompt
+> Implement epic EXX following docs/epics/EXX-….md …
+
+## Notes / follow-ups
+```

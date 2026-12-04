@@ -1,0 +1,101 @@
+# OpenBookTranslation
+
+> Local-first, open-source pipelines for translating whole books with the LLM subscriptions you already pay for.
+
+OpenBookTranslation runs on your own machine. You pick a book, preview it, tune a translation pipeline in a web interface, and get back a translated (or bilingual) EPUB. It keeps the original layout, styles, images and footnotes. The LLM work goes through engines you already have access to. The first one is **your own Claude subscription**, through the official Claude Agent SDK. An Anthropic API key works too.
+
+**Status:** pre-alpha, docs-first. The architecture and the implementation plan are written; the code is being built epic by epic. See [the epics](docs/epics/README.md).
+
+---
+
+## Features
+
+### MVP
+- **EPUB in, EPUB out.** The original XHTML is rewritten in place, so CSS, fonts, images and links survive. TXT and Markdown are also supported.
+- **Configurable pipelines** with presets (`fast`, `quality`), editable in the UI or as YAML.
+- **Engines:**
+  - your Claude subscription, through the Claude Agent SDK and your logged-in `claude` CLI
+  - Anthropic API key
+  - a fake engine for development and tests
+- **Resumable jobs.** Every segment is tracked in SQLite. When you hit a usage limit, the job pauses; resume it later without losing work.
+- **Web UI on localhost:**
+  - library
+  - pipeline configuration (languages, model, glossary, style prompt)
+  - live progress
+  - side-by-side review and editor
+  - in-browser book preview
+  - export
+
+### Later
+- Glossary and style analysis, QA checks, an LLM review pass, bilingual output
+- PDF (via `docling`) and DOCX input
+- More engines: OpenAI Codex CLI, Gemini CLI, Ollama
+
+---
+
+## How it works
+
+```
+ Browser (localhost)                       Your machine
+┌─────────────────────────────┐   ┌─────────────────────────────────────────────┐
+│ Library · Configure · Run   │   │ FastAPI ──► Job runner ──► Pipeline stages  │
+│ Review · Preview · Export   │◄─►│                            │                │
+└─────────────────────────────┘   │                            ▼                │
+                                  │                         Engine adapter      │
+                                  │   ┌───────────────┬────────┴──────────┐     │
+                                  │   ▼               ▼                   ▼     │
+                                  │ claude CLI     Anthropic API     (future:   │
+                                  │ (your login)   (your key)        codex,     │
+                                  │                                  gemini,    │
+                                  │ Project folder + SQLite          ollama)    │
+                                  └─────────────────────────────────────────────┘
+```
+
+Pipeline: **ingest → normalize → (analyze) → chunk → translate → (review) → rebuild**. Details are in [docs/architecture.md](docs/architecture.md).
+
+---
+
+## Using your Claude subscription
+
+OpenBookTranslation **never asks for, reads, stores or forwards your Claude credentials.**
+
+1. Install Claude Code (the official `claude` CLI) and sign in **yourself** by running `claude` and then `/login`.
+2. In OpenBookTranslation, choose the **Claude (subscription)** engine. The app calls the official Claude Agent SDK, which runs your unmodified `claude` binary under your own account.
+3. Usage counts against your plan's limits. A full book is a large job: expect it to span several usage windows on smaller plans. Jobs pause and resume for exactly this reason.
+
+Anthropic's terms allow an end user to sign in to the unmodified Claude Code binary with their own subscription. They do not allow third-party apps to offer claude.ai login or to handle subscription tokens. OpenBookTranslation is built to stay on the right side of that line. These terms have changed before; see [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance). That is why the **Anthropic API key** engine is a first-class alternative.
+
+OpenBookTranslation is an independent project. It is not affiliated with or endorsed by Anthropic. It is "Powered by Claude" when you use a Claude engine.
+
+---
+
+## Quick start (planned)
+
+```bash
+uvx openbooktranslation serve      # opens http://127.0.0.1:<port> in your browser
+# or, headless:
+uvx openbooktranslation translate my-book.epub --to pt-BR --engine claude-subscription
+```
+
+Development setup: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [docs/case-study.md](docs/case-study.md) | Why Python, which libraries, and how the subscription engine is allowed to work |
+| [docs/architecture.md](docs/architecture.md) | Components, domain model, pipeline, engines, storage, API, UI |
+| [docs/testing.md](docs/testing.md) | Test strategy and the mandatory test policy |
+| [docs/adr/](docs/adr/) | Architecture decision records |
+| [docs/epics/README.md](docs/epics/README.md) | Implementation plan split into epics |
+| [CLAUDE.md](CLAUDE.md) | Instructions for AI coding sessions working on this repo |
+
+## Please translate responsibly
+
+Translate books you have the right to translate: public-domain works, your own texts, or books for personal use where your local law allows it. Do not use this tool to distribute copyrighted translations. DRM-protected files are not supported.
+
+## License
+
+[Apache License 2.0](LICENSE).

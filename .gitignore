@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+.python-version.local
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Node / web
+node_modules/
+web/.svelte-kit/
+web/build/
+web/test-results/
+web/playwright-report/
+.pnpm-store/
+
+# Built frontend bundled into the Python package (built in CI / release)
+src/openbooktranslation/server/static/
+
+# Local data and secrets: never commit
+.env
+.env.*
+*.sqlite
+*.sqlite-journal
+/projects/
+/local-data/
+
+# Editors / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store

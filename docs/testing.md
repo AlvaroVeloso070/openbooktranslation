@@ -1,0 +1,92 @@
+# Testing strategy
+
+**Tests are mandatory.** Every story ships with tests, and no epic is done without the tests listed in its *Required tests* section. This document defines how we test, so every session does it the same way.
+
+## Principles
+
+1. **Offline by default.** `uv run pytest` and `pnpm -C web test` never touch the network or a real LLM. A network guard fixture (`pytest-socket` or equivalent) fails any test that tries.
+2. **Fakes over mocks** where we own the interface: use `FakeEngine` for pipeline and server tests. Mock only third-party boundaries, such as the `claude-agent-sdk` query function and the `anthropic` client.
+3. **Behaviour, not implementation.** Assert on outputs, files, database state and events, not on private calls.
+4. **Bug fixes start with a failing test.**
+5. **Deterministic.** No sleeps; use fake clocks for retry and pause timing. Seed Hypothesis in CI for reproducibility (`derandomize` profile).
+
+## Tooling
+
+| Layer | Tool |
+|---|---|
+| Python unit and integration | `pytest`, `pytest-asyncio` (auto mode), `pytest-cov` (branch), `hypothesis`, `pytest-socket` |
+| HTTP API | `httpx.AsyncClient` with ASGI transport against the FastAPI app factory |
+| Frontend unit | Vitest + `@testing-library/svelte` |
+| End-to-end | Playwright, against `obt serve --engine fake --data-dir <tmp>` |
+| EPUB validity | [epubcheck](https://github.com/w3c/epubcheck) (opt-in marker; runs in CI where Java is available) |
+| Static checks | `ruff` (lint and format), `pyright` (strict on `src/`), `svelte-check` |
+
+## Test layout
+
+```
+tests/
+  conftest.py                 # tmp data dir, network guard, fake clock, factories
+  fixtures/
+    books/
+      minimal-epub3/          # unpacked sources; zipped by a fixture at test time
+      minimal-epub2-ncx/
+      inline-heavy/           # nested em/strong/a/sup, footnotes, br, img
+      gutenberg-short.epub    # one small public-domain book, checked in
+    text/                     # .txt and .md samples
+  unit/                       # mirrors src/openbooktranslation/...
+  integration/                # storage + pipeline + formats together
+  contract/                   # engine contract suite, parametrized over engines
+  api/                        # FastAPI routers
+web/src/**/*.test.ts          # Vitest
+web/e2e/*.spec.ts             # Playwright
+```
+
+- Build EPUB fixtures **programmatically** from small unpacked trees, so the inputs are readable and easy to change.
+- Keep binary fixtures to a minimum: one small Gutenberg book, with its license notice kept.
+
+## Markers
+
+| Marker | Meaning | How to run |
+|---|---|---|
+| *(none)* | Default offline suite | `uv run pytest` |
+| `live` | Calls a real engine (Claude subscription or API) | `OBT_LIVE_TESTS=1 uv run pytest -m live` |
+| `epubcheck` | Validates produced EPUBs with epubcheck | `uv run pytest -m epubcheck` (needs `EPUBCHECK_JAR` or `epubcheck` on PATH) |
+| `slow` | Takes longer than 2 s; still offline | included by default; `-m "not slow"` for quick loops |
+
+Live tests are **smoke tests only**: one tiny chunk, asserting structure, not wording. They must not burn meaningful quota.
+
+## The engine contract suite
+
+`tests/contract/test_engine_contract.py` is parametrized over engine factories. Each factory provides:
+- a successful engine
+- an engine forced into rate-limit, auth-required, invalid-output and unavailable states
+
+For `claude-subscription` and `anthropic-api`, these states come from a mocked SDK. For `fake`, they come from its modes.
+
+Every engine must pass these checks:
+- `translate` returns exactly the requested ids, and the texts pass placeholder validation
+- usage is reported, or `None` if the engine lacks `reports_usage`
+- vendor errors map to `RateLimited` (with `retry_after` when the vendor provides one), `AuthRequired`, `EngineUnavailable` and `InvalidOutput`
+- malformed JSON, missing ids or broken placeholders raise `InvalidOutput`, never a partial result
+- `health()` returns the right state for: not installed, not logged in, ok
+- no credential files are read; a fixture asserts nothing opens paths under `~/.claude`, `~/.codex` or `~/.gemini`
+- cancellation (`asyncio.CancelledError`) propagates and leaves no orphan subprocess
+
+New engines (E09) are only accepted once they pass this suite.
+
+## Coverage
+
+- Branch coverage on `src/openbooktranslation` must be **≥ 85%**. CI enforces it with `--cov-fail-under=85`.
+- Coverage exclusions (`# pragma: no cover`) need a comment explaining why.
+- Frontend: Vitest coverage is reported, without a hard gate in the MVP. Each screen gets at least one Playwright happy path.
+
+## CI (GitHub Actions)
+
+| Job | Steps |
+|---|---|
+| `python` | `uv sync` → `ruff check` → `ruff format --check` → `pyright` → `pytest` (coverage gate) on Ubuntu, with Python 3.12 and 3.13 |
+| `web` | `pnpm install` → `svelte-check` → `vitest run` → `build` |
+| `e2e` | needs `python` and `web`; builds the UI, then runs `playwright test` against `obt serve --engine fake` |
+| `epubcheck` | Java + epubcheck; `pytest -m epubcheck` |
+
+`live` tests never run in CI.

@@ -1,0 +1,77 @@
+# CLAUDE.md: working on OpenBookTranslation
+
+This file is the entry point for AI coding sessions (and a quick brief for humans).
+
+## Project in one paragraph
+
+OpenBookTranslation is a local-first, open-source tool that translates whole books with LLMs the user already subscribes to.
+
+- **Stack:**
+  - Python 3.12+ with `uv`
+  - FastAPI backend serving a SvelteKit static frontend on `127.0.0.1`
+  - SQLite per project
+  - EPUB handled with `zipfile` + `lxml`
+- **Engines** are pluggable adapters. The MVP engines are the user's Claude subscription (through `claude-agent-sdk`) and an Anthropic API key.
+- **Before writing code, read:**
+  - [docs/architecture.md](docs/architecture.md)
+  - [docs/testing.md](docs/testing.md)
+  - the epic you are implementing in [docs/epics/](docs/epics/README.md)
+
+## Language
+
+Everything in this repository is written in **English**: code, identifiers, comments, docs, commit messages, UI strings (UI i18n comes later).
+
+## Non-negotiable rules
+
+1. **Tests are mandatory.**
+   - Write tests with or before the code. A story or epic is not done without its tests; see the *Required tests* section of each epic.
+   - Never delete or weaken a test to make it pass. Fix the code, or explain why the test was wrong.
+   - The default test run makes **no network calls and no real LLM calls**. Use `FakeEngine` and mocked SDK clients. Real-engine tests carry `@pytest.mark.live` and are opt-in.
+   - Keep the coverage gate (≥ 85% branch coverage on `src/`) green.
+2. **Never touch LLM credentials.**
+   - Do not read, parse, copy, store, log or forward Claude, OpenAI or Google credential files or OAuth tokens (e.g. `~/.claude/`, `~/.codex/auth.json`).
+   - The subscription engine only invokes the official SDK or CLI, which authenticates on its own.
+   - API keys come from the environment or the official SDK's own credential resolution, never from our storage.
+   - See [ADR 0002](docs/adr/0002-llm-engines-via-user-owned-cli-no-credentials.md).
+3. **Local only.** The server binds to `127.0.0.1` by default. No telemetry.
+4. **Branding.** Do not name or brand anything "Claude Code". "Powered by Claude" is fine.
+5. **Licensing.** The project is Apache-2.0. Do not add AGPL or GPL dependencies (e.g. `ebooklib`, `PyMuPDF`) without a new ADR.
+
+## Commands
+
+The commands become valid once epic E00 lands.
+
+```bash
+uv sync                              # install deps (incl. dev group)
+uv run pytest                        # unit + integration tests, coverage gate
+uv run pytest -m live                # opt-in real-engine smoke tests (needs OBT_LIVE_TESTS=1)
+uv run pytest -m epubcheck           # opt-in EPUB validation (needs Java + epubcheck)
+uv run ruff check . && uv run ruff format --check .
+uv run pyright
+uv run obt --help                    # CLI
+uv run obt serve                     # web UI (after E05/E06)
+
+pnpm -C web install
+pnpm -C web test                     # Vitest
+pnpm -C web test:e2e                 # Playwright (starts `obt serve` with the fake engine)
+pnpm -C web build                    # builds into src/openbooktranslation/server/static
+```
+
+## Code conventions
+
+- **Layout:** `src/` layout with package `openbooktranslation`. Tests live in `tests/`, mirroring the package structure.
+- **Types:**
+  - type hints everywhere; pyright in `strict` mode for `src/`
+  - pydantic v2 models for data crossing boundaries (config, API, engine requests and results)
+- **Async:** async I/O for engines, pipeline and server. Pure functions for parsing and segmenting.
+- **Errors:** typed exceptions; no bare `except`. Engines raise the errors defined in `engines/errors.py`.
+- **Logging:** `logging` with module loggers. Never log prompts that contain whole chapters at INFO level, and never log anything that looks like a credential.
+- **Dependencies:** add them with `uv add`. Keep the core lightweight; heavy optional deps (e.g. `docling`) go in extras.
+
+## Working on an epic
+
+1. Read `docs/epics/README.md` to check dependencies and status, then read the epic file.
+2. Implement the stories in order. Each story's acceptance criteria and the epic's **Required tests** define done.
+3. Meet the global **Definition of Done** in `docs/epics/README.md`.
+4. Update docs and ADRs if behaviour or decisions changed. Tick the epic's checklist and update its status in the index table.
+5. Do not start work belonging to a later epic. Note follow-ups in the epic file instead.
