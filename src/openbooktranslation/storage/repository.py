@@ -38,7 +38,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter, computed_field
 
@@ -84,6 +84,9 @@ _PIPELINE_RESULT_FROM = frozenset({S.IN_PROGRESS})
 _REQUEUE_FROM = frozenset({S.DONE, S.FAILED, S.EDITED})
 _PENDING = frozenset({S.PENDING})
 
+ANY_CHECK = "any"
+"""The ``check`` filter value that matches blocks with any finding."""
+
 
 # ---------------------------------------------------------------- models
 
@@ -108,6 +111,8 @@ class ProjectInfo(BaseModel):
     """The reader options used at import; export must use the same ones."""
     source_sha256: str | None = None
     """SHA-256 of the source file (hex); ``None`` for projects imported before E04."""
+    analyzed_at: datetime | None = None
+    """When the analyze stage last ran (``None``: never)."""
     created_at: datetime
     updated_at: datetime
 
@@ -202,6 +207,60 @@ class JobRecord(BaseModel):
     finished_at: datetime | None
 
 
+class FindingRecord(BaseModel):
+    """A stored QA finding."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    block_id: str
+    document_idx: int
+    check: str
+    severity: str
+    message: str
+    created_at: datetime
+
+
+class FindingSummary(BaseModel):
+    """Finding counts (of a document or the whole book)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    total: int
+    blocks: int
+    """Blocks with at least one finding."""
+    by_check: dict[str, int]
+    by_severity: dict[str, int]
+
+
+class RevisionRecord(BaseModel):
+    """A correction applied by the LLM review pass."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    block_id: str
+    job_id: int | None
+    old_text: str
+    new_text: str
+    engine: str | None
+    model: str | None
+    created_at: datetime
+
+
+class FindingLike(Protocol):
+    """What :meth:`Repository.replace_findings` stores (``qa.Finding`` fits)."""
+
+    @property
+    def block_id(self) -> str: ...
+    @property
+    def check(self) -> str: ...
+    @property
+    def severity(self) -> str: ...
+    @property
+    def message(self) -> str: ...
+
+
 class UsageSummary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -282,6 +341,76 @@ def _translation_record(row: Sequence[Any]) -> TranslationRecord:
         error=row[7],
         updated_at=_parse_ts(row[8]),
     )
+
+
+_FINDING_COLUMNS = (
+    'f.id, f.block_id, b.document_idx, f."check", f.severity, f.message, f.created_at'
+)
+_FINDING_FROM = " FROM qa_findings f JOIN blocks b ON b.id = f.block_id"
+_REVISION_COLUMNS = "id, block_id, job_id, old_text, new_text, engine, model, created_at"
+
+
+def _finding_record(row: Sequence[Any]) -> FindingRecord:
+    return FindingRecord(
+        id=row[0],
+        block_id=row[1],
+        document_idx=row[2],
+        check=row[3],
+        severity=row[4],
+        message=row[5],
+        created_at=datetime.fromisoformat(row[6]),
+    )
+
+
+def _revision_record(row: Sequence[Any]) -> RevisionRecord:
+    return RevisionRecord(
+        id=row[0],
+        block_id=row[1],
+        job_id=row[2],
+        old_text=row[3],
+        new_text=row[4],
+        engine=row[5],
+        model=row[6],
+        created_at=datetime.fromisoformat(row[7]),
+    )
+
+
+def _in_batches(ids: Sequence[str], size: int = 500) -> Iterable[Sequence[str]]:
+    """Slices of ``ids`` small enough for SQLite's limit on bound parameters."""
+    for start in range(0, len(ids), size):
+        yield ids[start : start + size]
+
+
+def _delete_findings(conn: sqlite3.Connection, ids: Sequence[str]) -> None:
+    for part in _in_batches(ids):
+        conn.execute(
+            f"DELETE FROM qa_findings WHERE block_id IN ({_placeholders(len(part))})",  # noqa: S608
+            part,
+        )
+
+
+def _block_filters(
+    document_idx: int,
+    status: TranslationStatus | None,
+    check: str | None,
+    revised: bool | None,
+) -> tuple[str, list[Any]]:
+    """The ``WHERE`` clause (and its parameters) of a filtered block listing."""
+    where = " WHERE b.document_idx = ?"
+    params: list[Any] = [document_idx]
+    if status is not None:
+        where += " AND t.status = ?"
+        params.append(status.value)
+    if check is not None:
+        where += " AND EXISTS (SELECT 1 FROM qa_findings f WHERE f.block_id = b.id"
+        if check != ANY_CHECK:
+            where += ' AND f."check" = ?'
+            params.append(check)
+        where += ")"
+    if revised is not None:
+        exists = "EXISTS (SELECT 1 FROM revisions r WHERE r.block_id = b.id)"
+        where += f" AND {exists}" if revised else f" AND NOT {exists}"
+    return where, params
 
 
 def _job_record(row: Sequence[Any]) -> JobRecord:
@@ -438,7 +567,7 @@ class Repository:
             row = conn.execute(
                 "SELECT slug, title, authors, source_format, source_file, original_filename,"
                 " book_language, source_language, target_language, format_options,"
-                " created_at, updated_at, source_sha256 FROM project WHERE id = 1"
+                " created_at, updated_at, source_sha256, analyzed_at FROM project WHERE id = 1"
             ).fetchone()
             if row is None:
                 raise StorageError(f"{self.path}: the project row is missing")
@@ -456,6 +585,7 @@ class Repository:
                 created_at=datetime.fromisoformat(row[10]),
                 updated_at=datetime.fromisoformat(row[11]),
                 source_sha256=row[12],
+                analyzed_at=_parse_ts(row[13]),
             )
 
         return await self._read(query)
@@ -478,6 +608,15 @@ class Repository:
 
         def update(conn: sqlite3.Connection) -> None:
             conn.execute("UPDATE project SET source_sha256 = ? WHERE id = 1", (digest,))
+
+        await self._write(update)
+
+    async def set_analyzed_at(self, when: datetime | None) -> None:
+        """Record when the analyze stage ran (``None`` forgets it, so a job runs it again)."""
+        stamp = None if when is None else _ts(when)
+
+        def update(conn: sqlite3.Connection) -> None:
+            conn.execute("UPDATE project SET analyzed_at = ? WHERE id = 1", (stamp,))
 
         await self._write(update)
 
@@ -537,22 +676,67 @@ class Repository:
         status: TranslationStatus | None = None,
         offset: int = 0,
         limit: int | None = None,
+        *,
+        check: str | None = None,
+        revised: bool | None = None,
     ) -> list[BlockRecord]:
-        """The blocks of one document in reading order, optionally filtered and paginated."""
+        """The blocks of one document in reading order, optionally filtered and paginated.
+
+        ``check`` keeps the blocks with a QA finding of that check (:data:`ANY_CHECK`: any
+        finding); ``revised`` keeps the blocks with (``True``) or without (``False``) an LLM
+        revision.
+        """
         if offset < 0:
             raise ValueError(f"offset must be >= 0, got {offset}")
         if limit is not None and limit < 0:
             raise ValueError(f"limit must be >= 0, got {limit}")
-        sql = f"SELECT {_BLOCK_COLUMNS}{_BLOCK_FROM} WHERE b.document_idx = ?"
-        params: list[Any] = [document_idx]
-        if status is not None:
-            sql += " AND t.status = ?"
-            params.append(status.value)
-        sql += " ORDER BY b.seq LIMIT ? OFFSET ?"
+        where, params = _block_filters(document_idx, status, check, revised)
+        sql = f"SELECT {_BLOCK_COLUMNS}{_BLOCK_FROM}{where} ORDER BY b.seq LIMIT ? OFFSET ?"
         params += [-1 if limit is None else limit, offset]
 
         def query(conn: sqlite3.Connection) -> list[BlockRecord]:
             return [_block_record(row) for row in conn.execute(sql, params)]
+
+        return await self._read(query)
+
+    async def count_blocks(
+        self,
+        document_idx: int,
+        status: TranslationStatus | None = None,
+        *,
+        check: str | None = None,
+        revised: bool | None = None,
+    ) -> int:
+        """How many blocks :meth:`blocks` returns with these filters (without pagination)."""
+        where, params = _block_filters(document_idx, status, check, revised)
+        sql = f"SELECT count(*){_BLOCK_FROM}{where}"
+
+        def query(conn: sqlite3.Connection) -> int:
+            row: tuple[int] = conn.execute(sql, params).fetchone()
+            return row[0]
+
+        return await self._read(query)
+
+    async def translated_blocks(
+        self, scope: Iterable[int] | None = None, block_ids: Iterable[str] | None = None
+    ) -> list[BlockRecord]:
+        """Blocks with a translation (``done`` or ``edited``), in reading order, limited to the
+        documents in ``scope`` and/or the given ``block_ids``."""
+        sql = (
+            f"SELECT {_BLOCK_COLUMNS}{_BLOCK_FROM}"
+            " WHERE t.status IN ('done', 'edited') AND t.text IS NOT NULL"
+        )
+        params: list[Any] = []
+        if scope is not None:
+            indexes = sorted(set(scope))
+            sql += f" AND b.document_idx IN ({_placeholders(len(indexes))})"
+            params += indexes
+        sql += " ORDER BY b.document_idx, b.seq"
+        wanted = None if block_ids is None else set(block_ids)
+
+        def query(conn: sqlite3.Connection) -> list[BlockRecord]:
+            records = [_block_record(row) for row in conn.execute(sql, params)]
+            return records if wanted is None else [r for r in records if r.id in wanted]
 
         return await self._read(query)
 
@@ -683,7 +867,8 @@ class Repository:
         """``in_progress`` → ``done`` with the given texts; returns the ids that were saved.
 
         ``edited`` blocks are skipped (a user edit always wins); any other status raises
-        :class:`InvalidTransition` and nothing is written.
+        :class:`InvalidTransition` and nothing is written. The QA findings of the saved blocks
+        are deleted (they describe the old text).
         """
         ids = list(translations)
         stamp = _ts(self.clock())
@@ -704,6 +889,7 @@ class Repository:
                 ],
             )
             if saving:
+                _delete_findings(conn, saving)
                 self._touch(conn, stamp)
             return saving
 
@@ -737,7 +923,8 @@ class Repository:
 
     async def edit_translation(self, block_id: str, text: str) -> None:
         """A manual edit: any status → ``edited`` with ``text``. The pipeline never overwrites
-        an edited block. Placeholder validation is the caller's job (E05)."""
+        an edited block. Placeholder validation is the caller's job (E05). The block's QA
+        findings are deleted (they describe the old text)."""
         stamp = _ts(self.clock())
 
         def update(conn: sqlite3.Connection) -> None:
@@ -747,6 +934,7 @@ class Repository:
                 " updated_at = ? WHERE block_id = ?",
                 (text, stamp, block_id),
             )
+            _delete_findings(conn, [block_id])
             self._touch(conn, stamp)
 
         await self._write(update)
@@ -884,6 +1072,179 @@ class Repository:
 
         return await self._read(query)
 
+    # ------------------------------------------------------------ QA findings
+
+    async def replace_findings(
+        self, block_ids: Iterable[str], findings: Sequence[FindingLike]
+    ) -> None:
+        """Replace the findings of ``block_ids`` (the blocks that were checked) with
+        ``findings``, in one transaction. Every finding must belong to one of those blocks."""
+        ids = list(dict.fromkeys(block_ids))
+        stray = {f.block_id for f in findings} - set(ids)
+        if stray:
+            raise ValueError(f"findings for blocks that were not checked: {sorted(stray)}")
+        stamp = _ts(self.clock())
+
+        def update(conn: sqlite3.Connection) -> None:
+            _statuses(conn, ids)
+            _delete_findings(conn, ids)
+            conn.executemany(
+                'INSERT INTO qa_findings (block_id, "check", severity, message, created_at)'
+                " VALUES (?, ?, ?, ?, ?)",
+                [(f.block_id, f.check, f.severity, f.message, stamp) for f in findings],
+            )
+
+        await self._write(update)
+
+    async def findings(
+        self,
+        *,
+        document_idx: int | None = None,
+        check: str | None = None,
+        severity: str | None = None,
+        offset: int = 0,
+        limit: int | None = None,
+    ) -> tuple[list[FindingRecord], int]:
+        """Findings in reading order (then check order), filtered and paginated, with the
+        total number that match the filters."""
+        where: list[str] = []
+        params: list[Any] = []
+        if document_idx is not None:
+            where.append("b.document_idx = ?")
+            params.append(document_idx)
+        if check is not None:
+            where.append('f."check" = ?')
+            params.append(check)
+        if severity is not None:
+            where.append("f.severity = ?")
+            params.append(severity)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        select = (
+            f"SELECT {_FINDING_COLUMNS}{_FINDING_FROM}{clause}"
+            " ORDER BY b.document_idx, b.seq, f.id LIMIT ? OFFSET ?"
+        )
+        count = f"SELECT count(*){_FINDING_FROM}{clause}"
+
+        def query(conn: sqlite3.Connection) -> tuple[list[FindingRecord], int]:
+            rows = conn.execute(select, [*params, -1 if limit is None else limit, offset])
+            records = [_finding_record(row) for row in rows]
+            total: tuple[int] = conn.execute(count, params).fetchone()
+            return records, total[0]
+
+        return await self._read(query)
+
+    async def findings_for(self, block_ids: Sequence[str]) -> dict[str, list[FindingRecord]]:
+        """The findings of each block (blocks without findings are left out)."""
+        ids = list(dict.fromkeys(block_ids))
+
+        def query(conn: sqlite3.Connection) -> dict[str, list[FindingRecord]]:
+            result: dict[str, list[FindingRecord]] = {}
+            for part in _in_batches(ids):
+                rows = conn.execute(
+                    f"SELECT {_FINDING_COLUMNS}{_FINDING_FROM}"
+                    f" WHERE f.block_id IN ({_placeholders(len(part))}) ORDER BY f.id",
+                    part,
+                )
+                for row in rows:
+                    record = _finding_record(row)
+                    result.setdefault(record.block_id, []).append(record)
+            return result
+
+        return await self._read(query)
+
+    async def finding_summary(self, document_idx: int | None = None) -> FindingSummary:
+        """Finding counts per check and per severity, for one document or the whole book."""
+        clause = "" if document_idx is None else " WHERE b.document_idx = ?"
+        params: tuple[Any, ...] = () if document_idx is None else (document_idx,)
+        sql = f'SELECT f.block_id, f."check", f.severity{_FINDING_FROM}{clause}'
+
+        def query(conn: sqlite3.Connection) -> FindingSummary:
+            by_check: dict[str, int] = {}
+            by_severity: dict[str, int] = {}
+            blocks: set[str] = set()
+            total = 0
+            for block_id, check, severity in conn.execute(sql, params):
+                total += 1
+                blocks.add(block_id)
+                by_check[check] = by_check.get(check, 0) + 1
+                by_severity[severity] = by_severity.get(severity, 0) + 1
+            return FindingSummary(
+                total=total, blocks=len(blocks), by_check=by_check, by_severity=by_severity
+            )
+
+        return await self._read(query)
+
+    # ------------------------------------------------------------ revisions
+
+    async def revise_translations(
+        self,
+        changes: Mapping[str, tuple[str, str]],
+        engine: str,
+        model: str | None,
+        job_id: int | None,
+    ) -> list[str]:
+        """Apply LLM review corrections: ``block id → (old text, new text)``.
+
+        A block is revised only while it is ``done`` with exactly ``old text`` (an ``edited``
+        block, or one changed meanwhile, is left alone); each revision is recorded and the
+        block's findings are deleted. Returns the revised ids.
+        """
+        ids = list(changes)
+        stamp = _ts(self.clock())
+
+        def update(conn: sqlite3.Connection) -> list[str]:
+            _statuses(conn, ids)
+            revised: list[str] = []
+            for block_id in ids:
+                old, new = changes[block_id]
+                cursor = conn.execute(
+                    "UPDATE translations SET text = ?, engine = ?, model = ?, updated_at = ?"
+                    " WHERE block_id = ? AND status = 'done' AND text = ?",
+                    (new, engine, model, stamp, block_id, old),
+                )
+                if cursor.rowcount == 0:
+                    continue
+                conn.execute(
+                    "INSERT INTO revisions (block_id, job_id, old_text, new_text, engine, model,"
+                    " created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (block_id, job_id, old, new, engine, model, stamp),
+                )
+                revised.append(block_id)
+            if revised:
+                _delete_findings(conn, revised)
+                self._touch(conn, stamp)
+            return revised
+
+        return await self._write(update)
+
+    async def revisions_for(self, block_ids: Sequence[str]) -> dict[str, list[RevisionRecord]]:
+        """The revisions of each block, newest first (blocks without any are left out)."""
+        ids = list(dict.fromkeys(block_ids))
+
+        def query(conn: sqlite3.Connection) -> dict[str, list[RevisionRecord]]:
+            result: dict[str, list[RevisionRecord]] = {}
+            for part in _in_batches(ids):
+                rows = conn.execute(
+                    f"SELECT {_REVISION_COLUMNS} FROM revisions"  # noqa: S608 - constant parts
+                    f" WHERE block_id IN ({_placeholders(len(part))}) ORDER BY id DESC",
+                    part,
+                )
+                for row in rows:
+                    record = _revision_record(row)
+                    result.setdefault(record.block_id, []).append(record)
+            return result
+
+        return await self._read(query)
+
+    async def revised_in_job(self, job_id: int) -> set[str]:
+        """The blocks the review pass of ``job_id`` revised."""
+
+        def query(conn: sqlite3.Connection) -> set[str]:
+            rows = conn.execute("SELECT block_id FROM revisions WHERE job_id = ?", (job_id,))
+            return {row[0] for row in rows}
+
+        return await self._read(query)
+
     # ------------------------------------------------------------ usage
 
     async def record_usage(
@@ -938,15 +1299,20 @@ class Repository:
 
 
 __all__ = [
+    "ANY_CHECK",
     "TERMINAL_JOB_STATUSES",
     "BlockRecord",
     "DocumentInfo",
     "DocumentProgress",
+    "FindingLike",
+    "FindingRecord",
+    "FindingSummary",
     "JobRecord",
     "JobStatus",
     "Progress",
     "ProjectInfo",
     "Repository",
+    "RevisionRecord",
     "StatusCounts",
     "TranslationRecord",
     "TranslationStatus",

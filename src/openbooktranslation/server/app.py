@@ -26,7 +26,15 @@ from openbooktranslation.pipeline.jobs import JobManager, default_engine_factory
 from openbooktranslation.server.errors import ApiError, install_error_handlers
 from openbooktranslation.server.fake_script import override_factory
 from openbooktranslation.server.health import HealthCache
-from openbooktranslation.server.routers import blocks, config, exports, jobs, projects, system
+from openbooktranslation.server.routers import (
+    blocks,
+    config,
+    exports,
+    jobs,
+    projects,
+    quality,
+    system,
+)
 from openbooktranslation.server.security import (
     LocalSecurityMiddleware,
     content_security_policy,
@@ -116,7 +124,7 @@ def create_app(
     )
     app.state.obt = state
     install_error_handlers(app)
-    for module in (system, projects, blocks, config, jobs, exports):
+    for module in (system, projects, blocks, config, jobs, exports, quality):
         app.include_router(module.router, prefix=API_PREFIX)
 
     index = None if opts.static_dir is None else opts.static_dir / "index.html"

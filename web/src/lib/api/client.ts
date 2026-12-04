@@ -9,12 +9,15 @@ import createClient from 'openapi-fetch';
 import { toasts } from '#lib/stores/toasts.svelte.ts';
 import type { paths } from './schema';
 import type {
+	CheckFilter,
+	CheckName,
 	ErrorInfo,
 	FieldError,
 	GlossaryEntry,
 	OutputFormat,
 	PipelineConfig,
 	PlaceholderProblem,
+	Severity,
 	TranslationStatus
 } from './types';
 
@@ -120,7 +123,13 @@ export const api = {
 	blocks: (
 		slug: string,
 		idx: number,
-		query: { status?: TranslationStatus | null; offset?: number; limit?: number } = {},
+		query: {
+			status?: TranslationStatus | null;
+			check?: CheckFilter | null;
+			revised?: boolean | null;
+			offset?: number;
+			limit?: number;
+		} = {},
 		o?: CallOptions
 	) =>
 		call(
@@ -201,6 +210,21 @@ export const api = {
 				}),
 			o
 		),
+
+	analyze: (slug: string, o?: CallOptions) =>
+		call(() => client.POST('/api/projects/{slug}/analyze', at(slug)), o),
+	runQa: (slug: string, o?: CallOptions) => call(() => client.POST('/api/projects/{slug}/qa', at(slug)), o),
+	findings: (
+		slug: string,
+		query: {
+			document?: number | null;
+			check?: CheckName | null;
+			severity?: Severity | null;
+			offset?: number;
+			limit?: number;
+		} = {},
+		o?: CallOptions
+	) => call(() => client.GET('/api/projects/{slug}/findings', { params: { path: { slug }, query } }), o),
 
 	buildExport: (slug: string, format: OutputFormat | null = null, o?: CallOptions) =>
 		call(() => client.POST('/api/projects/{slug}/exports', { ...at(slug), body: { format } }), o),

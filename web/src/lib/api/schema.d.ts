@@ -203,7 +203,8 @@ export interface paths {
         };
         /**
          * List Blocks
-         * @description The blocks of one document in reading order, optionally filtered by status.
+         * @description The blocks of one document in reading order, optionally filtered by status, by QA
+         *     finding (``check``: one check, or ``any``) and by whether the LLM review revised them.
          */
         get: operations["list_blocks"];
         put?: never;
@@ -223,7 +224,7 @@ export interface paths {
         };
         /**
          * Get Block
-         * @description One block with its translation state.
+         * @description One block with its translation state, QA findings and latest revision.
          */
         get: operations["get_block"];
         put?: never;
@@ -483,10 +484,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{slug}/analyze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyze Project
+         * @description Run the analyze stage now: one engine request over the headings and the opening of
+         *     each chapter. New terms are added to the glossary (``source: analyze``) and the style
+         *     notes are saved in ``pipeline.yaml``. 409 while a job runs.
+         */
+        post: operations["analyze_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/qa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Project Qa
+         * @description Run the deterministic QA checks over every translated block now (no engine calls).
+         *     409 while a job runs.
+         */
+        post: operations["run_project_qa"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Findings
+         * @description QA findings in reading order, optionally for one document, check or severity.
+         */
+        get: operations["list_findings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AnalyzeOut */
+        AnalyzeOut: {
+            /** Added */
+            added: components["schemas"]["GlossaryEntry"][];
+            /** Proposed */
+            proposed: number;
+            /** Style Notes */
+            style_notes: string;
+            /** Sampled Blocks */
+            sampled_blocks: number;
+            /** Sampled Tokens */
+            sampled_tokens: number;
+        };
         /**
          * AnalyzeStage
          * @description Glossary and style analysis before translating (E07).
@@ -497,6 +574,35 @@ export interface components {
              * @default false
              */
             enabled: boolean;
+            /**
+             * Sample Tokens
+             * @default 600
+             */
+            sample_tokens: number;
+            /**
+             * Max Total Tokens
+             * @default 24000
+             */
+            max_total_tokens: number;
+            /**
+             * Style Notes
+             * @default
+             */
+            style_notes: string;
+        };
+        /**
+         * BilingualConfig
+         * @description Options of the ``bilingual-epub`` output.
+         */
+        BilingualConfig: {
+            /**
+             * Headings
+             * @default both
+             * @enum {string}
+             */
+            headings: "both" | "translation";
+            /** Css */
+            css?: string | null;
         };
         /** BlockEditIn */
         BlockEditIn: {
@@ -535,6 +641,9 @@ export interface components {
             model: string | null;
             /** Updated At */
             updated_at: string | null;
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            revision: components["schemas"]["RevisionOut"] | null;
         };
         /** BlockPage */
         BlockPage: {
@@ -744,6 +853,62 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** FindingOut */
+        FindingOut: {
+            /** Id */
+            id: number;
+            /** Block Id */
+            block_id: string;
+            /** Document Idx */
+            document_idx: number;
+            /**
+             * Check
+             * @enum {string}
+             */
+            check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts";
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "info" | "warning" | "error";
+            /** Message */
+            message: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** FindingPage */
+        FindingPage: {
+            /** Items */
+            items: components["schemas"]["FindingOut"][];
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
+            summary: components["schemas"]["FindingSummary"];
+        };
+        /**
+         * FindingSummary
+         * @description Finding counts (of a document or the whole book).
+         */
+        FindingSummary: {
+            /** Total */
+            total: number;
+            /** Blocks */
+            blocks: number;
+            /** By Check */
+            by_check: {
+                [key: string]: number;
+            };
+            /** By Severity */
+            by_severity: {
+                [key: string]: number;
+            };
+        };
         /** GlossaryDoc */
         GlossaryDoc: {
             /** Entries */
@@ -760,6 +925,14 @@ export interface components {
              * @default
              */
             note: string;
+            /** Kind */
+            kind?: ("name" | "place" | "term") | null;
+            /**
+             * Source
+             * @default user
+             * @enum {string}
+             */
+            source: "user" | "analyze";
         };
         /** HealthOut */
         HealthOut: {
@@ -836,6 +1009,30 @@ export interface components {
          * @enum {string}
          */
         JobStatus: "running" | "paused" | "completed" | "failed" | "cancelled" | "interrupted";
+        /**
+         * LengthRatioConfig
+         * @description Length-ratio check bounds: a default range plus overrides per language pair.
+         *
+         *     ``pairs`` keys are ``source:target`` language tags (``en:ja``); a key with primary subtags
+         *     (``en:zh``) also matches regional tags (``en:zh-Hant``). Built-in defaults cover pairs
+         *     whose scripts differ a lot in density (e.g. alphabetic → CJK).
+         */
+        LengthRatioConfig: {
+            /**
+             * Min
+             * @default 0.5
+             */
+            min: number;
+            /**
+             * Max
+             * @default 2
+             */
+            max: number;
+            /** Pairs */
+            pairs?: {
+                [key: string]: components["schemas"]["RatioBounds"];
+            };
+        };
         /** OutputConfig */
         OutputConfig: {
             /**
@@ -844,6 +1041,12 @@ export interface components {
              * @enum {string}
              */
             format: "epub" | "bilingual-epub" | "md" | "txt";
+            /**
+             * @default {
+             *       "headings": "both"
+             *     }
+             */
+            bilingual: components["schemas"]["BilingualConfig"];
         };
         /**
          * PipelineConfig
@@ -875,7 +1078,10 @@ export interface components {
             /**
              * @default {
              *       "analyze": {
-             *         "enabled": false
+             *         "enabled": false,
+             *         "max_total_tokens": 24000,
+             *         "sample_tokens": 600,
+             *         "style_notes": ""
              *       },
              *       "translate": {
              *         "chunk_tokens": 2000,
@@ -887,14 +1093,24 @@ export interface components {
              *       },
              *       "review": {
              *         "enabled": false,
-             *         "llm_pass": false
+             *         "length_ratio": {
+             *           "max": 2,
+             *           "min": 0.5,
+             *           "pairs": {}
+             *         },
+             *         "llm_pass": false,
+             *         "llm_scope": "findings",
+             *         "min_detect_chars": 40
              *       }
              *     }
              */
             stages: components["schemas"]["StagesConfig"];
             /**
              * @default {
-             *       "format": "epub"
+             *       "format": "epub",
+             *       "bilingual": {
+             *         "headings": "both"
+             *       }
              *     }
              */
             output: components["schemas"]["OutputConfig"];
@@ -968,6 +1184,9 @@ export interface components {
             /** Documents */
             documents: components["schemas"]["DocumentOut"][];
             usage: components["schemas"]["UsageSummary"];
+            /** Analyzed At */
+            analyzed_at: string | null;
+            findings: components["schemas"]["FindingSummary"];
         };
         /** ProjectSummaryOut */
         ProjectSummaryOut: {
@@ -1001,6 +1220,32 @@ export interface components {
             progress: components["schemas"]["StatusCounts"];
             latest_job: components["schemas"]["JobOut"] | null;
         };
+        /** QAOut */
+        QAOut: {
+            /** Checked */
+            checked: number;
+            /** Findings */
+            findings: number;
+            /** Flagged */
+            flagged: number;
+            summary: components["schemas"]["FindingSummary"];
+        };
+        /**
+         * RatioBounds
+         * @description Accepted ``len(translation) / len(source)`` range (characters, placeholders ignored).
+         */
+        RatioBounds: {
+            /**
+             * Min
+             * @default 0.5
+             */
+            min: number;
+            /**
+             * Max
+             * @default 2
+             */
+            max: number;
+        };
         /** RetranslateIn */
         RetranslateIn: {
             /**
@@ -1029,6 +1274,46 @@ export interface components {
              * @default false
              */
             llm_pass: boolean;
+            /**
+             * Llm Scope
+             * @default findings
+             * @enum {string}
+             */
+            llm_scope: "findings" | "all";
+            /**
+             * @default {
+             *       "min": 0.5,
+             *       "max": 2,
+             *       "pairs": {}
+             *     }
+             */
+            length_ratio: components["schemas"]["LengthRatioConfig"];
+            /**
+             * Min Detect Chars
+             * @default 40
+             */
+            min_detect_chars: number;
+        };
+        /**
+         * RevisionOut
+         * @description A correction the LLM review pass made to a block.
+         */
+        RevisionOut: {
+            /** Old Text */
+            old_text: string;
+            /** New Text */
+            new_text: string;
+            /** Job Id */
+            job_id: number | null;
+            /** Engine */
+            engine: string | null;
+            /** Model */
+            model: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** SegmentationConfig */
         SegmentationConfig: {
@@ -1039,7 +1324,10 @@ export interface components {
         StagesConfig: {
             /**
              * @default {
-             *       "enabled": false
+             *       "enabled": false,
+             *       "sample_tokens": 600,
+             *       "max_total_tokens": 24000,
+             *       "style_notes": ""
              *     }
              */
             analyze: components["schemas"]["AnalyzeStage"];
@@ -1057,7 +1345,14 @@ export interface components {
             /**
              * @default {
              *       "enabled": false,
-             *       "llm_pass": false
+             *       "llm_pass": false,
+             *       "llm_scope": "findings",
+             *       "length_ratio": {
+             *         "max": 2,
+             *         "min": 0.5,
+             *         "pairs": {}
+             *       },
+             *       "min_detect_chars": 40
              *     }
              */
             review: components["schemas"]["ReviewStage"];
@@ -1194,7 +1489,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "job.started" | "job.progress" | "chunk.completed" | "chunk.failed" | "job.paused" | "job.resumed" | "job.completed" | "job.failed" | "job.cancelled";
+            type: "job.started" | "job.progress" | "chunk.completed" | "chunk.failed" | "job.paused" | "job.resumed" | "job.completed" | "job.failed" | "job.cancelled" | "stage.started" | "stage.completed" | "stage.failed" | "chunk.revised";
             /** Project */
             project: string;
             /** Job Id */
@@ -1872,6 +2167,8 @@ export interface operations {
         parameters: {
             query?: {
                 status?: components["schemas"]["TranslationStatus"] | null;
+                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts") | "any" | null;
+                revised?: boolean | null;
                 offset?: number;
                 limit?: number;
             };
@@ -2956,6 +3253,213 @@ export interface operations {
                     "application/epub+zip": unknown;
                     "text/markdown; charset=utf-8": unknown;
                     "text/plain; charset=utf-8": unknown;
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    analyze_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyzeOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The engine is rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The engine's analysis failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The engine needs a sign-in */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    run_project_qa: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QAOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_findings: {
+        parameters: {
+            query?: {
+                document?: number | null;
+                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts") | null;
+                severity?: ("info" | "warning" | "error") | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingPage"];
                 };
             };
             /** @description Bad request */

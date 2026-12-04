@@ -293,3 +293,51 @@ describe('RunScreen failed chunks', () => {
 		expect(screen.getByText(/2\s+blocks/)).toBeInTheDocument();
 	});
 });
+
+describe('RunScreen quality stages', () => {
+	it('shows the analysis and the review as they run', async () => {
+		setup(project({ latest_job: job() }));
+		const source = MockEventSource.last;
+		snapshot(source, job());
+		await tick();
+		expect(screen.queryByRole('heading', { name: 'Quality' })).not.toBeInTheDocument();
+
+		source.emit('stage.started', event('stage.started', { stage: 'analyze' }), 'r-1');
+		await tick();
+		expect(screen.getByRole('heading', { name: 'Quality' })).toBeInTheDocument();
+		expect(screen.getByText(/Analyzing the book/)).toBeInTheDocument();
+		source.emit('stage.completed', event('stage.completed', { stage: 'analyze', added: 2 }), 'r-2');
+		source.emit('stage.started', event('stage.started', { stage: 'review', llm_pass: true }), 'r-3');
+		source.emit('chunk.revised', event('chunk.revised', { block_ids: ['0000-00001'] }), 'r-4');
+		await tick();
+		expect(screen.getByText('Analysis: 2 new glossary entries.')).toBeInTheDocument();
+		expect(screen.getByText('Reviewing the translation (1 block corrected so far)…')).toBeInTheDocument();
+		source.emit(
+			'stage.completed',
+			event('stage.completed', { stage: 'review', llm_pass: true, findings: 3, flagged: 2, revised: 1 }),
+			'r-5'
+		);
+		await tick();
+		expect(
+			screen.getByText('Checks: 3 findings in 2 blocks; the engine corrected 1 block.')
+		).toBeInTheDocument();
+	});
+
+	it("lists the book's findings with a link to Review", () => {
+		setup(
+			project({
+				findings: {
+					total: 3,
+					blocks: 2,
+					by_check: { glossary: 2, artifacts: 1 },
+					by_severity: { warning: 3 }
+				}
+			})
+		);
+		expect(screen.getByText(/3\s+findings to look at: Glossary 2, Stray markup 1\./)).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Review them' })).toHaveAttribute(
+			'href',
+			'/projects/three-fables/review'
+		);
+	});
+});

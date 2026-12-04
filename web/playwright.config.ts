@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 // End-to-end specs (web/e2e/) run against the real server, `obt serve --engine-override fake`,
-// with a throwaway data directory: two servers, one plain and one whose fake engine is scripted
-// to hit a rate limit (OBT_FAKE_ENGINE_SCRIPT). The UI must be built first (`pnpm build`).
+// with a throwaway data directory: two servers, one whose fake engine answers the quality
+// stages and one whose fake engine is scripted to hit a rate limit (OBT_FAKE_ENGINE_SCRIPT). The UI must be built first (`pnpm build`).
 //
 // The config is evaluated by the runner and by every worker; the temp directory is created once
 // and handed down through the environment.
@@ -27,6 +27,22 @@ if (!process.env.OBT_E2E_TMP) {
 				{ call: 3, error: 'rate_limited', retry_after: 30 },
 				{ call: 10, error: 'rate_limited', retry_after: 3 }
 			]
+		})
+	);
+	// The main server's fake engine answers the quality stages (E07): the analysis proposes two
+	// names and the LLM review appends " (revisto)" to every block it is sent.
+	writeFileSync(
+		join(tmp, 'quality-script.json'),
+		JSON.stringify({
+			mode: 'prefix',
+			analysis: {
+				terms: [
+					{ term: 'Fox', translation: 'Raposa', kind: 'name', note: '' },
+					{ term: 'Crow', translation: 'Corvo', kind: 'name', note: '' }
+				],
+				style_notes: 'Plain, lively fable prose for young readers.'
+			},
+			review_suffix: ' (revisto)'
 		})
 	);
 	process.env.OBT_E2E_TMP = tmp;
@@ -76,7 +92,7 @@ export default defineConfig({
 		}
 	],
 	webServer: [
-		server(PORT, 'data-main'),
+		server(PORT, 'data-main', { OBT_FAKE_ENGINE_SCRIPT: join(TMP, 'quality-script.json') }),
 		server(LIMIT_PORT, 'data-limit', { OBT_FAKE_ENGINE_SCRIPT: join(TMP, 'fake-script.json') })
 	]
 });

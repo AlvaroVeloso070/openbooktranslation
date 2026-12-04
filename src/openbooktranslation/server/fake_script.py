@@ -9,11 +9,20 @@ fake engine::
         "prefix": null,  # default "[<target language>] "
         "latency": 0.2,  # seconds per call
         "failures": [{"call": 3, "error": "rate_limited", "retry_after": 30}],
+        "analysis": {
+            "terms": [{"term": "Fox", "translation": "Raposa", "kind": "name"}],
+            "style_notes": "Plain prose.",
+        },
+        "review_suffix": " (reviewed)",
     }
 
-``call`` counts engine calls over the whole server process (1-based), so a failure fires once:
-after a resume, the job goes on. ``error`` is one of ``rate_limited``, ``auth_required``,
-``unavailable``, ``refused`` and ``invalid_output``.
+``call`` counts engine calls (translations and JSON requests) over the whole server process
+(1-based), so a failure fires once: after a resume, the job goes on. ``error`` is one of
+``rate_limited``, ``auth_required``, ``unavailable``, ``refused`` and ``invalid_output``.
+
+The quality stages (E07) ask for JSON: the analyze stage gets ``analysis`` (no terms and no
+style notes by default) and the LLM review pass corrects every block it is sent by appending
+``review_suffix`` to its translation (no corrections without it).
 """
 
 from __future__ import annotations
@@ -22,11 +31,16 @@ import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from openbooktranslation.engines.base import Engine, TranslationRequest, TranslationResult
+from openbooktranslation.engines.base import (
+    Effort,
+    Engine,
+    TranslationRequest,
+    TranslationResult,
+)
 from openbooktranslation.engines.errors import (
     AuthRequired,
     ContentRefused,
@@ -37,7 +51,10 @@ from openbooktranslation.engines.errors import (
     RateLimited,
 )
 from openbooktranslation.engines.fake import FakeEngine
+from openbooktranslation.engines.output import validate_json_payload
 from openbooktranslation.pipeline.config import PipelineConfig
+from openbooktranslation.pipeline.stages.analyze import AnalysisResult
+from openbooktranslation.pipeline.stages.review import ReviewResult
 
 FAKE_SCRIPT_ENV = "OBT_FAKE_ENGINE_SCRIPT"
 OVERRIDABLE_ENGINES = ("fake",)
@@ -79,6 +96,10 @@ class FakeScript(BaseModel):
     prefix: str | None = None
     latency: float = Field(default=0.0, ge=0, le=60)
     failures: list[FakeFailure] = Field(default_factory=list[FakeFailure])
+    analysis: AnalysisResult = Field(
+        default_factory=lambda: AnalysisResult(terms=[], style_notes="")
+    )
+    review_suffix: str | None = None
 
 
 class _Counter:
@@ -99,12 +120,45 @@ class ScriptedFakeEngine(FakeEngine):
         self._failures = {failure.call: failure for failure in script.failures}
         self._counter = counter
 
-    async def translate(self, req: TranslationRequest) -> TranslationResult:
+        self._analysis = script.analysis
+        self._review_suffix = script.review_suffix
+
+    def _count_call(self) -> None:
         self._counter.calls += 1
         failure = self._failures.get(self._counter.calls)
         if failure is not None:
             raise failure.exception()
+
+    async def translate(self, req: TranslationRequest) -> TranslationResult:
+        self._count_call()
         return await super().translate(req)
+
+    async def complete_json[M: BaseModel](
+        self,
+        system: str,
+        user: str,
+        schema: type[M],
+        *,
+        model: str | None = None,
+        effort: Effort | None = None,
+    ) -> M:
+        self._count_call()
+        payload: Any
+        if schema is AnalysisResult:
+            payload = self._analysis.model_dump()
+        elif schema is ReviewResult:
+            blocks: list[dict[str, Any]] = json.loads(user)["blocks"]
+            suffix = self._review_suffix
+            payload = {
+                "translations": []
+                if suffix is None
+                else [{"id": b["id"], "text": b["translation"] + suffix} for b in blocks]
+            }
+        else:
+            return await super().complete_json(system, user, schema, model=model, effort=effort)
+        self.json_calls.append((system, user))
+        await self._delay()
+        return validate_json_payload(payload, schema)
 
 
 class FakeEngineFactory:

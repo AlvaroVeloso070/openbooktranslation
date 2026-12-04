@@ -784,7 +784,7 @@
           "blocks"
         ],
         "summary": "List Blocks",
-        "description": "The blocks of one document in reading order, optionally filtered by status.",
+        "description": "The blocks of one document in reading order, optionally filtered by status, by QA\nfinding (``check``: one check, or ``any``) and by whether the LLM review revised them.",
         "operationId": "list_blocks",
         "parameters": [
           {
@@ -819,6 +819,49 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "name": "check",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "placeholders",
+                    "length_ratio",
+                    "untranslated",
+                    "glossary",
+                    "artifacts"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "const": "any",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Check"
+            }
+          },
+          {
+            "name": "revised",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revised"
             }
           },
           {
@@ -905,7 +948,7 @@
           "blocks"
         ],
         "summary": "Get Block",
-        "description": "One block with its translation state.",
+        "description": "One block with its translation state, QA findings and latest revision.",
         "operationId": "get_block",
         "parameters": [
           {
@@ -2389,22 +2432,439 @@
           }
         }
       }
+    },
+    "/api/projects/{slug}/analyze": {
+      "post": {
+        "tags": [
+          "quality"
+        ],
+        "summary": "Analyze Project",
+        "description": "Run the analyze stage now: one engine request over the headings and the opening of\neach chapter. New terms are added to the glossary (``source: analyze``) and the style\nnotes are saved in ``pipeline.yaml``. 409 while a job runs.",
+        "operationId": "analyze_project",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyzeOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The engine is rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The engine's analysis failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The engine needs a sign-in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{slug}/qa": {
+      "post": {
+        "tags": [
+          "quality"
+        ],
+        "summary": "Run Project Qa",
+        "description": "Run the deterministic QA checks over every translated block now (no engine calls).\n409 while a job runs.",
+        "operationId": "run_project_qa",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QAOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{slug}/findings": {
+      "get": {
+        "tags": [
+          "quality"
+        ],
+        "summary": "List Findings",
+        "description": "QA findings in reading order, optionally for one document, check or severity.",
+        "operationId": "list_findings",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "document",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document"
+            }
+          },
+          {
+            "name": "check",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "placeholders",
+                    "length_ratio",
+                    "untranslated",
+                    "glossary",
+                    "artifacts"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Check"
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "info",
+                    "warning",
+                    "error"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Severity"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AnalyzeOut": {
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/GlossaryEntry"
+            },
+            "type": "array",
+            "title": "Added"
+          },
+          "proposed": {
+            "type": "integer",
+            "title": "Proposed"
+          },
+          "style_notes": {
+            "type": "string",
+            "title": "Style Notes"
+          },
+          "sampled_blocks": {
+            "type": "integer",
+            "title": "Sampled Blocks"
+          },
+          "sampled_tokens": {
+            "type": "integer",
+            "title": "Sampled Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "added",
+          "proposed",
+          "style_notes",
+          "sampled_blocks",
+          "sampled_tokens"
+        ],
+        "title": "AnalyzeOut"
+      },
       "AnalyzeStage": {
         "properties": {
           "enabled": {
             "type": "boolean",
             "title": "Enabled",
             "default": false
+          },
+          "sample_tokens": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 50.0,
+            "title": "Sample Tokens",
+            "default": 600
+          },
+          "max_total_tokens": {
+            "type": "integer",
+            "maximum": 150000.0,
+            "minimum": 100.0,
+            "title": "Max Total Tokens",
+            "default": 24000
+          },
+          "style_notes": {
+            "type": "string",
+            "maxLength": 10000,
+            "title": "Style Notes",
+            "default": ""
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "AnalyzeStage",
         "description": "Glossary and style analysis before translating (E07)."
+      },
+      "BilingualConfig": {
+        "properties": {
+          "headings": {
+            "type": "string",
+            "enum": [
+              "both",
+              "translation"
+            ],
+            "title": "Headings",
+            "default": "both"
+          },
+          "css": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Css"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "BilingualConfig",
+        "description": "Options of the ``bilingual-epub`` output."
       },
       "BlockEditIn": {
         "properties": {
@@ -2525,6 +2985,23 @@
               }
             ],
             "title": "Updated At"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/FindingOut"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -2542,7 +3019,9 @@
           "attempts",
           "engine",
           "model",
-          "updated_at"
+          "updated_at",
+          "findings",
+          "revision"
         ],
         "title": "BlockOut"
       },
@@ -3072,6 +3551,132 @@
         "title": "FieldError",
         "description": "One invalid field of a request."
       },
+      "FindingOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "block_id": {
+            "type": "string",
+            "title": "Block Id"
+          },
+          "document_idx": {
+            "type": "integer",
+            "title": "Document Idx"
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "placeholders",
+              "length_ratio",
+              "untranslated",
+              "glossary",
+              "artifacts"
+            ],
+            "title": "Check"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ],
+            "title": "Severity"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "block_id",
+          "document_idx",
+          "check",
+          "severity",
+          "message",
+          "created_at"
+        ],
+        "title": "FindingOut"
+      },
+      "FindingPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FindingOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/FindingSummary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "offset",
+          "limit",
+          "summary"
+        ],
+        "title": "FindingPage"
+      },
+      "FindingSummary": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "blocks": {
+            "type": "integer",
+            "title": "Blocks"
+          },
+          "by_check": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Check"
+          },
+          "by_severity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Severity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "blocks",
+          "by_check",
+          "by_severity"
+        ],
+        "title": "FindingSummary",
+        "description": "Finding counts (of a document or the whole book)."
+      },
       "GlossaryDoc": {
         "properties": {
           "entries": {
@@ -3104,6 +3709,31 @@
             "type": "string",
             "title": "Note",
             "default": ""
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "name",
+                  "place",
+                  "term"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "user",
+              "analyze"
+            ],
+            "title": "Source",
+            "default": "user"
           }
         },
         "additionalProperties": false,
@@ -3332,6 +3962,35 @@
         ],
         "title": "JobStatus"
       },
+      "LengthRatioConfig": {
+        "properties": {
+          "min": {
+            "type": "number",
+            "maximum": 100.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Min",
+            "default": 0.5
+          },
+          "max": {
+            "type": "number",
+            "maximum": 100.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max",
+            "default": 2.0
+          },
+          "pairs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RatioBounds"
+            },
+            "type": "object",
+            "title": "Pairs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LengthRatioConfig",
+        "description": "Length-ratio check bounds: a default range plus overrides per language pair.\n\n``pairs`` keys are ``source:target`` language tags (``en:ja``); a key with primary subtags\n(``en:zh``) also matches regional tags (``en:zh-Hant``). Built-in defaults cover pairs\nwhose scripts differ a lot in density (e.g. alphabetic → CJK)."
+      },
       "OutputConfig": {
         "properties": {
           "format": {
@@ -3344,6 +4003,12 @@
             ],
             "title": "Format",
             "default": "epub"
+          },
+          "bilingual": {
+            "$ref": "#/components/schemas/BilingualConfig",
+            "default": {
+              "headings": "both"
+            }
           }
         },
         "additionalProperties": false,
@@ -3380,7 +4045,10 @@
             "$ref": "#/components/schemas/StagesConfig",
             "default": {
               "analyze": {
-                "enabled": false
+                "enabled": false,
+                "max_total_tokens": 24000,
+                "sample_tokens": 600,
+                "style_notes": ""
               },
               "translate": {
                 "chunk_tokens": 2000,
@@ -3392,14 +4060,24 @@
               },
               "review": {
                 "enabled": false,
-                "llm_pass": false
+                "length_ratio": {
+                  "max": 2.0,
+                  "min": 0.5,
+                  "pairs": {}
+                },
+                "llm_pass": false,
+                "llm_scope": "findings",
+                "min_detect_chars": 40
               }
             }
           },
           "output": {
             "$ref": "#/components/schemas/OutputConfig",
             "default": {
-              "format": "epub"
+              "format": "epub",
+              "bilingual": {
+                "headings": "both"
+              }
             }
           },
           "segmentation": {
@@ -3579,6 +4257,21 @@
           },
           "usage": {
             "$ref": "#/components/schemas/UsageSummary"
+          },
+          "analyzed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analyzed At"
+          },
+          "findings": {
+            "$ref": "#/components/schemas/FindingSummary"
           }
         },
         "type": "object",
@@ -3598,7 +4291,9 @@
           "engine",
           "output_formats",
           "documents",
-          "usage"
+          "usage",
+          "analyzed_at",
+          "findings"
         ],
         "title": "ProjectOut"
       },
@@ -3689,6 +4384,55 @@
         ],
         "title": "ProjectSummaryOut"
       },
+      "QAOut": {
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "title": "Checked"
+          },
+          "findings": {
+            "type": "integer",
+            "title": "Findings"
+          },
+          "flagged": {
+            "type": "integer",
+            "title": "Flagged"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/FindingSummary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checked",
+          "findings",
+          "flagged",
+          "summary"
+        ],
+        "title": "QAOut"
+      },
+      "RatioBounds": {
+        "properties": {
+          "min": {
+            "type": "number",
+            "maximum": 100.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Min",
+            "default": 0.5
+          },
+          "max": {
+            "type": "number",
+            "maximum": 100.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max",
+            "default": 2.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RatioBounds",
+        "description": "Accepted ``len(translation) / len(source)`` range (characters, placeholders ignored)."
+      },
       "RetranslateIn": {
         "properties": {
           "force": {
@@ -3728,12 +4472,97 @@
             "type": "boolean",
             "title": "Llm Pass",
             "default": false
+          },
+          "llm_scope": {
+            "type": "string",
+            "enum": [
+              "findings",
+              "all"
+            ],
+            "title": "Llm Scope",
+            "default": "findings"
+          },
+          "length_ratio": {
+            "$ref": "#/components/schemas/LengthRatioConfig",
+            "default": {
+              "min": 0.5,
+              "max": 2.0,
+              "pairs": {}
+            }
+          },
+          "min_detect_chars": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Min Detect Chars",
+            "default": 40
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "ReviewStage",
         "description": "Quality checks and an optional LLM revision pass (E07)."
+      },
+      "RevisionOut": {
+        "properties": {
+          "old_text": {
+            "type": "string",
+            "title": "Old Text"
+          },
+          "new_text": {
+            "type": "string",
+            "title": "New Text"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "old_text",
+          "new_text",
+          "job_id",
+          "engine",
+          "model",
+          "created_at"
+        ],
+        "title": "RevisionOut",
+        "description": "A correction the LLM review pass made to a block."
       },
       "SegmentationConfig": {
         "properties": {
@@ -3754,7 +4583,10 @@
           "analyze": {
             "$ref": "#/components/schemas/AnalyzeStage",
             "default": {
-              "enabled": false
+              "enabled": false,
+              "sample_tokens": 600,
+              "max_total_tokens": 24000,
+              "style_notes": ""
             }
           },
           "translate": {
@@ -3772,7 +4604,14 @@
             "$ref": "#/components/schemas/ReviewStage",
             "default": {
               "enabled": false,
-              "llm_pass": false
+              "llm_pass": false,
+              "llm_scope": "findings",
+              "length_ratio": {
+                "max": 2.0,
+                "min": 0.5,
+                "pairs": {}
+              },
+              "min_detect_chars": 40
             }
           }
         },
@@ -3999,7 +4838,11 @@
               "job.resumed",
               "job.completed",
               "job.failed",
-              "job.cancelled"
+              "job.cancelled",
+              "stage.started",
+              "stage.completed",
+              "stage.failed",
+              "chunk.revised"
             ],
             "title": "Type",
             "type": "string"

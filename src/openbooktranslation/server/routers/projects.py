@@ -92,6 +92,8 @@ async def project_details(project: Project) -> ProjectOut:
             for doc in await repo.documents()
         ],
         usage=await repo.usage_summary(),
+        analyzed_at=info.analyzed_at,
+        findings=await repo.finding_summary(),
     )
 
 

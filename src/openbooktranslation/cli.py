@@ -10,7 +10,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, NoReturn, cast
+from typing import Annotated, Any, NoReturn
 
 import typer
 from pydantic import ValidationError
@@ -26,6 +26,7 @@ from rich.progress import (
 
 from openbooktranslation import __version__
 from openbooktranslation.engines.base import EngineHealth, HealthStatus
+from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
 from openbooktranslation.engines.registry import create_engine, list_engines
 from openbooktranslation.formats.errors import BookError
 from openbooktranslation.logging import configure_logging
@@ -39,13 +40,20 @@ from openbooktranslation.pipeline.config import (
     valid_output_formats,
 )
 from openbooktranslation.pipeline.events import Event, EventBus, Subscription
-from openbooktranslation.pipeline.jobs import JobManager
+from openbooktranslation.pipeline.jobs import JobAlreadyRunning, JobManager
+from openbooktranslation.pipeline.stages.analyze import AnalysisOutcome
 from openbooktranslation.pipeline.stages.rebuild import ExportError, ExportReport, export
+from openbooktranslation.pipeline.stages.review import QASummary
 from openbooktranslation.settings import Settings, SettingsError, load_settings
 from openbooktranslation.storage.errors import ProjectLockedError, ProjectNotFoundError
 from openbooktranslation.storage.paths import InvalidSlugError
 from openbooktranslation.storage.project import DEFAULT_PRESET, Project, ProjectStore
-from openbooktranslation.storage.repository import JobRecord, JobStatus
+from openbooktranslation.storage.repository import (
+    FindingRecord,
+    FindingSummary,
+    JobRecord,
+    JobStatus,
+)
 
 CLAUDE_CLI = "claude"
 
@@ -57,7 +65,7 @@ EX_NOPERM = 77
 """``translate`` paused because the engine needs the user to sign in (sysexits.h)."""
 EXIT_INTERRUPTED = 130
 HEALTH_TIMEOUT_SECONDS = 120.0
-OUTPUT_FORMAT_CHOICES = ("epub", "md", "txt")
+OUTPUT_FORMAT_CHOICES = ("epub", "bilingual-epub", "md", "txt")
 
 app = typer.Typer(
     name="obt",
@@ -390,7 +398,7 @@ def _output_format(value: str | None) -> OutputFormat | None:
         return None
     if value not in OUTPUT_FORMAT_CHOICES:
         _fail(f"--format must be one of {', '.join(OUTPUT_FORMAT_CHOICES)}", EXIT_USAGE)
-    return cast(OutputFormat, value)
+    return value
 
 
 @app.command()
@@ -427,7 +435,9 @@ def translate(
     format: Annotated[
         str | None,
         typer.Option(
-            "--format", help="Output format: epub, md or txt (the source's).", show_default=False
+            "--format",
+            help="Output format: the source's (epub, md or txt), or bilingual-epub for EPUB.",
+            show_default=False,
         ),
     ] = None,
     out: Annotated[
@@ -483,7 +493,9 @@ def export_command(
     format: Annotated[
         str | None,
         typer.Option(
-            "--format", help="Output format: epub, md or txt (the source's).", show_default=False
+            "--format",
+            help="Output format: the source's (epub, md or txt), or bilingual-epub for EPUB.",
+            show_default=False,
         ),
     ] = None,
     out: Annotated[
@@ -502,6 +514,84 @@ def export_command(
 
     for line in _export_lines(_run(run())):
         typer.echo(line)
+
+
+# ---------------------------------------------------------------- quality stages
+
+
+def _run_engine_task[T](coro: Coroutine[Any, Any, T]) -> T:
+    """:func:`_run`, plus clean exits for engine errors (rate limit 75, sign-in 77)."""
+    try:
+        return _run(coro)
+    except RateLimited as exc:
+        when = "" if exc.retry_after is None else f" (retry in about {exc.retry_after:.0f} s)"
+        _fail(f"usage or rate limit reached{when}: {exc.message}", EX_TEMPFAIL)
+    except AuthRequired as exc:
+        _fail(f"the engine needs you to sign in: {exc.hint or exc.message}", EX_NOPERM)
+    except (EngineError, JobAlreadyRunning) as exc:
+        _fail(str(exc))
+
+
+@app.command()
+def analyze(
+    ctx: typer.Context,
+    slug: Annotated[str, typer.Argument(help="The project to analyze.")],
+) -> None:
+    """Find names and key terms (into glossary.yaml) and write style notes (pipeline.yaml).
+
+    One engine request over the headings and the opening of each chapter. Existing glossary
+    entries are kept; review the new ones (source: analyze) before translating.
+    """
+    settings = _state(ctx).settings()
+    configure_logging(settings.log_level, settings.data_dir)
+
+    async def run() -> tuple[Project, AnalysisOutcome]:
+        project = await ProjectStore(settings.data_dir).open_project(slug)
+        return project, await JobManager(EventBus()).analyze(project)
+
+    project, outcome = _run_engine_task(run())
+    typer.echo(
+        f"Analyzed {outcome.sampled_blocks} block(s): {len(outcome.added)} new glossary "
+        f"entr{'y' if len(outcome.added) == 1 else 'ies'} ({outcome.proposed} proposed)."
+    )
+    for entry in outcome.added:
+        kind = f" ({entry.kind})" if entry.kind else ""
+        typer.echo(f"  + {entry.term} -> {entry.translation}{kind}")
+    if outcome.style_notes:
+        typer.echo(f"Style notes: {outcome.style_notes}")
+    typer.echo(
+        f"Review them in {project.paths.glossary} and {project.paths.pipeline}"
+        " (stages.analyze.style_notes) before translating."
+    )
+
+
+@app.command()
+def qa(
+    ctx: typer.Context,
+    slug: Annotated[str, typer.Argument(help="The project to check.")],
+    limit: Annotated[int, typer.Option("--limit", min=0, help="How many findings to list.")] = 20,
+) -> None:
+    """Run the quality checks over the translated blocks and list the findings."""
+    settings = _state(ctx).settings()
+    configure_logging(settings.log_level, settings.data_dir)
+
+    async def run() -> tuple[QASummary, FindingSummary, list[FindingRecord]]:
+        project = await ProjectStore(settings.data_dir).open_project(slug)
+        summary = await JobManager(EventBus()).run_qa(project)
+        findings, _total = await project.repo.findings(limit=limit)
+        return summary, await project.repo.finding_summary(), findings
+
+    summary, counts, findings = _run_engine_task(run())
+    typer.echo(
+        f"Checked {summary.checked} block(s): {summary.findings} finding(s) in "
+        f"{summary.flagged} block(s)."
+    )
+    for check, count in sorted(counts.by_check.items()):
+        typer.echo(f"  {check}: {count}")
+    for finding in findings:
+        typer.echo(f"{finding.block_id} [{finding.severity}] {finding.check}: {finding.message}")
+    if counts.total > len(findings):
+        typer.echo(f"... and {counts.total - len(findings)} more (see the Review screen).")
 
 
 # ---------------------------------------------------------------- projects

@@ -58,6 +58,8 @@ export function project(overrides: Partial<ProjectOut> = {}): ProjectOut {
 			cache_write_tokens: 0,
 			cost_usd: null
 		},
+		analyzed_at: null,
+		findings: { total: 0, blocks: 0, by_check: {}, by_severity: {} },
 		...overrides
 	};
 }
@@ -76,16 +78,22 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
 		target_language: 'pt-BR',
 		engine: { id: 'claude-subscription', model: 'claude-opus-5-5', effort: 'medium', concurrency: 1 },
 		stages: {
-			analyze: { enabled: false },
+			analyze: { enabled: false, sample_tokens: 600, max_total_tokens: 24000, style_notes: '' },
 			translate: {
 				chunk_tokens: 1500,
 				max_retries: 2,
 				context: { previous_blocks: 3 },
 				style_prompt: 'archaic'
 			},
-			review: { enabled: false, llm_pass: false }
+			review: {
+				enabled: false,
+				llm_pass: false,
+				llm_scope: 'findings',
+				length_ratio: { min: 0.5, max: 2, pairs: {} },
+				min_detect_chars: 40
+			}
 		},
-		output: { format: 'epub' },
+		output: { format: 'epub', bilingual: { headings: 'both', css: null } },
 		segmentation: { skip_selectors: [] },
 		...overrides
 	};

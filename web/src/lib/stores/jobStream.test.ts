@@ -87,6 +87,37 @@ describe('JobStream', () => {
 		expect(s.lastEventId).toBe('run-5');
 	});
 
+	it('tracks the quality stages and the review corrections', () => {
+		const s = stream();
+		const source = MockEventSource.last;
+		source.emit('snapshot', { project: 'book', job: job(), progress, running: true });
+		source.emit('stage.started', event('stage.started', { stage: 'analyze' }), 'run-1');
+		expect(s.stages.analyze?.status).toBe('running');
+		source.emit(
+			'stage.failed',
+			event('stage.failed', { stage: 'analyze', error: 'bad JSON', kind: 'InvalidOutput' }),
+			'run-2'
+		);
+		expect(s.stages.analyze).toEqual({
+			status: 'failed',
+			data: { stage: 'analyze', error: 'bad JSON', kind: 'InvalidOutput' }
+		});
+		source.emit('stage.started', event('stage.started', { stage: 'review', llm_pass: true }), 'run-3');
+		source.emit('chunk.revised', event('chunk.revised', { block_ids: ['a', 'b'] }), 'run-4');
+		source.emit('chunk.revised', event('chunk.revised', {}), 'run-5');
+		source.emit(
+			'stage.completed',
+			event('stage.completed', { stage: 'review', findings: 3, revised: 2 }),
+			'run-6'
+		);
+		source.emit('stage.completed', event('stage.completed', { stage: 'other' }), 'run-7');
+		expect(s.revised).toBe(2);
+		expect(s.stages.review?.status).toBe('completed');
+		expect(s.stages.review?.data.findings).toBe(3);
+		expect(Object.keys(s.stages)).toEqual(['analyze', 'review']);
+		expect(s.status).toBe('running');
+	});
+
 	it('reconnects with ?last_event_id= after a dropped connection', () => {
 		const s = stream();
 		const first = MockEventSource.last;

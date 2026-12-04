@@ -77,6 +77,6 @@ export function csvToGlossary(text: string): GlossaryEntry[] {
 		const [term = '', translation = '', note = ''] = cells;
 		if (!term.trim()) throw new CsvError(`Row ${index + 1}: the term is empty.`);
 		if (cells.length > 3) throw new CsvError(`Row ${index + 1}: expected at most 3 columns.`);
-		return { term: term.trim(), translation: translation.trim(), note: note.trim() };
+		return { term: term.trim(), translation: translation.trim(), note: note.trim(), source: 'user' };
 	});
 }

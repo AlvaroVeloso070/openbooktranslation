@@ -1,8 +1,11 @@
-"""The pipeline commands of the CLI (translate, projects, export), with fake engines."""
+"""The pipeline commands of the CLI (translate, projects, export, analyze, qa), with fake
+engines."""
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -11,12 +14,18 @@ from typer.testing import CliRunner
 from openbooktranslation import cli
 from openbooktranslation.cli import EX_NOPERM, EX_TEMPFAIL, app
 from openbooktranslation.engines.base import TranslationRequest
-from openbooktranslation.engines.errors import AuthRequired, RateLimited
+from openbooktranslation.engines.errors import (
+    AuthRequired,
+    InvalidOutput,
+    InvalidOutputReason,
+    RateLimited,
+)
 from openbooktranslation.formats.base import read_book
 from openbooktranslation.pipeline.events import EventBus
 from openbooktranslation.pipeline.jobs import JobManager
+from openbooktranslation.storage.project import ProjectStore
 from tests.helpers.books import TEXTS, build_epub
-from tests.helpers.engines import HookEngine
+from tests.helpers.engines import HookEngine, JsonEngine
 
 runner = CliRunner()
 SLUG = "three-fables-of-aesop"
@@ -195,7 +204,10 @@ def test_interrupt_prints_the_resume_command(
         (["--resume", "x", "BOOK"], "give either FILE"),
         (["BOOK"], "--to LANG is required"),
         (["BOOK", "--to", "Portuguese"], "not a language tag"),
-        (["BOOK", "--to", "de", "--format", "pdf"], "--format must be one of epub, md, txt"),
+        (
+            ["BOOK", "--to", "de", "--format", "pdf"],
+            "--format must be one of epub, bilingual-epub, md, txt",
+        ),
         (["BOOK", "--to", "de", "--engine", "gpt"], "Unknown engine 'gpt'"),
         (["BOOK", "--to", "de", "--preset", "turbo"], "unknown preset 'turbo'"),
         (["--resume", "Bad Slug"], "invalid project slug"),
@@ -215,7 +227,7 @@ def test_translate_errors_exit_1(data_dir: Path, epub: Path, tmp_path: Path) -> 
 
     wrong_format = obt(data_dir, "translate", str(epub), "--to", "de", "--format", "md")
     assert wrong_format.exit_code == 1
-    assert "--format md is not valid for a epub book (epub)" in wrong_format.stderr
+    assert "--format md is not valid for a epub book (epub, bilingual-epub)" in wrong_format.stderr
 
     not_a_book = tmp_path / "notes.pdf"
     not_a_book.write_bytes(b"%PDF-1.7")
@@ -337,3 +349,116 @@ def test_translate_refuses_a_project_another_process_works_on(data_dir: Path, ep
     assert f"project {SLUG} is in use by another process" in resumed.stderr
     assert deleted.exit_code == 1
     assert project_dir(data_dir).is_dir()
+
+
+# ---------------------------------------------------------------- quality stages
+
+
+def analysis(_system: str, _user: str, _schema: object) -> dict[str, Any]:
+    return {
+        "terms": [
+            {"term": "Fox", "translation": "Raposa", "kind": "name"},
+            {"term": "Crow", "translation": "Corvo", "kind": "term"},
+        ],
+        "style_notes": "Plain fable prose.",
+    }
+
+
+def translated(data_dir: Path, epub: Path) -> None:
+    result = obt(data_dir, "translate", str(epub), "--to", "pt-BR", "--engine", "fake")
+    assert result.exit_code == 0, result.output
+
+
+def test_analyze_command_fills_the_glossary(
+    data_dir: Path, epub: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    translated(data_dir, epub)
+    engine = JsonEngine(analysis)
+    use_engine(monkeypatch, engine)
+
+    result = obt(data_dir, "analyze", SLUG)
+
+    assert result.exit_code == 0, result.output
+    assert "2 new glossary entries (2 proposed)" in result.stdout
+    assert "  + Fox -> Raposa (name)\n" in result.stdout
+    assert "  + Crow -> Corvo (term)\n" in result.stdout
+    assert "Style notes: Plain fable prose." in result.stdout
+    assert "glossary.yaml" in result.stdout
+    glossary = yaml.safe_load((project_dir(data_dir) / "glossary.yaml").read_text("utf-8"))
+    assert {"term": "Fox", "translation": "Raposa", "kind": "name", "source": "analyze"} in glossary
+    assert len(engine.json_log) == 1
+
+    again = obt(data_dir, "analyze", SLUG)
+    assert again.exit_code == 0
+    assert "0 new glossary entries (2 proposed)" in again.stdout
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "message"),
+    [
+        (RateLimited(retry_after=120), EX_TEMPFAIL, "rate limit reached (retry in about 120 s)"),
+        (RateLimited(), EX_TEMPFAIL, "usage or rate limit reached: "),
+        (AuthRequired(hint="run claude"), EX_NOPERM, "needs you to sign in: run claude"),
+        (InvalidOutput(InvalidOutputReason.NOT_JSON, "oops"), 1, "(not_json): oops"),
+    ],
+)
+def test_analyze_command_engine_errors(
+    data_dir: Path,
+    epub: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    code: int,
+    message: str,
+) -> None:
+    translated(data_dir, epub)
+    use_engine(monkeypatch, JsonEngine(lambda *_args: error))
+
+    result = obt(data_dir, "analyze", SLUG)
+
+    assert result.exit_code == code
+    assert message in result.output
+
+
+def test_analyze_unknown_project(data_dir: Path) -> None:
+    result = obt(data_dir, "analyze", "nope")
+    assert result.exit_code == 1
+    assert "project not found: nope" in result.stderr
+
+
+def test_qa_command_lists_findings(data_dir: Path, epub: Path) -> None:
+    translated(data_dir, epub)
+
+    async def break_two() -> list[str]:
+        project = await ProjectStore(data_dir).open_project(SLUG)
+        blocks = [b for b in await project.repo.blocks(1) if len(b.source) > 40][:2]
+        for block in blocks:
+            await project.repo.edit_translation(block.id, '{"text": "x"}')
+        return [b.id for b in blocks]
+
+    broken = asyncio.run(break_two())
+
+    result = obt(data_dir, "qa", SLUG, "--limit", "1")
+
+    assert result.exit_code == 0, result.output
+    assert "Checked 25 block(s):" in result.stdout
+    # The fake "[pt-BR] <English>" translations are flagged as untranslated too.
+    assert "  artifacts: 2\n" in result.stdout
+    assert "  untranslated: " in result.stdout
+    listed = [line for line in result.stdout.splitlines() if " [" in line]
+    assert len(listed) == 1
+    assert "more (see the Review screen)." in result.stdout
+
+    everything = obt(data_dir, "qa", SLUG, "--limit", "100")
+    assert "more (see the Review screen)" not in everything.stdout
+    for block_id in broken:
+        assert f"{block_id} [error] artifacts: the translation contains JSON" in everything.stdout
+
+
+def test_export_bilingual_epub_from_the_cli(data_dir: Path, epub: Path) -> None:
+    translated(data_dir, epub)
+
+    result = obt(data_dir, "export", SLUG, "--format", "bilingual-epub")
+
+    assert result.exit_code == 0, result.output
+    assert f"{SLUG}.pt-BR.bilingual.epub" in result.stdout
+    assert (project_dir(data_dir) / "output" / f"{SLUG}.pt-BR.bilingual.epub").is_file()

@@ -16,7 +16,8 @@ const mocks = vi.hoisted(() => ({
 	saveGlossary: vi.fn(),
 	engines: vi.fn(),
 	health: vi.fn(),
-	engineHealth: vi.fn()
+	engineHealth: vi.fn(),
+	analyze: vi.fn()
 }));
 
 vi.mock('#lib/api/client.ts', async (original) => ({
@@ -45,7 +46,7 @@ let savedGlossary: GlossaryEntry[];
 beforeEach(() => {
 	toasts.clear();
 	saved = config();
-	savedGlossary = [{ term: 'Fox', translation: 'Raposa', note: '' }];
+	savedGlossary = [{ term: 'Fox', translation: 'Raposa', note: '', kind: null, source: 'user' }];
 	mocks.pipeline.mockImplementation(async () => structuredClone(saved));
 	mocks.glossary.mockImplementation(async () => ({ entries: structuredClone(savedGlossary) }));
 	mocks.presets.mockResolvedValue([fast]);
@@ -84,9 +85,9 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-async function setup() {
+async function setup(overrides: Parameters<typeof project>[0] = {}) {
 	const onsaved = vi.fn();
-	const result = render(ConfigForm, { props: { project: project(), onsaved } });
+	const result = render(ConfigForm, { props: { project: project(overrides), onsaved } });
 	await screen.findByRole('heading', { name: 'Languages' });
 	return { ...result, onsaved };
 }
@@ -114,7 +115,11 @@ describe('ConfigForm', () => {
 						message: 'Input should be greater than or equal to 1',
 						type: 'greater_than_equal'
 					},
-					{ path: 'stages.review.llm_pass', message: 'Input should be a valid boolean', type: 'bool_type' }
+					{
+						path: 'stages.review.min_detect_chars',
+						message: 'Input should be a valid integer',
+						type: 'int_type'
+					}
 				]
 			})
 		);
@@ -126,9 +131,80 @@ describe('ConfigForm', () => {
 		expect(input).toHaveAccessibleDescription(/greater than or equal to 1/);
 		expect(input).toHaveFocus();
 		// An error for a field the form does not show is listed below the form.
-		expect(screen.getByText(/stages.review.llm_pass: Input should be a valid boolean/)).toBeInTheDocument();
+		expect(
+			screen.getByText(/stages.review.min_detect_chars: Input should be a valid integer/)
+		).toBeInTheDocument();
 		expect(toasts.items[0].message).toMatch(/need fixing/);
 		expect(mocks.saveGlossary).not.toHaveBeenCalled();
+	});
+
+	it('edits the quality stages', async () => {
+		await setup({ output_formats: ['epub', 'bilingual-epub'] });
+		const llmPass = screen.getByRole('checkbox', { name: /Let the engine correct/ });
+		expect(llmPass).toBeDisabled();
+		await fireEvent.click(screen.getByRole('checkbox', { name: /Analyze the book first/ }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: /Check the translation/ }));
+		expect(llmPass).toBeEnabled();
+		await fireEvent.click(llmPass);
+		await fireEvent.change(screen.getByLabelText('Blocks to send'), { target: { value: 'all' } });
+		await fireEvent.input(screen.getByLabelText('Style notes'), { target: { value: 'Wry.' } });
+		await fireEvent.change(screen.getByLabelText('Bilingual EPUB headings'), {
+			target: { value: 'translation' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+
+		await waitFor(() => expect(mocks.savePipeline).toHaveBeenCalled());
+		const sent = mocks.savePipeline.mock.calls[0][1] as PipelineConfig;
+		expect(sent.stages.analyze).toMatchObject({ enabled: true, style_notes: 'Wry.' });
+		expect(sent.stages.review).toMatchObject({ enabled: true, llm_pass: true, llm_scope: 'all' });
+		expect(sent.output.bilingual.headings).toBe('translation');
+	});
+
+	it('runs the analysis and reloads the glossary', async () => {
+		await setup();
+		expect(screen.getByText(/Not analyzed yet/)).toBeInTheDocument();
+		mocks.analyze.mockImplementation(async () => {
+			savedGlossary = [
+				...savedGlossary,
+				{ term: 'Hare', translation: 'Lebre', note: '', kind: 'name', source: 'analyze' }
+			];
+			saved = {
+				...saved,
+				stages: { ...saved.stages, analyze: { ...saved.stages.analyze, style_notes: 'Plain.' } }
+			};
+			return {
+				added: [savedGlossary[1]],
+				proposed: 3,
+				style_notes: 'Plain.',
+				sampled_blocks: 4,
+				sampled_tokens: 120
+			};
+		});
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Run analysis now' }));
+
+		await waitFor(() => expect(screen.getByLabelText('Term 2')).toHaveValue('Hare'));
+		expect(screen.getByText('From the analysis · name')).toBeInTheDocument();
+		expect(screen.getByLabelText('Style notes')).toHaveValue('Plain.');
+		expect(toasts.items.at(-1)?.message).toBe('Analysis done: 1 new glossary entry (3 proposed).');
+		expect(screen.getByText('All changes saved.')).toBeInTheDocument();
+	});
+
+	it('needs saved settings before an analysis', async () => {
+		await setup();
+		await fireEvent.input(screen.getByLabelText('Style notes'), { target: { value: 'x' } });
+		expect(screen.getByRole('button', { name: 'Run analysis now' })).toBeDisabled();
+		expect(screen.getByText(/Save your changes first/)).toBeInTheDocument();
+	});
+
+	it('keeps the form when the analysis fails', async () => {
+		await setup({ analyzed_at: '2026-12-04T09:30:00Z' });
+		expect(screen.getByText(/Last analyzed/)).toBeInTheDocument();
+		mocks.analyze.mockRejectedValue(new ApiError(502, { code: 'analysis_failed', message: 'bad JSON' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Run analysis now' }));
+		await waitFor(() => expect(mocks.analyze).toHaveBeenCalled());
+		expect(mocks.pipeline).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('button', { name: 'Run analysis now' })).toBeEnabled();
 	});
 
 	it('maps glossary errors to the glossary cells', async () => {
@@ -245,8 +321,8 @@ describe('ConfigForm', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
 		expect(click).toHaveBeenCalled();
 		expect(csvToGlossary(await exported!.text())).toEqual([
-			{ term: 'Fox', translation: 'Raposa velha', note: '' },
-			{ term: 'Hare', translation: 'Lebre', note: 'animal' }
+			{ term: 'Fox', translation: 'Raposa velha', note: '', source: 'user' },
+			{ term: 'Hare', translation: 'Lebre', note: 'animal', source: 'user' }
 		]);
 		vi.unstubAllGlobals();
 	});

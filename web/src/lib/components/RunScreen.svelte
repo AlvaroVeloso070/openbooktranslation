@@ -1,6 +1,7 @@
 <!--
 	Run: start, pause, resume and cancel the translation; live progress from the job's event
-	stream; rate-limit and sign-in banners; token usage; failed chunks with Retry.
+	stream; rate-limit and sign-in banners; the quality stages (analysis, checks, review); token
+	usage; failed chunks with Retry.
 
 	Pause and cancel answer with the job as it was before the change, so the screen waits for
 	`job.paused` / `job.cancelled` on the stream before it enables the controls again.
@@ -9,6 +10,7 @@
 	import { ApiError, api } from '#lib/api/client.ts';
 	import type { BlockOut, JobEvent, ProjectOut } from '#lib/api/types.ts';
 	import { blockDocument, formatDateTime, formatNumber } from '#lib/format.ts';
+	import { CHECK_LABELS, stageText } from '#lib/quality.ts';
 	import { loadAutoResume, percent, runControls, saveAutoResume, type PendingAction } from '#lib/run.ts';
 	import { app } from '#lib/stores/app.svelte.ts';
 	import { JobStream, type FailedChunk } from '#lib/stores/jobStream.svelte.ts';
@@ -58,6 +60,18 @@
 	const engine = $derived(app.engine(project.engine.id));
 	const failures = $derived(mergeFailures(stream?.failedChunks ?? [], storedFailures));
 	const busyJob = $derived(status === 'running');
+	const stages = $derived(
+		(['analyze', 'review'] as const).flatMap((name) => {
+			const state = stream?.stages[name];
+			return state ? [{ name, text: stageText(name, state.status, state.data, stream?.revised ?? 0) }] : [];
+		})
+	);
+	const findingChecks = $derived(
+		Object.entries(project.findings.by_check).filter(([, count]) => count > 0) as [
+			keyof typeof CHECK_LABELS,
+			number
+		][]
+	);
 
 	function connect(jobId: number) {
 		stream?.close();
@@ -376,6 +390,23 @@
 					</p>
 				{/if}
 			</section>
+
+			{#if stages.length > 0 || project.findings.total > 0}
+				<section class="panel" aria-labelledby="run-quality">
+					<h2 id="run-quality">Quality</h2>
+					{#each stages as stage (stage.name)}
+						<p class="small" role="status">{stage.text}</p>
+					{/each}
+					{#if project.findings.total > 0}
+						<p class="small">
+							{project.findings.total}
+							{project.findings.total === 1 ? 'finding' : 'findings'} to look at:
+							{findingChecks.map(([check, count]) => `${CHECK_LABELS[check]} ${count}`).join(', ')}.
+							<a href="/projects/{project.slug}/review">Review them</a>
+						</p>
+					{/if}
+				</section>
+			{/if}
 
 			<section class="panel" aria-labelledby="run-failed">
 				<h2 id="run-failed">Failed chunks</h2>

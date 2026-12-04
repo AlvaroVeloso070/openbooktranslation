@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from openbooktranslation.engines.base import TranslationRequest, TranslationResult
+from pydantic import BaseModel
+
+from openbooktranslation.engines.base import Effort, TranslationRequest, TranslationResult
 from openbooktranslation.engines.fake import FakeEngine
+from openbooktranslation.engines.output import parse_json_output, validate_json_payload
 
 Hook = Callable[[int, TranslationRequest], Awaitable[None]]
 
@@ -38,3 +42,41 @@ class HookEngine(FakeEngine):
 
     def sent_ids(self) -> list[str]:
         return [block.id for req in self.log for block in req.blocks]
+
+
+JsonResponder = Callable[[str, str, type[BaseModel]], Any]
+
+
+class JsonEngine(HookEngine):
+    """A :class:`HookEngine` (``prefix`` translations) whose :meth:`complete_json` answers
+    with ``respond(system, user, schema)``: a dict (validated like real output), a raw string
+    (parsed), a model instance, or an exception to raise. Every call is logged in
+    ``json_log`` as ``(system, user payload decoded from JSON when possible, schema)``."""
+
+    def __init__(self, respond: JsonResponder, hook: Hook | None = None, **kwargs: Any) -> None:
+        super().__init__(hook, **kwargs)
+        self.respond = respond
+        self.json_log: list[tuple[str, Any, type[BaseModel]]] = []
+
+    async def complete_json[M: BaseModel](
+        self,
+        system: str,
+        user: str,
+        schema: type[M],
+        *,
+        model: str | None = None,
+        effort: Effort | None = None,
+    ) -> M:
+        try:
+            payload: Any = json.loads(user)
+        except ValueError:
+            payload = user
+        self.json_log.append((system, payload, schema))
+        answer = self.respond(system, user, schema)
+        if isinstance(answer, BaseException):
+            raise answer
+        if isinstance(answer, schema):
+            return answer
+        if isinstance(answer, str):
+            return parse_json_output(answer, schema)
+        return validate_json_payload(answer, schema)

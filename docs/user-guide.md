@@ -153,7 +153,7 @@ The app has a **Library**, and five screens per book: **Configure → Run → Re
 ![The Library screen](images/library.png)
 
 1. In the **Library**, choose the language to translate into (a language tag such as `pt-BR`, `es`, `de` or `ja`; the field shows its name).
-2. Choose a preset: `fast` (quicker, cheaper) or `quality` (higher effort). You can change every setting later.
+2. Choose a preset: `fast` (quicker, cheaper) or `quality` (higher effort, plus the [quality stages](#quality-stages): an analysis before translating and a review after). You can change every setting later.
 3. Drop the book on the page, or click **Choose a file**.
 
 The file is copied into a new project; the original on your disk is never changed. Each book appears in the library with its progress.
@@ -165,15 +165,26 @@ The file is copied into a new project; the original on your disk is never change
 - **Languages:** the original language (`auto` reads it from the book) and the language to translate into.
 - **Engine:** see [Choose an engine](#4-choose-an-engine). **Model** and **Effort** apply to the chosen engine.
 - **Translation:** apply a preset, the chunk size (how much text goes into one request), how many previous paragraphs are sent along for context, the output format, and free-form **style instructions** (for example "keep the archaic tone; translate idioms naturally").
-- **Glossary:** terms and how to translate them (names, places, invented words). Entries are sent only with the parts of the book where the term occurs.
+- **Quality:** see [Quality stages](#quality-stages) below. The **Bilingual EPUB headings** setting (EPUB books) chooses "Original / Translation" or the translation only for headings and the table of contents.
+- **Glossary:** terms and how to translate them (names, places, invented words). Entries are sent only with the parts of the book where the term occurs. Entries proposed by the analysis are marked **From the analysis**.
 
 Click **Save settings**. Settings you change later apply to the next run, or when you resume a paused one.
+
+### Quality stages
+
+The `quality` preset turns these on; each one is a switch in the **Quality** section of Configure.
+
+- **Analyze the book first.** Before the first run, one request reads the headings and the opening of every chapter and proposes glossary entries (names, places, key terms) and **style notes** (tone, register, how characters address each other). New entries are added to the glossary, marked **From the analysis**; your own entries are never changed. The style notes are sent with every translation request; edit them as you like. **Run analysis now** runs it at once (save your changes first), so you can review the glossary before translating.
+- **Check the translation.** After each run, free checks (no engine requests) flag parts that need a look: broken formatting markers, a translation much shorter or longer than the original, text left untranslated, glossary terms not used, and stray JSON or markup. They show in Review. Detecting untranslated text by language needs the optional `qa` extra (see below); without it, only text identical to the original is flagged.
+- **Let the engine correct its translation.** Then the engine gets the flagged parts (or every part, with **Blocks to send: Every block**) with what the checks found, and may return corrections. A correction is kept only when its formatting is intact, and your own edits are never touched. This costs extra requests.
+
+To detect untranslated text by language, install the app with the `qa` extra (about 300 MB, for the language models): `uvx --from 'openbooktranslation[qa]' openbooktranslation serve`, or `uv tool install 'openbooktranslation[qa]'`.
 
 ### Run
 
 ![The Run screen](images/run.png)
 
-Click **Start translating**. The screen shows live progress for the book and for each chapter, the tokens used, and any parts that failed.
+Click **Start translating**. The screen shows live progress for the book and for each chapter, the tokens used, and any parts that failed. With the quality stages on, a **Quality** panel shows the analysis and the review as they run, and how many findings the checks left.
 
 - **Pause** lets the requests in flight finish, then stops. **Resume** continues where it stopped.
 - **Cancel** stops the run the same way. Everything already translated is kept; **Start a new run** continues with what is left.
@@ -189,6 +200,7 @@ Read the translation next to the original, chapter by chapter. Filter by status 
 - **Edit** a translation in place. Formatting such as italics, links and footnote markers appears as small chips (`em`, `/em`); keep them around the right words. The editor checks them before saving.
 - **Retranslate** sends one paragraph to the engine again.
 - Your edits are marked **Edited** and are never overwritten by a run.
+- The **Quality** filter shows the paragraphs the checks flagged (all of them, or one kind of finding) or the ones the engine corrected. Findings appear under the translation; **Corrected by the review** opens what changed (removed words struck through, added words underlined). Editing or retranslating a paragraph clears its findings, and checks it again when **Check the translation** is on.
 
 ### Preview
 
@@ -200,7 +212,7 @@ Read the book as a reader will see it: the original, or your latest export.
 
 ![The Export screen](images/export.png)
 
-Choose a format and click **Build export**, then **Download**. EPUB books export to EPUB, with the original layout, styles, images, links and footnotes; text and Markdown books export to their own format. Parts that are not translated yet keep the original text, and the export tells you how many there are.
+Choose a format and click **Build export**, then **Download**. EPUB books export to EPUB, with the original layout, styles, images, links and footnotes, or to a **Bilingual EPUB**: each paragraph of the original followed by its translation (in a slightly different style), for language learners; text and Markdown books export to their own format. Parts that are not translated yet keep the original text, and the export tells you how many there are.
 
 Exports are also saved in the book's project folder (`output/`), see [Where your data lives](#8-where-your-data-lives-and-backups).
 
@@ -222,12 +234,17 @@ obt projects delete my-book
 
 # Export again (after editing in the browser, for example)
 obt export my-book --out ~/Books/my-book.pt-BR.epub
+obt export my-book --format bilingual-epub
+
+# Quality stages: analyze before translating, list what the checks flag
+obt analyze my-book
+obt qa my-book
 
 # Check the setup
 obt doctor
 ```
 
-`obt translate` options: `--engine` (`claude-subscription`, `anthropic-api` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format`, `--out`. `obt --help` and `obt <command> --help` list everything.
+`obt translate` options: `--engine` (`claude-subscription`, `anthropic-api` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format` (`bilingual-epub` for EPUB books), `--out`. With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
 
 Exit codes of `obt translate`, for scripts:
 

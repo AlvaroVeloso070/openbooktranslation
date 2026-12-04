@@ -1,17 +1,20 @@
 <!--
 	One block of the Review table: the original, the translation (or the chip editor while
-	editing), its status, and Edit / Retranslate / Undo.
+	editing), its status, its QA findings and review correction, and Edit / Retranslate / Undo.
 -->
 <script lang="ts">
 	import { ApiError, api } from '#lib/api/client.ts';
 	import type { BlockOut, PlaceholderProblem } from '#lib/api/types.ts';
 	import { blockNumber } from '#lib/format.ts';
 	import { describeProblem, validate } from '#lib/placeholders.ts';
+	import { CHECK_LABELS, SEVERITY_TONE } from '#lib/quality.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
 	import { tick } from 'svelte';
 	import Button from './Button.svelte';
 	import ChipEditor from './ChipEditor.svelte';
+	import Badge from './Badge.svelte';
 	import MarkedText from './MarkedText.svelte';
+	import RevisionDiff from './RevisionDiff.svelte';
 	import Spinner from './Spinner.svelte';
 	import StatusBadge from './StatusBadge.svelte';
 
@@ -140,6 +143,9 @@
 	<td class="meta">
 		<span class="seq num">{blockNumber(block.id) + 1}</span>
 		<StatusBadge status={block.status} />
+		{#if block.findings.length > 0}
+			<span class="qa-count"><Badge tone="warn">QA {block.findings.length}</Badge></span>
+		{/if}
 	</td>
 	<td class="source book-text"><MarkedText text={block.source} spans={block.spans} /></td>
 	<td class="target book-text">
@@ -182,6 +188,19 @@
 			{/if}
 			{#if block.status === 'failed' && block.error}
 				<p class="block-error">{block.error}</p>
+			{/if}
+			{#if block.findings.length > 0}
+				<ul class="findings" aria-label="Quality findings">
+					{#each block.findings as finding (finding.id)}
+						<li>
+							<Badge tone={SEVERITY_TONE[finding.severity]}>{CHECK_LABELS[finding.check]}</Badge>
+							{finding.message}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if block.revision}
+				<RevisionDiff revision={block.revision} />
 			{/if}
 			<div class="row tools">
 				<Button size="sm" onclick={edit}>Edit</Button>
@@ -249,6 +268,22 @@
 		font-family: var(--font-ui);
 		font-size: var(--step--1);
 		color: var(--danger);
+	}
+
+	.qa-count {
+		display: block;
+		margin-top: 0.3rem;
+	}
+
+	.findings {
+		list-style: none;
+		margin: 0.5rem 0 0;
+		padding: 0;
+		display: grid;
+		gap: 0.3rem;
+		font-family: var(--font-ui);
+		font-size: var(--step--1);
+		color: var(--ink-soft);
 	}
 
 	.problems {

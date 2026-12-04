@@ -92,13 +92,13 @@ def write_epub(
                 replacements[document.href] = new
                 report.rewritten.append(document.href)
 
-        opf = _rewrite_xml(
+        opf = rewrite_xml(
             archive.read(package.opf_path), lambda root: _set_dc_language(root, target_language)
         )
         if opf is not None:
             replacements[package.opf_path] = opf
             report.rewritten.append(package.opf_path)
-        _write_archive(archive, out_path, replacements)
+        write_archive(archive, out_path, replacements)
     return report
 
 
@@ -107,7 +107,7 @@ class _HasBlock(Protocol):
     def block(self) -> Block: ...
 
 
-def _find_target[T: _HasBlock](targets: Mapping[str, T], block: Block, href: str) -> T:
+def find_target[T: _HasBlock](targets: Mapping[str, T], block: Block, href: str) -> T:
     target = targets.get(block.locator)
     if target is None or target.block.id != block.id or target.block.source != block.source:
         raise BookMismatchError(
@@ -137,14 +137,14 @@ def _rewrite_xhtml(
     }
     changed = False
     for block, text in pending:
-        target = _find_target(targets, block, document.href)
+        target = find_target(targets, block, document.href)
         try:
             fragment = decode(text, target.block.spans, nsmap=target.container.nsmap)
         except PlaceholderError as exc:
             logger.warning("invalid translation for block %s: %s", block.id, exc)
             report.invalid.append(block.id)
             continue
-        _apply(target, fragment)
+        apply_fragment(target, fragment)
         changed = True
     if not changed:
         return None
@@ -154,7 +154,7 @@ def _rewrite_xhtml(
     return serialize_document(parsed)
 
 
-def _apply(target: Target, fragment: Fragment) -> None:
+def apply_fragment(target: Target, fragment: Fragment) -> None:
     """Replace the block's inline content, keeping its leading and trailing whitespace."""
     container = target.container
     lead = target.lead
@@ -196,7 +196,7 @@ def _rewrite_ncx(
         }
         changed = False
         for block, text in pending:
-            target = _find_target(targets, block, document.href)
+            target = find_target(targets, block, document.href)
             try:
                 plain = "".join(token.text for token in parse(text, []))
             except PlaceholderError as exc:
@@ -208,7 +208,7 @@ def _rewrite_ncx(
             changed = True
         return changed
 
-    return _rewrite_xml(data, mutate)
+    return rewrite_xml(data, mutate)
 
 
 def _set_dc_language(opf: Element, language: str) -> bool:
@@ -224,7 +224,7 @@ def _set_dc_language(opf: Element, language: str) -> bool:
     return True
 
 
-def _rewrite_xml(data: bytes, mutate: Callable[[Element], bool]) -> bytes | None:
+def rewrite_xml(data: bytes, mutate: Callable[[Element], bool]) -> bytes | None:
     """Parse strictly, apply ``mutate`` and serialize with the original prolog and epilog."""
     root = parse_xml(data)
     if not mutate(root):
@@ -243,9 +243,14 @@ def _copy_info(info: zipfile.ZipInfo) -> zipfile.ZipInfo:
     return new
 
 
-def _write_archive(
-    archive: zipfile.ZipFile, out_path: Path, replacements: Mapping[str, bytes | None]
+def write_archive(
+    archive: zipfile.ZipFile,
+    out_path: Path,
+    replacements: Mapping[str, bytes | None],
+    additions: Mapping[str, bytes] | None = None,
 ) -> None:
+    """Copy ``archive`` to ``out_path`` with ``replacements``; ``additions`` (new entries,
+    deflated) go at the end."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     handle, tmp_name = tempfile.mkstemp(dir=out_path.parent, prefix=".obt-", suffix=".epub")
     os.close(handle)
@@ -267,6 +272,13 @@ def _write_archive(
                 replacement = replacements.get(info.filename)
                 data = replacement if replacement is not None else archive.read(info)
                 out.writestr(_copy_info(info), data)
+            for name, data in (additions or {}).items():
+                if name in written:
+                    raise ValueError(f"{name} is already in the archive")
+                written.add(name)
+                info = zipfile.ZipInfo(name, date_time=mimetype.date_time)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                out.writestr(info, data)
         tmp.replace(out_path)
     finally:
         tmp.unlink(missing_ok=True)

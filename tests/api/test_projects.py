@@ -46,7 +46,7 @@ async def test_uploading_an_epub_creates_a_project(api: Api, tmp_path: Path) -> 
     assert body["source_format"] == "epub"
     assert body["original_filename"] == "Three Fables.epub"
     assert body["target_language"] == "pt-BR"
-    assert body["output_formats"] == ["epub"]
+    assert body["output_formats"] == ["epub", "bilingual-epub"]
     assert body["progress"]["pending"] == body["progress"]["total"] == 25
     assert len(body["documents"]) == 6
     assert body["latest_job"] is None

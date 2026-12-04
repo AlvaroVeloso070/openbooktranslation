@@ -20,6 +20,12 @@ A job translates every block in its scope that is ``pending`` or ``failed``; ``d
   job.
 - **Retranslate**: :meth:`JobManager.retranslate` runs a one-chunk job over a few blocks and
   waits for it (with a timeout); it never pauses (a rate limit fails it).
+- **Quality stages** (E07): with ``stages.analyze.enabled``, a job first runs the analysis
+  when the project has none yet (an engine error other than a rate limit or a sign-in problem
+  is reported as ``stage.failed`` and the job translates without it). With
+  ``stages.review.enabled``, a job whose translation completes runs the QA checks over its
+  scope, then the LLM review pass when ``llm_pass`` is on. :meth:`JobManager.analyze` and
+  :meth:`JobManager.run_qa` run those on demand, under the project lock.
 
 The job row's ``config`` column holds a :class:`JobSpec`: the pipeline configuration the job
 started with and its scope (document indexes, or ``None`` for the whole book).
@@ -38,12 +44,20 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict
 
 from openbooktranslation.engines.base import Engine
-from openbooktranslation.engines.errors import AuthRequired, RateLimited
+from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
 from openbooktranslation.engines.registry import create_engine
 from openbooktranslation.pipeline.chunker import Chunk
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.events import EventBus, EventType
-from openbooktranslation.pipeline.runner import PipelineRunner, progress_counts, progress_data
+from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.pipeline.runner import (
+    PipelineRunner,
+    RunOutcome,
+    progress_counts,
+    progress_data,
+)
+from openbooktranslation.pipeline.stages.analyze import AnalysisOutcome, run_analysis
+from openbooktranslation.pipeline.stages.review import QASummary, ReviewPass, qa_context, run_qa
 from openbooktranslation.pipeline.stages.translate import TranslateStage
 from openbooktranslation.storage.errors import ProjectLockedError
 from openbooktranslation.storage.lock import ProjectLock
@@ -347,6 +361,29 @@ class JobManager:
             return result.job if isinstance(result, RetranslateOutcome) else result
         return await project.repo.latest_job()
 
+    async def analyze(self, project: Project) -> AnalysisOutcome:
+        """Run the analyze stage now (``obt analyze``, ``POST .../analyze``) and wait for it.
+
+        Raises :class:`JobAlreadyRunning` while a job runs, :class:`ProjectLockedError` when
+        another process holds the project, and the engine's errors.
+        """
+        self._check_not_running(project)
+        with self._lock(project):
+            await self._ensure_recovered(project)
+            config = project.load_pipeline()
+            engine = self._engine_factory(config)
+            return await run_analysis(project, engine, config, clock=self._clock)
+
+    async def run_qa(self, project: Project) -> QASummary:
+        """Run the deterministic QA checks over every translated block now."""
+        self._check_not_running(project)
+        with self._lock(project):
+            await self._ensure_recovered(project)
+            config = project.load_pipeline()
+            glossary = project.load_glossary()
+            info = await project.repo.project_info()
+            return await run_qa(project.repo, qa_context(config, info, glossary))
+
     async def retranslate(
         self,
         project: Project,
@@ -518,17 +555,21 @@ class JobManager:
             self._publish(handle, type, **data)
 
         try:
+            config = await self._analyze_first(handle, config, engine)
+            glossary = project.load_glossary()
             runner = PipelineRunner(
                 repo=repo,
                 engine=engine,
                 config=config,
-                glossary=project.load_glossary(),
+                glossary=glossary,
                 job_id=handle.job_id,
                 emit=emit,
                 scope=handle.scope,
                 should_stop=lambda: handle.stop is not None,
             )
             outcome = await runner.run()
+            if outcome == "completed" and config.stages.review.enabled:
+                outcome = await self._review(handle, config, engine, glossary)
         except RateLimited as exc:
             resume_after = (
                 None
@@ -560,6 +601,78 @@ class JobManager:
         counts = await progress_counts(repo, scope)
         self._publish(handle, "job.completed", **progress_data(counts))
         return record
+
+    async def _analyze_first(
+        self, handle: JobHandle, config: PipelineConfig, engine: Engine
+    ) -> PipelineConfig:
+        """Run the analysis when it is enabled and has not run yet; returns the config with
+        the new style notes (the rest of the job's config is kept)."""
+        project = handle.project
+        if not config.stages.analyze.enabled:
+            return config
+        if (await project.repo.project_info()).analyzed_at is not None:
+            return config
+        self._publish(handle, "stage.started", stage="analyze")
+        try:
+            result = await run_analysis(project, engine, config, clock=self._clock)
+        except (RateLimited, AuthRequired):
+            raise
+        except EngineError as exc:
+            logger.warning("analysis of %s failed: %s", project.slug, exc)
+            self._publish(
+                handle,
+                "stage.failed",
+                stage="analyze",
+                error=exc.message,
+                kind=type(exc).__name__,
+            )
+            return config
+        self._publish(
+            handle,
+            "stage.completed",
+            stage="analyze",
+            added=len(result.added),
+            proposed=result.proposed,
+        )
+        analyze = config.stages.analyze.model_copy(update={"style_notes": result.style_notes})
+        stages = config.stages.model_copy(update={"analyze": analyze})
+        return config.model_copy(update={"stages": stages})
+
+    async def _review(
+        self,
+        handle: JobHandle,
+        config: PipelineConfig,
+        engine: Engine,
+        glossary: Sequence[GlossaryEntry],
+    ) -> RunOutcome:
+        repo = handle.project.repo
+        llm_pass = config.stages.review.llm_pass
+        self._publish(handle, "stage.started", stage="review", llm_pass=llm_pass)
+        stage = ReviewPass(
+            repo=repo,
+            engine=engine,
+            config=config,
+            glossary=glossary,
+            context=qa_context(config, await repo.project_info(), glossary),
+            job_id=handle.job_id,
+            emit=lambda type, data: self._publish(handle, type, **data),
+            should_stop=lambda: handle.stop is not None,
+        )
+        result = await stage.run(handle.scope)
+        summary = await repo.finding_summary()
+        self._publish(
+            handle,
+            "stage.completed",
+            stage="review",
+            llm_pass=llm_pass,
+            checked=0 if result.qa is None else result.qa.checked,
+            findings=summary.total,
+            flagged=summary.blocks,
+            sent=result.sent,
+            revised=len(result.revised),
+            discarded=len(result.discarded),
+        )
+        return "stopped" if result.stopped else "completed"
 
     async def _pause(
         self,

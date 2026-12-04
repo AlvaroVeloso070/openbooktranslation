@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 from openbooktranslation.engines.base import BlockIn, TranslationRequest
 from openbooktranslation.engines.errors import (
@@ -16,6 +17,8 @@ from openbooktranslation.engines.errors import (
     RateLimited,
 )
 from openbooktranslation.pipeline.config import PipelineConfig
+from openbooktranslation.pipeline.stages.analyze import AnalysisResult
+from openbooktranslation.pipeline.stages.review import ReviewedBlock, ReviewResult
 from openbooktranslation.server import ServerOptions, create_app
 from openbooktranslation.server.fake_script import (
     FAKE_SCRIPT_ENV,
@@ -94,6 +97,48 @@ async def test_the_script_options_apply() -> None:
     assert (await FakeEngineFactory(custom)(CONFIG).translate(request())).translations == {
         "b1": ">> Hello"
     }
+
+
+async def test_json_requests_answer_the_quality_stages() -> None:
+    script = FakeScript.model_validate(
+        {
+            "analysis": {
+                "terms": [{"term": "Fox", "translation": "Raposa", "kind": "name"}],
+                "style_notes": "Plain.",
+            },
+            "review_suffix": " (ok)",
+            "failures": [{"call": 3, "error": "rate_limited"}],
+        }
+    )
+    factory = FakeEngineFactory(script)
+    engine = factory(CONFIG)
+    review = json.dumps(
+        {"blocks": [{"id": "b1", "source": "Hi", "translation": "[pt-BR] Hi", "findings": []}]}
+    )
+
+    analysis = await engine.complete_json("s", "{}", AnalysisResult)
+    revised = await engine.complete_json("s", review, ReviewResult)
+    with pytest.raises(RateLimited):
+        await engine.complete_json("s", review, ReviewResult)
+
+    assert analysis == script.analysis
+    assert revised.translations == [ReviewedBlock(id="b1", text="[pt-BR] Hi (ok)")]
+    assert factory.calls == 3
+
+
+async def test_json_requests_default_to_no_terms_and_no_corrections() -> None:
+    class Other(BaseModel):
+        value: int = 1
+
+    engine = FakeEngineFactory()(CONFIG)
+    review = json.dumps({"blocks": [{"id": "b1", "source": "Hi", "translation": "Oi"}]})
+
+    analysis = await engine.complete_json("s", "{}", AnalysisResult)
+    revised = await engine.complete_json("s", review, ReviewResult)
+
+    assert (analysis.terms, analysis.style_notes) == ([], "")
+    assert revised.translations == []
+    assert await engine.complete_json("s", "{}", Other) == Other()
 
 
 def test_the_override_reads_the_script_file(tmp_path: Path) -> None:
