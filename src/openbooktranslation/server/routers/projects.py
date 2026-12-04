@@ -12,6 +12,7 @@ from typing import Annotated, BinaryIO
 from fastapi import APIRouter, Form, UploadFile
 from fastapi.responses import FileResponse, Response
 
+from openbooktranslation.formats import pdf as pdf_format
 from openbooktranslation.pipeline.config import AUTO_LANGUAGE, is_language_tag, valid_output_formats
 from openbooktranslation.pipeline.jobs import JobManager
 from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorResponse, FieldError
@@ -29,17 +30,30 @@ from openbooktranslation.storage.repository import ProjectInfo, StatusCounts
 
 router = APIRouter(tags=["projects"], responses=ERROR_RESPONSES)
 
-BOOK_SUFFIXES = {".epub": "epub", ".txt": "txt", ".md": "md", ".markdown": "md"}
+BOOK_SUFFIXES = {
+    ".epub": "epub",
+    ".txt": "txt",
+    ".md": "md",
+    ".markdown": "md",
+    ".docx": "docx",
+    ".pdf": "pdf",
+}
 MEDIA_TYPES = {
     "epub": "application/epub+zip",
     "md": "text/markdown; charset=utf-8",
     "txt": "text/plain; charset=utf-8",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 _ZIP_MAGIC = b"PK\x03\x04"
+_PDF_MAGIC = b"%PDF-"
 # Formats that are clearly not plain text, even when they hold no NUL byte early on.
 _BINARY_MAGIC = (b"%PDF", _ZIP_MAGIC, b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"\xd0\xcf\x11\xe0")
 _HEAD_BYTES = 8192
 _COPY_CHUNK = 1024 * 1024
+PDF_EXTRA_MESSAGE = (
+    "install openbooktranslation[pdf] to import PDF books "
+    "(e.g. uv tool install 'openbooktranslation[pdf]')"
+)
 _UNSAFE_NAME = re.compile(r"[^\w.\- ]+")
 
 
@@ -124,7 +138,11 @@ async def import_project(
     source_language: Annotated[str | None, Form()] = None,
     title: Annotated[str | None, Form()] = None,
 ) -> ProjectOut:
-    """Import a book (``.epub``, ``.txt``, ``.md``) as a new project."""
+    """Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.
+
+    PDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are
+    converted to EPUB during the request, which can take minutes for a long book.
+    """
     fields: list[FieldError] = []
     if not is_language_tag(target_language):
         fields.append(_language_error("target_language", target_language))
@@ -136,8 +154,12 @@ async def import_project(
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in BOOK_SUFFIXES:
         raise ApiError(
-            415, "unsupported_media_type", "only .epub, .txt and .md books can be imported"
+            415,
+            "unsupported_media_type",
+            "only .epub, .txt, .md, .docx and .pdf books can be imported",
         )
+    if BOOK_SUFFIXES[suffix] == "pdf" and not pdf_format.pdf_support_available():
+        raise ApiError(415, "missing_extra", PDF_EXTRA_MESSAGE)
 
     uploads = state.settings.data_dir / "tmp"
     limit = state.options.max_upload_bytes or state.settings.max_upload_mb * 1024 * 1024
@@ -176,8 +198,10 @@ def _safe_filename(name: str, suffix: str) -> str:
 
 def check_magic(head: bytes, kind: str) -> bool:
     """Whether the first bytes of a file fit the format its extension claims."""
-    if kind == "epub":
+    if kind in ("epub", "docx"):
         return head.startswith(_ZIP_MAGIC)
+    if kind == "pdf":
+        return head.lstrip().startswith(_PDF_MAGIC)
     return b"\x00" not in head and not head.startswith(_BINARY_MAGIC)
 
 

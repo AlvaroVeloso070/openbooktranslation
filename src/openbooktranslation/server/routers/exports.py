@@ -24,6 +24,7 @@ _MEDIA_TYPES = {
     ".epub": "application/epub+zip",
     ".md": "text/markdown; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
 
 

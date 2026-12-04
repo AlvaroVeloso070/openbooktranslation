@@ -1,8 +1,9 @@
 """The rebuild stage: write the translated book (``obt export``).
 
-The E01 writer of the source's format gets the ``Book`` stored at import
-(:meth:`Repository.book`), the import-time :class:`FormatOptions` and every ``done`` or
-``edited`` translation. Blocks without a translation keep their source text and are reported.
+The writer of the source's format (or one of its exporters, e.g. DOCX → EPUB) gets the
+``Book`` stored at import (:meth:`Repository.book`), the import-time :class:`FormatOptions`
+and every ``done`` or ``edited`` translation. Blocks without a translation keep their source
+text and are reported.
 
 ``bilingual-epub`` (E07) uses :func:`write_bilingual_epub` instead, with the
 ``output.bilingual`` options; its file is ``<slug>.<target>.bilingual.epub``.
@@ -37,6 +38,7 @@ _EXTENSIONS: dict[str, str] = {
     "bilingual-epub": "bilingual.epub",
     "md": "md",
     "txt": "txt",
+    "docx": "docx",
 }
 _TRANSLATED = frozenset({TranslationStatus.DONE, TranslationStatus.EDITED})
 
@@ -78,6 +80,7 @@ def _write_file(
     translations: Mapping[str, str],
     target_language: str,
     options: FormatOptions,
+    output_format: str,
     bilingual: BilingualConfig | None = None,
 ) -> WriteReport:
     """Write through a temporary file next to ``out``, so ``out`` is never half-written.
@@ -88,7 +91,15 @@ def _write_file(
     tmp = out.parent / f".{out.name}.{secrets.token_hex(6)}.tmp"
     try:
         if bilingual is None:
-            report = write_book(source, book, translations, tmp, target_language, options)
+            report = write_book(
+                source,
+                book,
+                translations,
+                tmp,
+                target_language,
+                options,
+                output_format=output_format,
+            )
         else:
             settings = BilingualOptions(headings=bilingual.headings, css=bilingual.css)
             report = write_bilingual_epub(
@@ -141,6 +152,7 @@ async def export(
         translations,
         target,
         info.format_options,
+        chosen,
         config.output.bilingual if chosen == "bilingual-epub" else None,
     )
     invalid = list(written.invalid)

@@ -121,7 +121,10 @@ export interface paths {
         put?: never;
         /**
          * Import Project
-         * @description Import a book (``.epub``, ``.txt``, ``.md``) as a new project.
+         * @description Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.
+         *
+         *     PDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are
+         *     converted to EPUB during the request, which can take minutes for a long book.
          */
         post: operations["import_project"];
         delete?: never;
@@ -808,7 +811,7 @@ export interface components {
         /** ExportIn */
         ExportIn: {
             /** Format */
-            format?: ("epub" | "bilingual-epub" | "md" | "txt") | null;
+            format?: ("epub" | "bilingual-epub" | "md" | "txt" | "docx") | null;
         };
         /** ExportOut */
         ExportOut: {
@@ -827,7 +830,7 @@ export interface components {
              * Format
              * @enum {string}
              */
-            format: "epub" | "bilingual-epub" | "md" | "txt";
+            format: "epub" | "bilingual-epub" | "md" | "txt" | "docx";
             /** Total */
             total: number;
             /** Translated */
@@ -1040,7 +1043,7 @@ export interface components {
              * @default epub
              * @enum {string}
              */
-            format: "epub" | "bilingual-epub" | "md" | "txt";
+            format: "epub" | "bilingual-epub" | "md" | "txt" | "docx";
             /**
              * @default {
              *       "headings": "both"
@@ -1180,7 +1183,7 @@ export interface components {
             book_language: string | null;
             engine: components["schemas"]["EngineRef"];
             /** Output Formats */
-            output_formats: ("epub" | "bilingual-epub" | "md" | "txt")[];
+            output_formats: ("epub" | "bilingual-epub" | "md" | "txt" | "docx")[];
             /** Documents */
             documents: components["schemas"]["DocumentOut"][];
             usage: components["schemas"]["UsageSummary"];
@@ -2123,6 +2126,7 @@ export interface operations {
                     "application/epub+zip": unknown;
                     "text/markdown; charset=utf-8": unknown;
                     "text/plain; charset=utf-8": unknown;
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
                 };
             };
             /** @description Bad request */
@@ -3253,6 +3257,7 @@ export interface operations {
                     "application/epub+zip": unknown;
                     "text/markdown; charset=utf-8": unknown;
                     "text/plain; charset=utf-8": unknown;
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
                 };
             };
             /** @description Bad request */

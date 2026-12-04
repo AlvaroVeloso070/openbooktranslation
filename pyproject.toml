@@ -30,11 +30,26 @@ dependencies = [
     "markdown-it-py>=4.3.0",
     "platformdirs>=4.14.9",
     "pydantic>=2.14.4",
+    "python-docx>=1.2.0",
     "python-multipart>=0.0.34",
     "pyyaml>=6.0.4",
     "rich>=15.0.0",
-    "typer>=0.29.3",
+    "typer>=0.26.0", # docling-core (pdf extra) needs typer<0.28
     "uvicorn[standard]>=0.55.0",
+]
+
+[project.optional-dependencies]
+# PDF import (E08): docling (MIT) analyses the pages with layout models that run on PyTorch.
+# OCR of scanned pages uses RapidOCR on onnxruntime (both Apache-2.0 / MIT). Heavy (about 1 GB
+# with the CPU build of PyTorch), so it is optional. torch and torchvision
+# are listed only so uv can take their CPU builds (see [tool.uv.sources]); docling needs them.
+pdf = [
+    "docling-slim[format-pdf,models-local,convert-core,feat-ocr-rapidocr-onnx]>=2.156.0",
+    "torch>=2.2.2",
+    "torchvision>=0.17.0",
+]
+qa = [
+    "lingua-language-detector>=2.2.0",
 ]
 
 [project.scripts]
@@ -46,11 +61,6 @@ Homepage = "https://github.com/AlvaroVeloso070/openbooktranslation"
 Documentation = "https://github.com/AlvaroVeloso070/openbooktranslation/blob/main/docs/user-guide.md"
 Changelog = "https://github.com/AlvaroVeloso070/openbooktranslation/blob/main/CHANGELOG.md"
 Issues = "https://github.com/AlvaroVeloso070/openbooktranslation/issues"
-
-[project.optional-dependencies]
-qa = [
-    "lingua-language-detector>=2.2.0",
-]
 
 [build-system]
 requires = ["hatchling>=1.33", "hatch-vcs>=0.5"]
@@ -101,6 +111,17 @@ exclude = [
 [tool.uv]
 # The version is derived from git: refresh the editable install when tags or commits change.
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+
+[tool.uv.sources]
+# CPU builds of PyTorch for the pdf extra (the default Linux wheels pull ~3 GB of CUDA
+# libraries under NVIDIA's proprietary license). macOS wheels on PyPI are CPU-only already.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [dependency-groups]
 dev = [
@@ -190,6 +211,7 @@ markers = [
     "live: calls a real LLM engine; skipped unless OBT_LIVE_TESTS=1",
     "epubcheck: validates produced EPUBs with epubcheck (needs Java + epubcheck)",
     "slow: takes longer than 2 s; still offline",
+    "pdf: converts PDFs with docling (pdf extra); skipped unless installed and OBT_PDF_TESTS=1",
 ]
 filterwarnings = ["error"]
 

@@ -117,7 +117,8 @@ async def test_a_file_just_above_the_limit_is_refused_while_copying(
     ("filename", "content"),
     [
         ("cover.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64),
-        ("book.pdf", b"%PDF-1.7\n"),
+        ("book.odt", b"PK\x03\x04 an OpenDocument file"),
+        ("fake.docx", b"just some text, not a zip"),
         ("fake.epub", b"just some text, not a zip"),
         ("binary.txt", b"abc\x00def"),
         ("disguised.md", b"%PDF-1.7 pretending to be markdown"),

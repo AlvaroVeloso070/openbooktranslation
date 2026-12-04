@@ -69,12 +69,34 @@ describe('DropZone', () => {
 
 	it('refuses files it cannot read without uploading', async () => {
 		const { upload, pick } = setup();
-		await pick(new File(['x'], 'scan.pdf'));
+		await pick(new File(['x'], 'notes.odt'));
 		expect(upload).not.toHaveBeenCalled();
 		expect(toasts.items.at(-1)).toMatchObject({
-			message: '“scan.pdf” is not a book this tool can read.',
+			message: '“notes.odt” is not a book this tool can read.',
 			kind: 'error'
 		});
+	});
+
+	it('accepts Word and PDF books, and says a PDF is being converted', async () => {
+		const { upload, pick } = setup();
+		const input = screen.getByLabelText('Book file', { exact: true });
+		expect(input.getAttribute('accept')).toContain('.docx');
+		expect(input.getAttribute('accept')).toContain('.pdf');
+		upload.mockResolvedValueOnce(project());
+		await pick(new File(['x'], 'Manuscript.DOCX'));
+		await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+
+		upload.mockImplementationOnce((_file, _fields, onProgress) => {
+			onProgress(1);
+			return new Promise(() => undefined);
+		});
+		await pick(new File(['x'], 'scan.pdf'));
+		await waitFor(() =>
+			expect(
+				screen.getByText('Converting the PDF to EPUB (this can take a few minutes)…')
+			).toBeInTheDocument()
+		);
+		expect(upload).toHaveBeenCalledTimes(2);
 	});
 
 	it('asks for a valid target language first', async () => {

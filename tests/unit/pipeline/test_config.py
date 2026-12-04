@@ -178,6 +178,7 @@ def test_json_schema_is_exported() -> None:
         "bilingual-epub",
         "md",
         "txt",
+        "docx",
     ]
     json.dumps(schema)  # serializable as-is
 
@@ -197,6 +198,7 @@ def test_valid_output_formats() -> None:
     assert valid_output_formats("epub") == ("epub", "bilingual-epub")
     assert valid_output_formats("md") == ("md",)
     assert valid_output_formats("txt") == ("txt",)
+    assert valid_output_formats("docx") == ("docx", "epub")
     assert valid_output_formats("pdf") == ()
 
 

@@ -4,7 +4,7 @@
 
 OpenBookTranslation runs on your own machine. You pick a book, preview it, tune a translation pipeline in a web interface, and get back a translated (or bilingual) EPUB. It keeps the original layout, styles, images and footnotes. The LLM work goes through engines you already have access to. The first one is **your own Claude subscription**, through the official Claude Agent SDK. An Anthropic API key works too.
 
-**Status:** pre-alpha. The MVP works: EPUB, text and Markdown books, the Claude subscription and API key engines, resumable jobs and the web interface. More is planned; see [the epics](docs/epics/README.md).
+**Status:** pre-alpha. It works: EPUB, text, Markdown, Word and PDF books, the Claude subscription, API key, Codex CLI, Gemini CLI and Ollama engines, quality stages, resumable jobs and the web interface. More is planned; see [the epics](docs/epics/README.md).
 
 ---
 
@@ -12,7 +12,9 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
 
 ### MVP
 - **EPUB in, EPUB out.** The original XHTML is rewritten in place, so CSS, fonts, images and links survive. TXT and Markdown are also supported.
+- **Word and PDF.** DOCX books are translated in place (you get a DOCX back, or an EPUB). PDFs are converted to EPUB with [docling](https://github.com/docling-project/docling) when you import them; this needs the optional extra: `uv tool install 'openbooktranslation[pdf]'`.
 - **Configurable pipelines** with presets (`fast`, `quality`), editable in the UI or as YAML.
+- **Quality stages:** a glossary and style analysis before translating, QA checks and an optional LLM review pass after, and a bilingual EPUB output.
 - **Engines:**
   - your Claude subscription, through the Claude Agent SDK and your logged-in `claude` CLI
   - Anthropic API key
@@ -30,8 +32,7 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
   - export
 
 ### Later
-- Glossary and style analysis, QA checks, an LLM review pass, bilingual output
-- PDF (via `docling`) and DOCX input
+- A translated user interface (i18n)
 
 ---
 

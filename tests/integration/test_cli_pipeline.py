@@ -206,7 +206,7 @@ def test_interrupt_prints_the_resume_command(
         (["BOOK", "--to", "Portuguese"], "not a language tag"),
         (
             ["BOOK", "--to", "de", "--format", "pdf"],
-            "--format must be one of epub, bilingual-epub, md, txt",
+            "--format must be one of epub, bilingual-epub, md, txt, docx",
         ),
         (["BOOK", "--to", "de", "--engine", "gpt"], "Unknown engine 'gpt'"),
         (["BOOK", "--to", "de", "--preset", "turbo"], "unknown preset 'turbo'"),

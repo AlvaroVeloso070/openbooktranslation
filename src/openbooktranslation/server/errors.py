@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from openbooktranslation.engines.errors import AuthRequired, RateLimited
 from openbooktranslation.engines.registry import UnknownEngineError
-from openbooktranslation.formats.errors import BookError
+from openbooktranslation.formats.errors import BookError, MissingExtraError
 from openbooktranslation.pipeline.config import ConfigError, UnknownPresetError
 from openbooktranslation.pipeline.jobs import (
     BlockEditedError,
@@ -125,6 +125,7 @@ _DOMAIN_ERRORS: list[tuple[type[Exception], int, str]] = [
     (ExportError, 400, "export_error"),
     (ConfigError, 400, "invalid_config"),
     (UnknownPresetError, 422, "unknown_preset"),
+    (MissingExtraError, 415, "missing_extra"),
     (BookError, 422, "invalid_book"),
 ]
 

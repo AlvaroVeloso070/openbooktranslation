@@ -24,7 +24,7 @@ OpenBookTranslation translates whole books on your own computer, with an LLM you
   - your **Claude subscription** (Pro or Max), through the official `claude` command-line tool, or
   - an **Anthropic API key**, or
   - nothing at all, if you only want to try the interface with the built-in **fake** engine.
-- A book: EPUB (without DRM), plain text (`.txt`) or Markdown (`.md`).
+- A book: EPUB (without DRM), Word (`.docx`), PDF (with the optional [PDF support](#pdf-books)), plain text (`.txt`) or Markdown (`.md`).
 
 ## 2. Install uv
 
@@ -158,6 +158,25 @@ The app has a **Library**, and five screens per book: **Configure → Run → Re
 
 The file is copied into a new project; the original on your disk is never changed. Each book appears in the library with its progress.
 
+#### PDF books
+
+A PDF has no chapters or paragraphs to translate in place, so the app converts it to an EPUB when you import it, with [docling](https://github.com/docling-project/docling) (MIT). It finds the chapters from the headings, drops the running headers and page numbers, moves footnotes to the end of their chapter, and keeps the pictures with their captions. From then on the book is an EPUB: you preview, translate and export it like any EPUB.
+
+PDF support is an optional extra, because docling and the PyTorch library it runs on take about 1 GB:
+
+```bash
+uvx --from 'openbooktranslation[pdf]' obt serve         # run it once with PDF support
+uv tool install 'openbooktranslation[pdf]'              # or install it with PDF support
+```
+
+Without it, importing a PDF says `install openbooktranslation[pdf]`. On Linux, PyTorch from PyPI comes with NVIDIA's GPU libraries (several GB more); uv's [PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/) shows how to install the CPU-only build instead, which is all the app needs.
+
+The first conversion downloads docling's layout models from Hugging Face (a few hundred MB, once). A conversion takes a few seconds per page on an ordinary computer, so a long book can take several minutes. The command line shows the pages as they are converted. Scanned pages are read with OCR (RapidOCR), with docling's default settings. Check the converted book in **Preview** before you translate: tables, formulas and complex layouts may need fixes, which you can make in the original PDF or by editing the EPUB.
+
+#### Word books
+
+A Word book (`.docx`) is translated in place: you get a `.docx` back, with the same styles, fonts, lists, tables, images and links. Each top-level heading (or the document title) starts a new part in Review. You can also export it as an EPUB. Headers, footers, footnotes, comments and text boxes are not translated yet. The original Word file cannot be shown in **Preview**: download it, or build an EPUB export to read the translation in the browser.
+
 ### Configure
 
 ![The Configure screen](images/configure.png)
@@ -212,7 +231,7 @@ Read the book as a reader will see it: the original, or your latest export.
 
 ![The Export screen](images/export.png)
 
-Choose a format and click **Build export**, then **Download**. EPUB books export to EPUB, with the original layout, styles, images, links and footnotes, or to a **Bilingual EPUB**: each paragraph of the original followed by its translation (in a slightly different style), for language learners; text and Markdown books export to their own format. Parts that are not translated yet keep the original text, and the export tells you how many there are.
+Choose a format and click **Build export**, then **Download**. EPUB books (and PDFs, which become EPUBs at import) export to EPUB, with the original layout, styles, images, links and footnotes, or to a **Bilingual EPUB**: each paragraph of the original followed by its translation (in a slightly different style), for language learners. Word books export to Word or EPUB. Text and Markdown books export to their own format. Parts that are not translated yet keep the original text, and the export tells you how many there are.
 
 Exports are also saved in the book's project folder (`output/`), see [Where your data lives](#8-where-your-data-lives-and-backups).
 
@@ -244,7 +263,7 @@ obt qa my-book
 obt doctor
 ```
 
-`obt translate` options: `--engine` (`claude-subscription`, `anthropic-api` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format` (`bilingual-epub` for EPUB books), `--out`. With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
+`obt translate` options: `--engine` (`claude-subscription`, `anthropic-api`, `codex-cli`, `gemini-cli`, `ollama` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format` (`bilingual-epub` for EPUB and PDF books, `epub` for Word books), `--out`. With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
 
 Exit codes of `obt translate`, for scripts:
 
@@ -289,7 +308,10 @@ If the engine says you are signed out, the run pauses with **"the engine needs y
 | Message | Meaning |
 |---|---|
 | `encrypted: … DRM-protected books are not supported` | The EPUB is protected by DRM. OpenBookTranslation does not remove DRM; use a DRM-free copy |
-| An unsupported file type | Only `.epub`, `.txt` and `.md` are supported for now; PDF and DOCX are planned |
+| An unsupported file type | Only `.epub`, `.docx`, `.pdf`, `.txt` and `.md` files are supported |
+| `install openbooktranslation[pdf]` | PDF support is not installed; see [PDF books](#pdf-books) |
+| `docling could not convert …` | docling failed on this PDF. Check the log (`logs/obt.log`); a PDF re-saved by another program (or printed to PDF) often converts |
+| `encrypted: … password-protected` | The PDF needs a password. Remove the password with the program that made it, then import it again |
 | The book is too large | The default upload limit is 200 MB; raise `max_upload_mb` in `settings.yaml` (see below) |
 | Other `invalid_book` errors | The file is damaged or not a valid EPUB. Opening and re-saving it with an EPUB editor (such as Calibre or Sigil) often helps |
 
@@ -352,7 +374,6 @@ OpenBookTranslation is an independent project. It is not affiliated with or endo
 
 Planned for later releases (see [the epics](epics/README.md)):
 
-- glossary and style analysis, quality checks, an LLM review pass and bilingual EPUB output
-- PDF and DOCX input
+- the interface in other languages
 
 Found a problem or have an idea? Open an issue on [GitHub](https://github.com/AlvaroVeloso070/openbooktranslation/issues).

@@ -148,6 +148,11 @@ def _first_text(root: Element, tag: str) -> str | None:
     return None
 
 
+def _language(value: str | None) -> str | None:
+    """``dc:language``; ``und`` (undetermined, e.g. a converted PDF) counts as unknown."""
+    return None if value is None or value.lower() == "und" else value
+
+
 def _check_encryption(archive: zipfile.ZipFile, protected: set[str]) -> None:
     """Raise ``UnsupportedBookError("encrypted")`` if content documents are encrypted."""
     if ENCRYPTION_PATH not in archive.namelist():
@@ -226,7 +231,7 @@ def open_package(archive: zipfile.ZipFile, limits: ArchiveLimits | None = None) 
             for node in opf.iter(f"{{{DC_NS}}}creator")
             if (text := " ".join("".join(node.itertext()).split()))
         ],
-        language=_first_text(opf, f"{{{DC_NS}}}language"),
+        language=_language(_first_text(opf, f"{{{DC_NS}}}language")),
         manifest=manifest,
         spine=spine,
         nav_path=nav.path if nav is not None else None,

@@ -20,6 +20,17 @@ class UnsupportedBookError(BookError):
         super().__init__(f"{reason}: {detail}" if detail else reason)
 
 
+class MissingExtraError(UnsupportedBookError):
+    """Reading this format needs an optional extra, e.g. ``openbooktranslation[pdf]``.
+
+    The ``reason`` is ``"install openbooktranslation[<extra>]"``, the hint shown to the user.
+    """
+
+    def __init__(self, extra: str, detail: str = "") -> None:
+        self.extra = extra
+        super().__init__(f"install openbooktranslation[{extra}]", detail)
+
+
 class UnsafeBookError(BookError):
     """The archive contains unsafe paths (zip-slip: absolute paths, ``..`` components)."""
 

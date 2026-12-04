@@ -41,12 +41,13 @@ CONFIG_HEADER = "# OpenBookTranslation pipeline configuration (docs/architecture
 # A pragmatic BCP 47 shape check: a 2-3 letter primary subtag, then alphanumeric subtags.
 _LANGUAGE_TAG_RE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*")
 
-OutputFormat = Literal["epub", "bilingual-epub", "md", "txt"]
+OutputFormat = Literal["epub", "bilingual-epub", "md", "txt", "docx"]
 
 _OUTPUT_FORMATS: dict[str, tuple[OutputFormat, ...]] = {
     "epub": ("epub", "bilingual-epub"),
     "md": ("md",),
     "txt": ("txt",),
+    "docx": ("docx", "epub"),
 }
 
 
@@ -55,7 +56,9 @@ def valid_output_formats(source_format: str) -> tuple[OutputFormat, ...]:
 
     Writers produce a translated copy of the source, so the output keeps the source's format;
     EPUB sources can also be written as ``bilingual-epub`` (each original block followed by its
-    translation).
+    translation). DOCX books can also be exported as EPUB (built from the model, E08). PDF
+    books are stored as EPUB (converted at import), so their source format is ``epub`` and
+    they get the EPUB choices, ``bilingual-epub`` included.
     """
     return _OUTPUT_FORMATS.get(source_format, ())
 
@@ -194,8 +197,8 @@ class BilingualConfig(_Section):
 
 class OutputConfig(_Section):
     format: OutputFormat = "epub"
-    """Must be valid for the source (``epub`` or ``bilingual-epub`` for EPUB, ``md`` for
-    Markdown, ``txt`` for TXT)."""
+    """Must be valid for the source (``epub`` or ``bilingual-epub`` for EPUB and PDF, ``md`` for
+    Markdown, ``txt`` for TXT, ``docx`` or ``epub`` for DOCX)."""
     bilingual: BilingualConfig = BilingualConfig()
 
 
