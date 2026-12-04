@@ -228,40 +228,57 @@ Presets are copied into the project's `pipeline.yaml` and edited there.
 class TranslationRequest(BaseModel):
     system: str                      # rendered system prompt
     context: list[tuple[str, str]]   # previous (source, translation) pairs
-    blocks: list[BlockIn]            # id + text
+    blocks: list[BlockIn]            # id + text; ids unique, at least one block
     model: str
     effort: Literal["low", "medium", "high"] | None
 
 class TranslationResult(BaseModel):
     translations: dict[str, str]     # block id → text (already validated)
-    usage: Usage                     # input/output/cache tokens when the engine reports them
+    usage: Usage | None              # input/output/cache-read/cache-write tokens (+ cost when reported); None if not reported
+    model: str | None                # the model that actually served the call, when known
 
 class Engine(Protocol):
     id: ClassVar[str]
     capabilities: ClassVar[EngineCapabilities]   # structured_output, reports_usage, supports_effort, subscription_based
-    async def health(self) -> EngineHealth: ...  # ok | not_installed | auth_required | error(+message)
+    async def health(self) -> EngineHealth: ...  # status ok | not_installed | auth_required | error, + message, hint
     async def translate(self, req: TranslationRequest) -> TranslationResult: ...
-    async def complete_json(self, system: str, user: str, schema: type[BaseModel]) -> BaseModel: ...  # analyze/review stages
+    async def complete_json[M: BaseModel](self, system: str, user: str, schema: type[M], *,
+                                          model: str | None = None, effort: Effort | None = None) -> M: ...  # analyze/review stages
 ```
 
-- Errors: `RateLimited(retry_after: float | None)`, `AuthRequired`, `EngineUnavailable`, `InvalidOutput`, `EngineError`.
+- Errors (`engines/errors.py`): `RateLimited(retry_after: float | None)`, `AuthRequired(hint)`, `EngineUnavailable`, `InvalidOutput(reason, details)`, `ContentRefused(category)` (a `refusal` stop reason) and the base `EngineError`.
+- **Output contract.** `render_user_message()` (`engines/base.py`) sends a fixed output instruction plus the chunk as JSON (`{"context": [...], "blocks": [...]}`). `parse_translation_output()` (`engines/output.py`) decodes the answer (a fenced code block is tolerated), checks the id set (duplicate, missing, extra) and placeholders, and raises `InvalidOutput` with a precise reason; it never returns a partial result. Placeholder checks use a minimal validator in `engines/output.py` until it is unified with E01's `placeholders.validate`.
+- **Registry** (`engines/registry.py`): engine id → factory, display name, `subscription_based`, a setup hint for the UI, capabilities. Factories import their SDK lazily. An unknown id raises `UnknownEngineError`.
 - Every engine must pass the shared **contract test suite** (`tests/contract/`).
 
 ### `claude-subscription` (MVP)
-- Uses the official **`claude-agent-sdk`** for Python. The SDK runs the user's installed `claude` binary under the user's own login.
-- **Configured as a pure text-completion call:**
-  - no tools allowed and a single turn
-  - our own system prompt
-  - an isolated working directory, and no loading of user or project settings, memory, skills or plugins, so the user's personal Claude configuration doesn't leak into translations
-
-  Check the exact option names against the SDK docs when implementing.
-- `health()` checks that `claude` is on `PATH` and that a minimal request succeeds (or uses an official status command if one exists). It **must not read credential files**.
-- Maps SDK errors and result messages to our error types; usage-limit messages become `RateLimited`.
+- Uses the official **`claude-agent-sdk`** for Python (`query()`). The SDK runs the user's installed `claude` binary under the user's own login. We pass `cli_path` = the `claude` found on `PATH`, rather than the CLI copy bundled in the SDK wheel.
+- **Configured as a pure text-completion call** (`ClaudeAgentOptions`, claude-agent-sdk 0.2.x):
+  - `tools=[]` (no built-in tools), `allowed_tools=[]`, `permission_mode="dontAsk"`, `max_turns=1`
+  - `system_prompt=<our prompt>`, `model`, `effort`
+  - `cwd=<fresh temporary directory>`, removed after the call
+  - `setting_sources=[]` (no user, project or local settings), `skills=[]`, `plugins=[]`, `mcp_servers={}` + `strict_mcp_config=True`
+  - `verbatim_prompts=True` (no `@path` expansion of book text)
+  - `env`: `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (these only switch features off)
+  - `extra_args`: `--no-session-persistence` (no transcripts of book text on disk), `--disable-slash-commands`
+  - `client_app="openbooktranslation/<version>"`
+- No structured output: the answer is parsed and validated with `parse_translation_output()`.
+- `health()`: `claude` missing from `PATH` → `not_installed` with a setup hint; otherwise a minimal probe (`claude-haiku-5-5`, effort `low`). An auth failure → `auth_required` with the hint "run `claude`, then `/login`". It **never reads credential files** or token environment variables.
+- **Error mapping:** a `RateLimitEvent` with status `rejected`, `AssistantMessage.error == "rate_limit"`, `api_error_status == 429` or usage-limit text → `RateLimited` (`retry_after` from `resets_at`, or from `usage limit reached|<epoch>`); `authentication_failed`, 401/403 or login text → `AuthRequired`; `server_error`, 5xx, `ProcessError`, `CLINotFoundError`, `CLIConnectionError` → `EngineUnavailable`; bad output → `InvalidOutput`.
+- Usage comes from `ResultMessage.usage` and `total_cost_usd`.
+- Concurrency is bounded by a semaphore (default 1). Cancellation closes the SDK's message stream, which terminates the CLI process.
 - Legal constraints: [ADR 0002](adr/0002-llm-engines-via-user-owned-cli-no-credentials.md).
 
 ### `anthropic-api` (MVP)
-- Uses the official `anthropic` SDK with the standard credential resolution (`ANTHROPIC_API_KEY` or an `ant auth login` profile); we store nothing.
-- Streams responses and uses prompt caching on the system prompt and glossary. Structured output comes from JSON-schema output config. Model default: `claude-opus-5-5`.
+- Uses the official `anthropic` SDK. `anthropic.AsyncAnthropic()` is built with **zero arguments**, lazily, so the standard credential resolution applies (`ANTHROPIC_API_KEY`, an `ant auth login` profile, ...); we store nothing.
+- Requests go through `client.beta.messages.stream(...)` + `get_final_message()`:
+  - `system=[{"type": "text", "text": ..., "cache_control": {"type": "ephemeral"}}]` (the system prompt carries the glossary)
+  - `output_config={"format": {"type": "json_schema", "schema": ...}, "effort": ...}`; `complete_json` passes its schema through `anthropic.transform_schema`
+  - `max_tokens=64000`; model default `claude-opus-5-5`; thinking is left at the model default (adaptive)
+  - for models that support it, the server-side refusal fallback: `betas=["server-side-fallback-2026-07-01"]`, `fallbacks="default"` (can be turned off with `refusal_fallback=False`). `TranslationResult.model` reports the model that served the call.
+- **Error mapping:** `RateLimitError` → `RateLimited` (`retry-after` header, seconds or HTTP date); `AuthenticationError`, `PermissionDeniedError`, `CredentialsError` → `AuthRequired`; `InternalServerError` (5xx, 529) and `APIConnectionError` → `EngineUnavailable`; other API errors → `EngineError`. `stop_reason == "refusal"` → `ContentRefused` with `stop_details.category`; `max_tokens` → `InvalidOutput(truncated)`.
+- `health()` uses `client.models.retrieve(default_model)`, which checks credentials and the model without spending tokens.
+- Usage includes cache reads and cache writes.
 
 ### `fake`
 - **Modes:**

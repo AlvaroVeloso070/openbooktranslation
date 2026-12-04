@@ -1,6 +1,6 @@
 # E03: Engine abstraction, fake and Claude engines
 
-**Status:** Not started · **Depends on:** E00 · **MVP:** yes
+**Status:** Done · **Depends on:** E00 · **MVP:** yes
 
 ## Goal
 
@@ -102,17 +102,17 @@ As a maintainer, I want every engine held to the same behaviour, so that the pip
 - `@pytest.mark.live` smoke tests translate a one-block chunk ("Hello, world." → target `pt-BR`) and assert structure only.
 
 ## Required tests
-- [ ] **`parse_translation_output`:** valid JSON; fenced JSON; extra id; missing id; duplicate id; broken placeholder; non-JSON → each gives the right `InvalidOutput` reason.
-- [ ] **FakeEngine:** every mode; latency with a fake clock.
-- [ ] **Contract suite:** passes for `fake`, `claude-subscription` (mocked) and `anthropic-api` (mocked). This covers success, `RateLimited` with `retry_after`, `AuthRequired`, `EngineUnavailable`, `InvalidOutput`, cancellation propagation and the credential guard.
-- [ ] **ClaudeSubscriptionEngine (unit, mocked SDK):**
+- [x] **`parse_translation_output`:** valid JSON; fenced JSON; extra id; missing id; duplicate id; broken placeholder; non-JSON → each gives the right `InvalidOutput` reason.
+- [x] **FakeEngine:** every mode; latency with a fake clock.
+- [x] **Contract suite:** passes for `fake`, `claude-subscription` (mocked) and `anthropic-api` (mocked). This covers success, `RateLimited` with `retry_after`, `AuthRequired`, `EngineUnavailable`, `InvalidOutput`, cancellation propagation and the credential guard.
+- [x] **ClaudeSubscriptionEngine (unit, mocked SDK):**
   - the options passed to the SDK contain no tools, a single turn, our system prompt, an isolated cwd and no setting sources (assert on the captured options)
   - `health()` gives `not_installed` when `which` returns None, and `auth_required` from an auth error
   - the semaphore bounds concurrency
   - cancellation terminates the process
-- [ ] **AnthropicApiEngine (unit, mocked client):** the request includes the cache-control system prompt, the model and the output schema; usage mapping; refusal handling.
-- [ ] **Registry:** lists the three engines with their metadata; an unknown id raises.
-- [ ] **Live (opt-in):** `test_live_claude_subscription_smoke` and `test_live_anthropic_api_smoke`.
+- [x] **AnthropicApiEngine (unit, mocked client):** the request includes the cache-control system prompt, the model and the output schema; usage mapping; refusal handling.
+- [x] **Registry:** lists the three engines with their metadata; an unknown id raises.
+- [x] **Live (opt-in):** `test_live_claude_subscription_smoke` and `test_live_anthropic_api_smoke`.
 
 ## Deliverables
 
@@ -122,12 +122,31 @@ As a maintainer, I want every engine held to the same behaviour, so that the pip
 - `claude-agent-sdk` and `anthropic` added as runtime dependencies
 
 ## Definition of Done
-- [ ] Global [Definition of Done](README.md#definition-of-done)
-- [ ] A short manual check is recorded in *Notes* below: `obt doctor` (or a small script) shows the real `claude-subscription` health on the developer machine.
-- [ ] Architecture §5 is updated with the real SDK option names used.
+- [x] Global [Definition of Done](README.md#definition-of-done)
+- [ ] (pending, see *Notes*) A short manual check is recorded in *Notes* below: `obt doctor` (or a small script) shows the real `claude-subscription` health on the developer machine.
+- [x] Architecture §5 is updated with the real SDK option names used.
 
 ## Kick-off prompt
 > Implement epic E03 described in `docs/epics/E03-engines.md`. Read ADR 0002 and `docs/architecture.md` §5 first, then check the current claude-agent-sdk and anthropic SDK docs for exact option names. Build the protocol, errors and output parser, then FakeEngine and the contract suite, and only then the two Claude engines against mocks. Never read credential files. Live tests stay opt-in.
 
 ## Notes / follow-ups
--
+
+- **Manual health check (pending, for the developer).** The implementing session was not allowed to invoke the `claude` CLI or make LLM calls, so the real probe was not run. `claude` is on PATH on the developer machine (`~/.local/bin/claude`), so `health()` goes past `not_installed` to the probe. To record the check, run (it spends one tiny `claude-haiku-5-5` turn):
+  `uv run python -c "import asyncio; from openbooktranslation.engines import create_engine; print(asyncio.run(create_engine('claude-subscription').health()))"`
+  then tick the DoD item above with the output. Wiring engine health into `obt doctor` is left to E04/E05 (the doctor command still only checks that `claude` is on PATH).
+- **Deviations / decisions taken in E03:**
+  - `claude-agent-sdk` (0.2.x) bundles its own copy of the CLI and prefers it. We pass `cli_path` = the `claude` found on PATH, so the engine drives the user's own installed binary (ADR 0002) and `not_installed` matches what the user sees.
+  - Extra isolation beyond the epic's list: `permission_mode="dontAsk"`, `strict_mcp_config=True`, `verbatim_prompts=True`, env `CLAUDE_CODE_DISABLE_CLAUDE_MDS` / `CLAUDE_CODE_DISABLE_AUTO_MEMORY` / `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, and CLI flags `--no-session-persistence` (book text is not written to `~/.claude` transcripts) and `--disable-slash-commands`. `client_app` identifies the app in the User-Agent. All names were checked against the installed SDK source and the bundled CLI.
+  - `claude-subscription` reports `structured_output=False`: the SDK's `output_format` works through a synthetic tool and extra turns, which conflicts with "no tools, single turn". Its output is parsed and validated instead.
+  - `claude-subscription` `health()` maps a hit usage limit to `error` (signed in, but limited), with the reset time in the message. The `health()` probe uses `claude-haiku-5-5` at effort `low`.
+  - `anthropic-api` uses `client.beta.messages.stream` so it can enable the server-side refusal fallback (`fallbacks="default"`, beta `server-side-fallback-2026-07-01`) for the models that support it (Fable 5.x, Opus 5/5.5, Sonnet 5.5); `refusal_fallback=False` turns it off. A refusal of the whole chain still raises `ContentRefused` (an `EngineError` with `category`). `health()` uses `client.models.retrieve(model)`, which spends no tokens. Default concurrency is 4 (subscription: 1).
+  - New error `ContentRefused(category)` (subclass of `EngineError`) and `InvalidOutputReason` values `truncated` (hit `max_tokens`) and `no_output`.
+  - `complete_json` takes optional keyword `model` and `effort`; engines fall back to their `default_model` (`claude-opus-5-5`).
+  - `render_user_message()` puts a short fixed output instruction before the chunk JSON (`{"context": [...], "blocks": [...]}`) so every engine shares one I/O contract; E04's prompt templates own everything else (`req.system`).
+  - The engine layer does not depend on E01: placeholder checks use a minimal validator in `engines/output.py` (`check_placeholders`: same multiset, proper nesting, no unknown numbers, malformed brackets).
+  - Runtime deps added: `claude-agent-sdk` (MIT) and `anthropic` (MIT). They pull in `mcp`, `httpx2`, `jsonschema`, `opentelemetry-api` (API only, no exporter) and others; the license test passes.
+- **Follow-ups for later epics:**
+  - E01 merge: make `engines.output.check_placeholders` delegate to `openbooktranslation.placeholders.validate` (keep the `InvalidOutputReason.PLACEHOLDERS` reason and the tests in `tests/unit/engines/test_output.py`).
+  - E04: build engines with `create_engine(config.engine.id, concurrency=config.engine.concurrency)`; map `ContentRefused` to a failed chunk (not a pause). If app-level defaults such as `default_engine` are wanted, add them to `FileSettings` (it rejects unknown keys, see the E00 notes).
+  - E04: the system prompt reaches the `claude` CLI as a command-line argument (`--system-prompt`); Linux caps one argument at 128 KiB, so keep rendered system prompts (glossary included) well below that, or switch to `SystemPromptFile` if they can grow.
+  - E05/E06: `/api/engines` can use `list_engines()` (display name, setup hint, capabilities) and `health()`; note that `claude-subscription` `health()` spends one tiny turn, so call it on demand, not on every page load.

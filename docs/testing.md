@@ -68,18 +68,20 @@ How the markers are enforced (`tests/conftest.py`):
 - a successful engine
 - an engine forced into rate-limit, auth-required, invalid-output and unavailable states
 
-For `claude-subscription` and `anthropic-api`, these states come from a mocked SDK. For `fake`, they come from its modes.
+For `claude-subscription` and `anthropic-api`, these states come from a mocked SDK (`tests/engine_mocks.py`: a fake `claude_agent_sdk.query` and a fake `anthropic` client that use the SDKs' real message and exception types). For `fake`, they come from its modes. The factories live in `tests/contract/harnesses.py`.
 
 Every engine must pass these checks:
 - `translate` returns exactly the requested ids, and the texts pass placeholder validation
 - usage is reported, or `None` if the engine lacks `reports_usage`
 - vendor errors map to `RateLimited` (with `retry_after` when the vendor provides one), `AuthRequired`, `EngineUnavailable` and `InvalidOutput`
 - malformed JSON, missing ids or broken placeholders raise `InvalidOutput`, never a partial result
-- `health()` returns the right state for: not installed, not logged in, ok
-- no credential files are read; a fixture asserts nothing opens paths under `~/.claude`, `~/.codex` or `~/.gemini`
+- `health()` returns the right state for: not installed (skipped for `anthropic-api`, which has nothing to install separately), not logged in, ok
+- no credential files are read; an autouse fixture (`tests/credential_guard.py`, also active in `tests/unit/engines/`) patches `open`, `io.open`, `os.open` and `Path.open` and fails before any path under `~/.claude`, `~/.codex` or `~/.gemini` is opened
 - cancellation (`asyncio.CancelledError`) propagates and leaves no orphan subprocess
 
 New engines (E09) are only accepted once they pass this suite.
+
+The opt-in smoke tests `test_live_claude_subscription_smoke` and `test_live_anthropic_api_smoke` live in `tests/contract/test_live_smoke.py` (`@pytest.mark.live`).
 
 ## Coverage
 
