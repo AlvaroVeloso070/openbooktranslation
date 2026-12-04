@@ -1,6 +1,6 @@
 # E08: More input formats (PDF, DOCX)
 
-**Status:** Not started · **Depends on:** E01, E04 · **MVP:** no
+**Status:** Done · **Depends on:** E01, E04 · **MVP:** no
 
 ## Goal
 
@@ -53,11 +53,11 @@ As a user, I want to translate DOCX manuscripts and get DOCX back.
 - The writer rewrites text in place, preserving run formatting, much as the EPUB in-place strategy does. EPUB output is also available through E08-1.
 
 ## Required tests
-- [ ] **EPUB builder:** structure and metadata; `@pytest.mark.epubcheck` validity; inline spans decoded.
-- [ ] **PDF:** use a small generated PDF fixture with headings, paragraphs, a footnote, a running header and an image. Check chapter detection, header removal, footnote placement and image extraction. Mark it `slow`, and skip it when the extra is not installed. CI installs the extra in one job.
-- [ ] **PDF missing extra:** a clear error from both the API (`415` with the message) and the CLI.
-- [ ] **DOCX:** block extraction with run placeholders; an identity round-trip keeps the formatting (compare run properties); prefix translation appears.
-- [ ] **End-to-end with FakeEngine:** PDF → project → translate → EPUB export opens, and has the expected chapter count.
+- [x] **EPUB builder:** structure and metadata; `@pytest.mark.epubcheck` validity; inline spans decoded.
+- [x] **PDF:** use a small generated PDF fixture with headings, paragraphs, a footnote, a running header and an image. Check chapter detection, header removal, footnote placement and image extraction. Mark it `slow`, and skip it when the extra is not installed. CI installs the extra in one job.
+- [x] **PDF missing extra:** a clear error from both the API (`415` with the message) and the CLI.
+- [x] **DOCX:** block extraction with run placeholders; an identity round-trip keeps the formatting (compare run properties); prefix translation appears.
+- [x] **End-to-end with FakeEngine:** PDF → project → translate → EPUB export opens, and has the expected chapter count.
 
 ## Deliverables
 
@@ -67,11 +67,36 @@ As a user, I want to translate DOCX manuscripts and get DOCX back.
 - docs updated (README features, user guide)
 
 ## Definition of Done
-- [ ] Global [Definition of Done](README.md#definition-of-done)
-- [ ] The license check passes with the `pdf` extra installed.
+- [x] Global [Definition of Done](README.md#definition-of-done)
+- [x] The license check passes with the `pdf` extra installed.
 
 ## Kick-off prompt
 > Implement epic E08 described in `docs/epics/E08-more-input-formats.md`. Build the EPUB-from-model builder first (with epubcheck tests), then the DOCX reader/writer, then the docling-based PDF reader behind the optional `pdf` extra.
 
 ## Notes / follow-ups
--
+
+**Done in E08**
+- **Decision: a PDF becomes an EPUB at import** ([ADR 0007](../adr/0007-pdf-import-via-docling-converted-to-epub.md)). docling → `Book` → the EPUB builder → `source.epub`, so the project is an EPUB project: the in-place writer, the preview and the EPUB exports work unchanged, and "translated EPUB" output comes for free. `source_sha256` is the PDF's checksum (re-translating the same PDF reuses the project). This replaces "output a translated EPUB (or Markdown)": PDF → Markdown is not offered.
+- **Format registry:** `BookFormatHandler` gained `exporters` (DOCX → EPUB), `converter` and `import_as` (PDF → EPUB). `write_book(..., output_format=)` dispatches to an exporter. `output.format` accepts `docx`; valid outputs: `docx` → `docx`, `epub`. At import, a preset's `epub` becomes `docx` for a DOCX book ("get DOCX back").
+- **EPUB builder** (`formats/epub/builder.py`): EPUB 3 with OPF (uuid5 identifier, title, authors, language or `und`, `dcterms:modified`), nav, CSS, one XHTML per document, images. The structure is rebuilt from the block locators (the DOCX and PDF readers emit XHTML-like paths: `ul[1]/li[2]`, `table[1]/tr[2]/td[1]`, `figure[1]#0`, `aside[1]/p[1]`, ...), with an allowlist of tags and repairs for misplaced elements. Only `http(s)`/`mailto` links are kept. epubcheck-clean on the fixtures, Markdown, DOCX and PDF conversions.
+- **DOCX** (`formats/docx.py`, python-docx, MIT): run-level placeholders with the run's `w:rPr` kept on the span (the most common formatting of the paragraph is the base), hyperlinks as `a`, and void placeholders for tabs, breaks, images, fields (a complex field is one atom) and bookmarks. Headings from `Title` / `Heading N` / outline levels; lists from numbering; tables; quotes; content controls. A level-1 heading or the Title starts a new document (`main`, `main-NNNN`). The writer rebuilds the changed paragraphs' runs in place and sets the language (document defaults and core properties). EPUB export maps run formatting to `strong`/`em`/`u`/`s`/`sup`/`sub`.
+- **PDF** (`formats/pdf.py`): pypdfium2 for the page count, metadata and password detection; docling in batches of 8 pages (`page_range`), progress after each batch, in a worker thread; mapped from docling's JSON export (`export_to_dict()`), so the mapper is tested without docling. Heuristics on top of docling's labels: furniture layer skipped; repeated running headers (same text, digits ignored, on ≥ 3 pages) and margin page numbers dropped; footnotes (docling label, or a marker at the bottom 20% of a page with nothing below it) moved to an `aside` at the end of the chapter; `Figure N` / `Fig. N` text right after a picture becomes its caption. `HF_HUB_DISABLE_TELEMETRY=1` is set.
+- **Extra:** `pdf = docling-slim[format-pdf,models-local,convert-core,feat-ocr-rapidocr-onnx], torch, torchvision`, with torch/torchvision from the PyTorch CPU index on Linux/Windows (`[tool.uv.sources]`). `docling-core` pins `typer<0.28`, so the core now needs `typer>=0.26.0` (it was `>=0.29.3`; the lock has 0.27.3). License review in ADR 0007; `tests/test_licenses.py` checks the extra's closure when it is installed.
+- **Missing extra:** `MissingExtraError` (an `UnsupportedBookError("install openbooktranslation[pdf]")`). API: `415 missing_extra` with an install hint, checked before the upload is read. CLI: `Error: install openbooktranslation[pdf]: ...`, exit code 1.
+- **Uploads:** `.docx` and `.pdf` accepted (ZIP and `%PDF-` magic). UI: the drop zone accepts them and shows "Converting the PDF to EPUB…" while the server converts. Preview: a DOCX original is offered as a download, and its export preview builds an EPUB.
+- **Tests:** generated fixtures only:
+  - `tests/helpers/docx.py`, and `tests/helpers/pdf.py` (a hand-written PDF: two chapters on four pages, with a running header, page numbers, a footnote and an image with its caption);
+  - `tests/fixtures/pdf/sample.docling.json`, docling's recorded export of that PDF;
+  - `tests/helpers/fake_docling.py`, which lets the default run cover the mapping, the conversion, the import, the API, the CLI and FakeEngine end to end;
+  - the opt-in `pdf` marker (`OBT_PDF_TESTS=1`), which runs the real docling and checks that the recorded export still matches;
+  - a new `pdf` CI job.
+- **Verified locally:** `uv sync --extra pdf` resolves the CPU builds (torch 2.15.0+cpu), the `pdf` tests pass (including epubcheck on the converted EPUB), and so does the license test with the extra.
+
+**Follow-ups**
+- DOCX: headers, footers, footnotes/endnotes, comments and text boxes are not translated. Tracked changes inside a rewritten paragraph are flattened. Right-to-left and East Asian `w:lang` attributes (`w:bidi`, `w:eastAsia`) are not set.
+- PDF heading levels: docling often reports every section header as level 1, so sub-sections can become chapters of their own. A font-size-based level guess would help.
+- PDF: the web UI shows no page-by-page conversion progress (the upload request waits; progress is logged and printed by the CLI). Possible: an import job with SSE events.
+- PDF: the original file is not kept in the project (only its name and checksum).
+- Outputs not offered yet: TXT/Markdown → EPUB (the builder can do it; `exporters` would need adding), PDF → Markdown.
+- Typer: move back to the latest typer when docling-core lifts its `<0.28` pin.
+- Packaging: `check_dist.py` does not inspect the `pdf` extra's metadata. `tests/test_licenses.py::test_the_core_does_not_need_the_pdf_extra` checks the installed metadata instead.

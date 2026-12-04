@@ -6,6 +6,7 @@ The check runs `pip-licenses` over the transitive closure of the runtime depende
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import subprocess
@@ -166,3 +167,100 @@ def test_copyleft_detection(license_string: str, copyleft: bool) -> None:
 )
 def test_allowlist(license_string: str, allowed: bool) -> None:
     assert is_allowed(license_string) is allowed
+
+
+# ---------------------------------------------------------------- the pdf extra (ADR 0007)
+
+# More spellings of permissive licenses, found in the closure of the pdf extra (ADR 0007).
+PDF_EXTRA_ALLOWED = (
+    "Apache",
+    "Apache 2.0",
+    "Apache 2.0 License",
+    "Apache-2.0 WITH LLVM-exception",
+    "3-Clause BSD License",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CNRI-Python",
+    "MIT-0",
+    "MIT-CMU",
+    "PSFL",
+    "Zlib",
+)
+# Free-text license fields reviewed by hand (ADR 0007). The quoted text must still be in the
+# field, so a change of license shows up here.
+PDF_EXTRA_REVIEWED = {
+    # BSD-3-Clause; the wheels bundle libgfortran under the GCC Runtime Library Exception.
+    "scipy": "GPL-3.0-or-later WITH GCC-exception-3.1",
+    # PDFium's bundled libraries are permissive (BSD, MIT, zlib, FreeType License).
+    "pypdfium2": "BSD-3-Clause, Apache-2.0, dependency licenses",
+}
+
+requires_pdf_extra = pytest.mark.skipif(
+    importlib.util.find_spec("docling") is None, reason="the pdf extra is not installed"
+)
+
+
+def extra_closure(root: str, extra: str) -> set[str]:
+    """Canonical names of what ``root[extra]`` adds to the runtime closure, following the
+    extras its requirements ask for (``docling-slim[format-pdf,...]``)."""
+    base = {key: str(value) for key, value in default_environment().items()}
+    seen: set[str] = set()
+    done: set[tuple[str, frozenset[str]]] = set()
+    queue: list[tuple[str, frozenset[str]]] = [(root, frozenset({extra}))]
+    while queue:
+        name, extras = queue.pop()
+        name = canonicalize_name(name)
+        if (name, extras) in done:
+            continue
+        done.add((name, extras))
+        seen.add(name)
+        try:
+            requires = distribution(name).requires or []
+        except PackageNotFoundError:
+            continue
+        for spec in requires:
+            requirement = Requirement(spec)
+            marker = requirement.marker
+            if marker is None or any(
+                marker.evaluate({**base, "extra": wanted}) for wanted in ("", *sorted(extras))
+            ):
+                queue.append((requirement.name, frozenset(requirement.extras)))
+    seen.discard(canonicalize_name(root))
+    return seen - runtime_closure(root)
+
+
+def licenses_of(packages: set[str]) -> dict[str, str]:
+    command = [sys.executable, "-m", "piplicenses", "--format=json", "--from=mixed", "--packages"]
+    output = subprocess.run(
+        [*command, *sorted(packages)], check=True, capture_output=True, text=True
+    ).stdout
+    return {canonicalize_name(row["Name"]): row["License"] for row in json.loads(output)}
+
+
+def test_the_core_does_not_need_the_pdf_extra() -> None:
+    closure = runtime_closure()
+
+    assert not {"docling-slim", "docling", "torch", "torchvision", "onnxruntime"} & closure
+
+
+@requires_pdf_extra
+def test_pdf_extra_dependencies_are_permissive() -> None:
+    added = extra_closure(PROJECT, "pdf")
+    assert {"docling-slim", "torch", "pypdfium2", "rapidocr", "onnxruntime"} <= added
+    licenses = licenses_of(added)
+    assert set(licenses) == added
+
+    offenders: dict[str, str] = {}
+    for name, license_string in licenses.items():
+        if name in PDF_EXTRA_REVIEWED:
+            if PDF_EXTRA_REVIEWED[name] not in license_string:
+                offenders[name] = license_string[:200]
+            continue
+        parts = [p.strip() for part in license_parts(license_string) for p in part.split(" AND ")]
+        if is_copyleft(license_string) or not all(
+            part in ALLOWED or part in PDF_EXTRA_ALLOWED for part in parts if part
+        ):
+            offenders[name] = license_string
+
+    assert offenders == {}, "review these licenses in an ADR before accepting them"

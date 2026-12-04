@@ -1,8 +1,9 @@
 """The rebuild stage: write the translated book (``obt export``).
 
-The E01 writer of the source's format gets the ``Book`` stored at import
-(:meth:`Repository.book`), the import-time :class:`FormatOptions` and every ``done`` or
-``edited`` translation. Blocks without a translation keep their source text and are reported.
+The writer of the source's format (or one of its exporters, e.g. DOCX → EPUB) gets the
+``Book`` stored at import (:meth:`Repository.book`), the import-time :class:`FormatOptions`
+and every ``done`` or ``edited`` translation. Blocks without a translation keep their source
+text and are reported.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from openbooktranslation.storage.repository import TranslationStatus
 
 logger = logging.getLogger(__name__)
 
-_EXTENSIONS: dict[str, str] = {"epub": "epub", "md": "md", "txt": "txt"}
+_EXTENSIONS: dict[str, str] = {"epub": "epub", "md": "md", "txt": "txt", "docx": "docx"}
 _TRANSLATED = frozenset({TranslationStatus.DONE, TranslationStatus.EDITED})
 
 
@@ -65,13 +66,16 @@ def _write_file(
     translations: Mapping[str, str],
     target_language: str,
     options: FormatOptions,
+    output_format: str,
 ) -> WriteReport:
     """Write through a temporary file next to ``out``, so ``out`` is never half-written."""
     out.parent.mkdir(parents=True, exist_ok=True)
     # Not mkstemp: the writer creates the file, so it gets the usual (umask) permissions.
     tmp = out.parent / f".{out.name}.{secrets.token_hex(6)}.tmp"
     try:
-        report = write_book(source, book, translations, tmp, target_language, options)
+        report = write_book(
+            source, book, translations, tmp, target_language, options, output_format=output_format
+        )
         os.replace(tmp, out)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -119,6 +123,7 @@ async def export(
         translations,
         target,
         info.format_options,
+        chosen,
     )
     invalid = list(written.invalid)
     counts = {status: 0 for status in TranslationStatus}

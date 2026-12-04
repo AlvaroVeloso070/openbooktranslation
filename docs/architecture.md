@@ -43,9 +43,10 @@ src/openbooktranslation/
       segmenter.py        # XHTML → Blocks (+ inline placeholders)
       writer.py           # Blocks + translations → new EPUB (in-place rewrite)
       ncx.py              # toc.ncx labels (EPUB 2)
+      builder.py          # (E08) a new EPUB 3 from any Book (DOCX → EPUB, PDF import)
     text.py               # TXT / Markdown reader & writer
-    pdf.py                # (E08, optional extra) docling-based reader
-    docx.py               # (E08)
+    pdf.py                # (E08, `pdf` extra) docling → Book → EPUB, at import
+    docx.py               # (E08) python-docx reader & in-place writer
   placeholders.py         # encode / decode / validate inline placeholders
   storage/
     paths.py              # data dir, project folder layout, slugs
@@ -106,7 +107,7 @@ class InlineSpan(BaseModel):          # an inline element replaced by a placehol
 
 class Block(BaseModel):
     id: str                           # stable: f"{doc_index:04d}-{seq:05d}"
-    document_href: str                # path inside the EPUB (or "main" for TXT/MD)
+    document_href: str                # path inside the EPUB ("main" for TXT/MD, "main-NNNN" for DOCX)
     seq: int                          # order within the document
     locator: str                      # element path (EPUB) or line range "12-15" (TXT/MD)
     kind: Literal["heading", "paragraph", "list_item", "table_cell", "caption", "toc_label", "other"]
@@ -163,6 +164,13 @@ encoded: He said ⟦1⟧never⟦/1⟧ to ⟦2⟧⟦3⟧1⟦/3⟧⟦/2⟧…
 - The writer re-segments each document it rewrites (with the same options) and only touches blocks whose translation differs from the source; documents without such blocks are copied byte for byte. It also updates `xml:lang`/`lang` on the root of rewritten documents.
 - When strict XML parsing fails (HTML doctype, tag soup), the reader falls back to `lxml.html` and logs a warning; such documents are written back with the HTML serializer.
 
+### Other formats (E08)
+
+- **Registry:** a `BookFormatHandler` may declare `exporters` (other output formats it can be written as, e.g. DOCX → EPUB through the builder), a `converter` and `import_as` (PDF: converted to EPUB at import).
+- **EPUB builder** (`formats/epub/builder.py`): writes a new EPUB 3 from a `Book` and its translations: `mimetype`, `container.xml`, `EPUB/package.opf` (a stable `urn:uuid` identifier, title, authors, language, `dcterms:modified`), `nav.xhtml` (one entry per document, named by its first heading), `style.css`, one `EPUB/text/chapter-NNNN.xhtml` per document and `EPUB/images/`. The structure comes from the block locators (element paths: lists, tables, figures, blockquotes, asides); line-range locators (TXT/MD) fall back to the block kind. Spans become XHTML (`em`, `strong`, `a` with `http(s)`/`mailto` links only, `img`, `br`, ...). An invalid translation falls back to the source and is reported.
+- **DOCX** (`formats/docx.py`, python-docx): paragraphs of the body, tables (`table[t]/tr[r]/td[c]/p[i]`), content controls and quotes become blocks; a level-1 heading (or the Title style) starts a document (`main-NNNN`). Headings come from the styles (`Title`, `Heading N`, outline levels), lists from the numbering. In each paragraph the most common run formatting is the base; other runs become spans that carry their `w:rPr`, hyperlinks become `a` spans, and tabs, breaks, images, fields and bookmarks become void placeholders. The writer rebuilds the runs of changed paragraphs in place (same `w:rPr`), and sets the language on the document defaults and core properties. Headers, footers, footnotes, comments and text boxes are not translated.
+- **PDF** (`formats/pdf.py`, `pdf` extra, [ADR 0007](adr/0007-pdf-import-via-docling-converted-to-epub.md)): docling converts the pages in batches of 8 (progress after each batch) in a worker thread; the export is mapped to a `Book`: running headers and footers (same text on three or more pages) and page numbers are dropped, chapters start at the title or at the top-level section headers, footnotes move to an `aside` at the end of their chapter, and pictures are kept as images with their captions. The builder writes it as `source.epub`, and the project is an EPUB project from then on (`source_sha256` is the PDF's checksum, so re-importing the PDF finds the project). Without the extra, `MissingExtraError` (an `UnsupportedBookError("install openbooktranslation[pdf]")`) is raised: API `415 missing_extra`, CLI exit code 1.
+
 ### Translation state
 
 ```
@@ -198,13 +206,13 @@ transition raises `InvalidTransition` (listing the offending blocks) and writes 
 
 | Stage | Optional | Input → Output | Notes |
 |---|---|---|---|
-| **ingest** | no | file → `Book` | Format detected by extension and magic. DRM-protected EPUBs are rejected with a clear error. |
+| **ingest** | no | file → `Book` | Format detected by extension and magic. DRM-protected EPUBs are rejected with a clear error. A PDF is converted to EPUB first (see [Other formats](#other-formats-e08)). |
 | **normalize** | no | `Book` → blocks in SQLite | Runs once, at project import. Idempotent. |
 | **analyze** | yes (E07) | sample of blocks → `glossary.yaml`, style notes | The user can edit the result before translating. |
 | **chunk** | no | pending blocks → `Chunk[]` | Deterministic. Packs blocks up to `chunk_tokens` without splitting a block (a single oversized block is its own chunk) and never crosses a document boundary. |
 | **translate** | no | `Chunk` → translations | Uses the engine. Validates JSON and placeholders, retries up to `max_retries`, then marks blocks `failed`. |
 | **review** | yes (E07) | translations → QA findings, optional LLM revision | Deterministic checks first (placeholders, length ratio, untranslated text). |
-| **rebuild** | no | blocks + translations → output file | `epub`, `bilingual-epub` (E07), `md`, `txt`. Untranslated blocks keep the source text and are reported. |
+| **rebuild** | no | blocks + translations → output file | `epub`, `bilingual-epub` (E07), `md`, `txt`, `docx`. Untranslated blocks keep the source text and are reported. |
 
 ### Chunk context
 
@@ -249,7 +257,7 @@ stages:
     style_prompt: ""           # free text, e.g. "keep archaic tone; translate idioms naturally"
   review:   { enabled: false, llm_pass: false }
 output:
-  format: epub                 # epub | bilingual-epub | md | txt
+  format: epub                 # epub | bilingual-epub | md | txt | docx
 segmentation:
   skip_selectors: []           # extra CSS selectors to skip
 ```
@@ -260,7 +268,7 @@ segmentation:
 
 Presets are copied into the project's `pipeline.yaml` and edited there. `PipelineConfig` (`pipeline/config.py`) types every section and rejects unknown keys, naming the allowed keys and the closest match (`stages.translate.chunk_token: unknown key; ... (did you mean 'chunk_tokens'?)`). Other checks: `version` is 1; languages have a BCP 47 shape (`source_language` may be `auto`); `engine.id` is a registered engine; `engine.concurrency` is 1–16; `chunk_tokens` is 1–200 000; `max_retries` is 0–10; `context.previous_blocks` is 0–50; `style_prompt` is at most 10 000 characters. `pipeline_json_schema()` exports the JSON schema for the UI. `save_config` rewrites the file from the model and keeps only its leading comment block.
 
-- **Output format** must match the source (`epub` → `epub`, `md` → `md`, `txt` → `txt`; `bilingual-epub` comes with E07). At import, a preset's `epub` is switched to the source's format for TXT/Markdown books.
+- **Output format** must match the source (`epub` → `epub`, `md` → `md`, `txt` → `txt`; `bilingual-epub` comes with E07), except that a DOCX book can also be written as EPUB (`docx` → `docx`, `epub`). A PDF is stored as EPUB, so its outputs are the EPUB ones. At import, a preset's `epub` is switched to the source's own format for TXT, Markdown and DOCX books.
 - **`segmentation.skip_selectors`** are applied when the book is imported (segmentation happens once; the stored `FormatOptions` are reused at export). Changing them later has no effect until a re-import; export logs a warning when they differ.
 
 ### Chunking, prompts and the translate stage
@@ -452,7 +460,7 @@ All routes live under `/api`; `obt serve` also serves the built UI at `/` (unkno
 
 Job ids are numbered per project (each project has its own database), so job routes are nested under the project.
 
-**Errors** use `{"error": {"code", "message"}}`, plus `fields` (validation: `path`, `message`, `type`), `problems` (placeholders), `hint` (engine setup) or `resume_after` when relevant. Mapping: not found → 404 (`project_not_found`, `document_not_found`, `block_not_found`, `job_not_found`, `engine_not_found`); `invalid_slug`, `invalid_config`, `export_error` → 400; `forbidden_origin` → 403; `job_running`, `job_not_running`, `job_not_paused`, `project_locked`, `block_edited`, `invalid_transition` → 409; `too_large` → 413; `unsupported_media_type` → 415; `validation_error`, `invalid_placeholders`, `invalid_book`, `unknown_preset` → 422; `rate_limited` → 429 with `Retry-After`; `translation_failed` → 502; `auth_required` → 503 with the hint; `timeout` → 504; anything else → 500 `internal_error` (details only in the server log).
+**Errors** use `{"error": {"code", "message"}}`, plus `fields` (validation: `path`, `message`, `type`), `problems` (placeholders), `hint` (engine setup) or `resume_after` when relevant. Mapping: not found → 404 (`project_not_found`, `document_not_found`, `block_not_found`, `job_not_found`, `engine_not_found`); `invalid_slug`, `invalid_config`, `export_error` → 400; `forbidden_origin` → 403; `job_running`, `job_not_running`, `job_not_paused`, `project_locked`, `block_edited`, `invalid_transition` → 409; `too_large` → 413; `unsupported_media_type`, `missing_extra` (PDF without the `pdf` extra) → 415; `validation_error`, `invalid_placeholders`, `invalid_book`, `unknown_preset` → 422; `rate_limited` → 429 with `Retry-After`; `translation_failed` → 502; `auth_required` → 503 with the hint; `timeout` → 504; anything else → 500 `internal_error` (details only in the server log).
 
 **SSE** (`text/event-stream`): the first message is a `snapshot` (job row, progress counts, whether it runs; `retry: 3000`). Then job events (§4) with `event: <type>` and `id: <run>-<seq>`, where `<run>` changes with every server start. `Last-Event-ID` (header, or the `last_event_id` query parameter) replays missed events from an in-memory ring buffer (2048 events); when the gap is not covered the snapshot alone brings the client up to date. A `: heartbeat` comment follows 15 s of silence. The stream ends after `job.completed`, `job.failed` or `job.cancelled` (at once for a job already in such a state), and when the server shuts down; a paused job's stream stays open.
 

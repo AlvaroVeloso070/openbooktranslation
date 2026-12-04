@@ -23,7 +23,7 @@
 
 	let { targetLanguage = $bindable(), presets, onimported, upload = importBook }: Props = $props();
 
-	const ACCEPT = '.epub,.txt,.md,.markdown';
+	const ACCEPT = '.epub,.docx,.pdf,.txt,.md,.markdown';
 	let preset = $state('fast');
 	let over = $state(false);
 	let uploading = $state<{ name: string; fraction: number } | null>(null);
@@ -32,14 +32,19 @@
 		targetLanguage && !isLanguageTag(targetLanguage) ? 'Use a language tag such as pt-BR.' : null
 	);
 
+	const converting = $derived(uploading !== null && /\.pdf$/i.test(uploading.name));
+
 	function supported(file: File): boolean {
-		return /\.(epub|txt|md|markdown)$/i.test(file.name);
+		return /\.(epub|docx|pdf|txt|md|markdown)$/i.test(file.name);
 	}
 
 	export async function start(file: File) {
 		if (uploading) return;
 		if (!supported(file)) {
-			toasts.error(`“${file.name}” is not a book this tool can read.`, 'Use an .epub, .txt or .md file.');
+			toasts.error(
+				`“${file.name}” is not a book this tool can read.`,
+				'Use an .epub, .docx, .pdf, .txt or .md file.'
+			);
 			return;
 		}
 		if (!isLanguageTag(targetLanguage)) {
@@ -77,7 +82,10 @@
 <section class="import panel" aria-labelledby="import-title">
 	<div class="import-head">
 		<h2 id="import-title">Import a book</h2>
-		<p class="muted">EPUB, plain text or Markdown. The file is copied into a new project.</p>
+		<p class="muted">
+			EPUB, Word (DOCX), PDF, plain text or Markdown. The file is copied into a new project (a PDF is
+			converted to EPUB first).
+		</p>
 	</div>
 	<div class="import-options">
 		<Field id="import-target" label="Translate into" error={targetError}>
@@ -115,7 +123,11 @@
 					done={Math.round(uploading.fraction * 100)}
 					total={100}
 				/>
-				{#if uploading.fraction >= 1}<p class="muted">Reading the book…</p>{/if}
+				{#if uploading.fraction >= 1}
+					<p class="muted">
+						{converting ? 'Converting the PDF to EPUB (this can take a few minutes)…' : 'Reading the book…'}
+					</p>
+				{/if}
 			</div>
 		{:else}
 			<p class="zone-text">Drop a book here, or</p>

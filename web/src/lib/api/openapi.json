@@ -407,7 +407,7 @@
           "projects"
         ],
         "summary": "Import Project",
-        "description": "Import a book (``.epub``, ``.txt``, ``.md``) as a new project.",
+        "description": "Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.\n\nPDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are\nconverted to EPUB during the request, which can take minutes for a long book.",
         "operationId": "import_project",
         "requestBody": {
           "content": {
@@ -732,7 +732,8 @@
             "content": {
               "application/epub+zip": {},
               "text/markdown; charset=utf-8": {},
-              "text/plain; charset=utf-8": {}
+              "text/plain; charset=utf-8": {},
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {}
             }
           },
           "400": {
@@ -2344,7 +2345,8 @@
             "content": {
               "application/epub+zip": {},
               "text/markdown; charset=utf-8": {},
-              "text/plain; charset=utf-8": {}
+              "text/plain; charset=utf-8": {},
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {}
             }
           },
           "400": {
@@ -2961,7 +2963,8 @@
                   "epub",
                   "bilingual-epub",
                   "md",
-                  "txt"
+                  "txt",
+                  "docx"
                 ]
               },
               {
@@ -3000,7 +3003,8 @@
               "epub",
               "bilingual-epub",
               "md",
-              "txt"
+              "txt",
+              "docx"
             ],
             "title": "Format"
           },
@@ -3340,7 +3344,8 @@
               "epub",
               "bilingual-epub",
               "md",
-              "txt"
+              "txt",
+              "docx"
             ],
             "title": "Format",
             "default": "epub"
@@ -3564,7 +3569,8 @@
                 "epub",
                 "bilingual-epub",
                 "md",
-                "txt"
+                "txt",
+                "docx"
               ]
             },
             "type": "array",

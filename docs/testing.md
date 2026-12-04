@@ -27,7 +27,8 @@
 ```
 tests/
   conftest.py                 # tmp data dir, network guard, factories
-  helpers/                    # books.py (build_epub), engines.py (HookEngine)
+  helpers/                    # books.py (build_epub), engines.py (HookEngine), docx.py, pdf.py,
+                              # fake_docling.py, epubcheck.py
   fixtures/
     books/
       minimal-epub3/          # unpacked sources; zipped by a fixture at test time
@@ -35,6 +36,7 @@ tests/
       inline-heavy/           # nested em/strong/a/sup, footnotes, br, img
       public-domain-short/    # small public-domain book shaped like a Gutenberg EPUB (nav + NCX)
     text/                     # .txt and .md samples
+    pdf/sample.docling.json   # docling's export of the generated sample PDF (for the fake docling)
   unit/                       # mirrors src/openbooktranslation/...
   integration/                # storage + pipeline + formats together
   contract/                   # engine contract suite, parametrized over engines
@@ -56,6 +58,8 @@ web/e2e/*.spec.ts             # Playwright
 - **Screenshots:** `OBT_E2E_SCREENSHOTS=<dir> pnpm -C web exec playwright test --project=main screenshots` saves every screen in light and dark at 1280×800 (skipped otherwise).
 - **Packaging** (`tests/packaging/`): the build and release helpers in `scripts/` (importable in tests through `pythonpath = ["scripts"]`) are tested offline. `check_dist.py` runs on small hand-made wheels and sdists (leaked files, missing UI, wrong version); `wheel_smoke.py` runs against a fake `obt` script that serves on loopback (broken UI, wrong version, early exit, ignoring Ctrl-C); `hatch_build.py` with a fake `pnpm`; `release_notes.py` on a sample changelog; `test_workflows.py` pins the release workflow's shape (tag trigger, CI first, trusted publishing). The real artifacts are checked in CI (`package` job).
 - **Docs links** (`tests/test_docs_links.py`): every relative link (and `#anchor`) in `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `CLAUDE.md` and `docs/**` must resolve. External links are not fetched.
+- **DOCX and PDF books** are generated in code: `tests/helpers/docx.py` (`build_sample_docx`, with python-docx: headings, formatted runs, a hyperlink, a bookmark, a PAGE field, lists, a table, an image and a caption) and `tests/helpers/pdf.py` (`build_sample_pdf`: a hand-written PDF 1.4 with two chapters over four pages, a running header, page numbers, a footnote and an image with its caption; no PDF library).
+- **PDF without docling:** the default run never imports docling. `tests/helpers/fake_docling.py` patches `formats/pdf.py` (`install(monkeypatch)`) to "convert" any PDF into the recorded docling export of the sample PDF (`tests/fixtures/pdf/sample.docling.json`, two batches of two pages), and `remove(monkeypatch)` makes the `pdf` extra look uninstalled. The mapping, the import, the API, the CLI and the end-to-end flow run on it. The `pdf` tests run the real docling and also check that the recorded export still matches what docling produces; after a docling upgrade that changes it, re-record the fixture from `build_sample_pdf` (one `export_to_dict()` per batch of two pages).
 - Keep binary fixtures to a minimum. A real Gutenberg EPUB (with its license notice kept) may be added later; for now `public-domain-short/` stands in for it.
 
 ## Markers
@@ -65,6 +69,7 @@ web/e2e/*.spec.ts             # Playwright
 | *(none)* | Default offline suite | `uv run pytest` |
 | `live` | Calls a real engine (Claude subscription or API) | `OBT_LIVE_TESTS=1 uv run pytest -m live` |
 | `epubcheck` | Validates produced EPUBs with epubcheck | `uv run pytest -m epubcheck` (needs `EPUBCHECK_JAR` or `epubcheck` on PATH) |
+| `pdf` | Converts PDFs with the real docling (`pdf` extra) | `uv sync --extra pdf`, then `OBT_PDF_TESTS=1 uv run pytest -m pdf` (the first run downloads docling's models) |
 | `slow` | Takes longer than 2 s; still offline | included by default; `-m "not slow"` for quick loops |
 
 Live tests are **smoke tests only**: one tiny chunk, asserting structure, not wording. They must not burn meaningful quota.
@@ -72,6 +77,7 @@ Live tests are **smoke tests only**: one tiny chunk, asserting structure, not wo
 How the markers are enforced (`tests/conftest.py`):
 - `live` tests are skipped unless `OBT_LIVE_TESTS=1`. When enabled, they are also allowed to open sockets.
 - `epubcheck` tests are skipped unless `EPUBCHECK_JAR` is set or `epubcheck` is on PATH.
+- `pdf` tests are skipped unless `OBT_PDF_TESTS=1` and docling is installed. When enabled, they may open sockets (the model download from Hugging Face) and ignore `DeprecationWarning`s, which docling raises from its own code.
 - A marker-selected run (`-m ...`) drops the coverage gate, since it only exercises a slice of the code, and an opt-in marker suite with no tests yet exits 0.
 - Every test starts with the `OBT_*` environment variables cleared, and logging handlers installed by `configure_logging` are removed afterwards.
 - Hypothesis profiles: `dev` (default) and `ci` (`derandomize=True`), selected with `HYPOTHESIS_PROFILE`. CI sets `HYPOTHESIS_PROFILE=ci`.
@@ -111,6 +117,7 @@ The opt-in smoke tests `test_live_claude_subscription_smoke` and `test_live_anth
 | `web` | `pnpm install` → `pnpm lint` (Prettier + ESLint) → `svelte-check` → `vitest run` → `build` |
 | `e2e` | needs `python` and `web`; builds the UI, installs Chromium, then runs `playwright test` against `obt serve --engine-override fake`; uploads `web/test-results/` when it fails |
 | `epubcheck` | Java + epubcheck; `pytest -m epubcheck` |
+| `pdf` | `uv sync --extra pdf` (CPU PyTorch); `OBT_PDF_TESTS=1 pytest -m pdf` (with epubcheck); the license test with the extra installed; caches the Hugging Face models |
 | `package` | needs `python` and `web`; builds the UI, `uv build`, then `scripts/check_dist.py dist/` (the wheel has `server/static/index.html`, the scripts, styles and fonts it references, the console scripts; no `web/`, `node_modules`, tests or fixtures; the sdist has the `web/` sources and the built UI, and no local folders) and `scripts/wheel_smoke.py dist/` (clean venv: `obt --version`, `obt doctor --engine fake`, `obt serve --engine-override fake`, `GET /api/health` = 200 with the version, `GET /` = the UI's HTML, one of its scripts loads, Ctrl-C exits 0) |
 
 `live` tests never run in CI.
@@ -119,4 +126,4 @@ The release workflow (`.github/workflows/release.yml`, on `v*` tags) calls this 
 
 A `detect` job looks for `web/e2e/*.spec.ts` and for `mark.epubcheck` in `tests/`, and skips the `e2e` and `epubcheck` jobs when there is nothing to run (both run since E06 and E01).
 
-A license test (`tests/test_licenses.py`) runs `pip-licenses` over the transitive runtime dependencies and fails on GPL/AGPL/LGPL, or on any license outside the ADR 0006 allowlist.
+A license test (`tests/test_licenses.py`) runs `pip-licenses` over the transitive runtime dependencies and fails on GPL/AGPL/LGPL, or on any license outside the ADR 0006 allowlist. With the `pdf` extra installed, it also checks what the extra adds, against the licenses reviewed in [ADR 0007](adr/0007-pdf-import-via-docling-converted-to-epub.md).

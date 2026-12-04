@@ -62,8 +62,8 @@ def test_detect_format_rejects_unknown(tmp_path: Path, content: bytes | None) ->
 
 
 def test_get_format_unknown() -> None:
-    with pytest.raises(UnsupportedBookError, match="no handler for 'pdf'"):
-        get_format("pdf")
+    with pytest.raises(UnsupportedBookError, match="no handler for 'odt'"):
+        get_format("odt")
 
 
 def test_read_and_write_book_dispatch(tmp_path: Path) -> None:

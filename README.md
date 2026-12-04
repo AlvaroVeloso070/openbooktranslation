@@ -12,6 +12,7 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
 
 ### MVP
 - **EPUB in, EPUB out.** The original XHTML is rewritten in place, so CSS, fonts, images and links survive. TXT and Markdown are also supported.
+- **Word and PDF.** DOCX books are translated in place (you get a DOCX back, or an EPUB). PDFs are converted to EPUB with [docling](https://github.com/docling-project/docling) when you import them; this needs the optional extra: `uv tool install 'openbooktranslation[pdf]'`.
 - **Configurable pipelines** with presets (`fast`, `quality`), editable in the UI or as YAML.
 - **Engines:**
   - your Claude subscription, through the Claude Agent SDK and your logged-in `claude` CLI
@@ -28,7 +29,6 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
 
 ### Later
 - Glossary and style analysis, QA checks, an LLM review pass, bilingual output
-- PDF (via `docling`) and DOCX input
 - More engines: OpenAI Codex CLI, Gemini CLI, Ollama
 
 ---

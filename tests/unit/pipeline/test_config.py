@@ -178,6 +178,7 @@ def test_json_schema_is_exported() -> None:
         "bilingual-epub",
         "md",
         "txt",
+        "docx",
     ]
     json.dumps(schema)  # serializable as-is
 

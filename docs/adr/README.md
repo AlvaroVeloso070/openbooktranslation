@@ -8,6 +8,7 @@
 | [0004](0004-frontend-sveltekit-static-foliate-js.md) | SvelteKit static frontend + foliate-js preview | Accepted |
 | [0005](0005-local-storage-project-folder-sqlite.md) | One folder + one SQLite DB per project | Accepted |
 | [0006](0006-license-apache-2.md) | Apache-2.0; no copyleft deps in core | Accepted |
+| [0007](0007-pdf-import-via-docling-converted-to-epub.md) | PDF import through docling (`pdf` extra), converted to EPUB at import | Accepted |
 
 ## Format
 

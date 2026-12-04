@@ -1,10 +1,11 @@
 <!--
 	Preview: read the original book or the latest export in the browser (foliate-js for EPUB,
-	plain text for TXT and Markdown). Without an export, it offers to build one.
+	plain text for TXT and Markdown). Without an export, it offers to build one. A Word (DOCX)
+	original cannot be shown here: it is offered as a download, and its preview is an EPUB export.
 -->
 <script lang="ts">
 	import { api, sourceUrl } from '#lib/api/client.ts';
-	import type { ExportFileOut, ProjectOut } from '#lib/api/types.ts';
+	import type { ExportFileOut, OutputFormat, ProjectOut } from '#lib/api/types.ts';
 	import { formatDateTime } from '#lib/format.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
 	import { onMount, untrack } from 'svelte';
@@ -26,28 +27,40 @@
 	let text = $state<string | null>(null);
 	let error = $state<string | null>(null);
 
-	const isEpub = $derived(project.source_format === 'epub');
-	const extension = $derived(`.${project.source_format}`);
+	type Kind = 'epub' | 'text' | null;
+
+	/** How the browser shows a file of this name: foliate-js, plain text, or not at all. */
+	function kindOf(name: string): Kind {
+		if (/\.epub$/i.test(name)) return 'epub';
+		if (/\.(txt|md|markdown)$/i.test(name)) return 'text';
+		return null;
+	}
+
+	const sourceKind = $derived(kindOf(`.${project.source_format}`));
+	// The export to preview: the book's own format when it can be shown, else an EPUB (DOCX).
+	const exportExtension = $derived(sourceKind ? `.${project.source_format}` : '.epub');
+	const exportFormat = $derived<OutputFormat | null>(sourceKind ? null : 'epub');
 
 	async function loadExports() {
 		try {
 			const files = await api.exports(project.slug, { toast: false });
-			latest = files.find((f) => f.name.endsWith(extension)) ?? null;
+			latest = files.find((f) => f.name.endsWith(exportExtension)) ?? null;
 		} catch {
 			latest = null;
 		}
 		exportsLoaded = true;
 	}
 
-	async function fetchBook(url: string) {
+	async function fetchBook(url: string, as: Kind) {
 		error = null;
 		file = null;
 		text = null;
+		if (as === null) return;
 		try {
 			const response = await fetch(url);
 			if (!response.ok) throw new Error(`HTTP ${response.status}`);
 			const blob = await response.blob();
-			if (isEpub) file = blob;
+			if (as === 'epub') file = blob;
 			else text = await blob.text();
 		} catch (cause) {
 			error = `Could not load the book (${cause instanceof Error ? cause.message : cause}).`;
@@ -58,8 +71,8 @@
 		const v = version;
 		const target = latest;
 		untrack(() => {
-			if (v === 'original') void fetchBook(sourceUrl(project.slug));
-			else if (target) void fetchBook(target.url);
+			if (v === 'original') void fetchBook(sourceUrl(project.slug), sourceKind);
+			else if (target) void fetchBook(target.url, kindOf(target.name));
 			else {
 				file = null;
 				text = null;
@@ -72,7 +85,7 @@
 	async function build() {
 		building = true;
 		try {
-			const report = await api.buildExport(project.slug, null);
+			const report = await api.buildExport(project.slug, exportFormat);
 			toasts.success(`Built ${report.name}.`);
 			await loadExports();
 			version = 'export';
@@ -107,6 +120,14 @@
 		</div>
 	{:else if error}
 		<p class="field-error">{error}</p>
+	{:else if version === 'original' && sourceKind === null}
+		<div class="empty">
+			<p>
+				The original {project.source_format.toUpperCase()} file cannot be shown in the browser.
+				<a href={sourceUrl(project.slug)} download={project.original_filename}>Download it</a>, or read the
+				latest export.
+			</p>
+		</div>
 	{:else if file}
 		<BookReader {file} label={version === 'original' ? 'Original book' : 'Translated book'} />
 	{:else if text !== null}

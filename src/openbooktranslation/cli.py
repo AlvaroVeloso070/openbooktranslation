@@ -27,7 +27,9 @@ from rich.progress import (
 from openbooktranslation import __version__
 from openbooktranslation.engines.base import EngineHealth, HealthStatus
 from openbooktranslation.engines.registry import create_engine, list_engines
+from openbooktranslation.formats.base import detect_format
 from openbooktranslation.formats.errors import BookError
+from openbooktranslation.formats.pdf import require_pdf_support
 from openbooktranslation.logging import configure_logging
 from openbooktranslation.pipeline.config import (
     ConfigError,
@@ -57,7 +59,7 @@ EX_NOPERM = 77
 """``translate`` paused because the engine needs the user to sign in (sysexits.h)."""
 EXIT_INTERRUPTED = 130
 HEALTH_TIMEOUT_SECONDS = 120.0
-OUTPUT_FORMAT_CHOICES = ("epub", "md", "txt")
+OUTPUT_FORMAT_CHOICES = ("epub", "md", "txt", "docx")
 
 app = typer.Typer(
     name="obt",
@@ -247,8 +249,18 @@ async def _open_for_translate(
         if preset is not None:
             err.print("Note: --preset only applies to new projects; edit pipeline.yaml instead.")
         return project, engine
+    converting = detect_format(file) == "pdf"
+    if converting:
+        require_pdf_support()
+        err.print("Converting the PDF to EPUB with docling (this can take a while)...")
+
+    def on_progress(done: int, total: int) -> None:
+        err.print(f"  converted {done}/{total} pages")
+
     try:
-        project = await store.create_project(file, to, preset or DEFAULT_PRESET)
+        project = await store.create_project(
+            file, to, preset or DEFAULT_PRESET, progress=on_progress if converting else None
+        )
     except UnknownPresetError as exc:
         _fail(str(exc), EXIT_USAGE)
     err.print(f"Created project [bold]{project.slug}[/] in {project.paths.root}")
@@ -398,7 +410,7 @@ def translate(
     file: Annotated[
         Path | None,
         typer.Argument(
-            help="The book to translate (.epub, .md, .txt).",
+            help="The book to translate (.epub, .md, .txt, .docx; .pdf with the pdf extra).",
             exists=True,
             dir_okay=False,
             show_default=False,
@@ -426,7 +438,9 @@ def translate(
     format: Annotated[
         str | None,
         typer.Option(
-            "--format", help="Output format: epub, md or txt (the source's).", show_default=False
+            "--format",
+            help="Output format: the source's (epub, md, txt, docx); DOCX books also epub.",
+            show_default=False,
         ),
     ] = None,
     out: Annotated[
@@ -482,7 +496,9 @@ def export_command(
     format: Annotated[
         str | None,
         typer.Option(
-            "--format", help="Output format: epub, md or txt (the source's).", show_default=False
+            "--format",
+            help="Output format: the source's (epub, md, txt, docx); DOCX books also epub.",
+            show_default=False,
         ),
     ] = None,
     out: Annotated[

@@ -3,6 +3,9 @@
 - The network is disabled for every test (``--disable-socket`` in ``pyproject.toml``).
 - ``live`` tests are skipped unless ``OBT_LIVE_TESTS=1``; when enabled, they may use the network.
 - ``epubcheck`` tests are skipped unless epubcheck is available (``EPUBCHECK_JAR`` or on PATH).
+- ``pdf`` tests (real docling conversions) are skipped unless ``OBT_PDF_TESTS=1`` and the ``pdf``
+  extra is installed; when enabled, they may use the network (docling downloads its models on
+  first use) and ignore deprecation warnings raised inside docling's own code.
 - Each test gets an isolated data directory, and the user's environment cannot leak in.
 - Hypothesis profiles: ``dev`` (default) and ``ci`` (derandomized, for reproducible CI runs),
   selected with ``HYPOTHESIS_PROFILE``.
@@ -10,6 +13,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 from collections.abc import Iterator
@@ -23,6 +27,7 @@ from openbooktranslation.logging import shutdown_logging
 pytest_plugins = ["pytester"]
 
 LIVE_ENV = "OBT_LIVE_TESTS"
+PDF_ENV = "OBT_PDF_TESTS"
 OBT_ENV_VARS = ("OBT_DATA_DIR", "OBT_LOG_LEVEL", "OBT_HOST", "OBT_PORT")
 
 hypothesis_settings.register_profile("dev", deadline=None)
@@ -32,6 +37,10 @@ hypothesis_settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
 
 def live_tests_enabled() -> bool:
     return os.environ.get(LIVE_ENV) == "1"
+
+
+def pdf_tests_enabled() -> bool:
+    return os.environ.get(PDF_ENV) == "1" and importlib.util.find_spec("docling") is not None
 
 
 def epubcheck_available() -> bool:
@@ -59,8 +68,10 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     skip_live = pytest.mark.skip(reason=f"live test: set {LIVE_ENV}=1 to run")
     skip_epubcheck = pytest.mark.skip(reason="epubcheck not available (EPUBCHECK_JAR or PATH)")
+    skip_pdf = pytest.mark.skip(reason=f"pdf test: install the pdf extra and set {PDF_ENV}=1")
     run_live = live_tests_enabled()
     run_epubcheck = epubcheck_available()
+    run_pdf = pdf_tests_enabled()
     for item in items:
         if item.get_closest_marker("live") is not None:
             if run_live:
@@ -69,6 +80,12 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
                 item.add_marker(skip_live)
         if item.get_closest_marker("epubcheck") is not None and not run_epubcheck:
             item.add_marker(skip_epubcheck)
+        if item.get_closest_marker("pdf") is not None:
+            if run_pdf:
+                item.add_marker(pytest.mark.enable_socket)
+                item.add_marker(pytest.mark.filterwarnings("ignore::DeprecationWarning"))
+            else:
+                item.add_marker(skip_pdf)
 
 
 @pytest.fixture(autouse=True)

@@ -3,14 +3,18 @@
 A *reader* turns a file into a :class:`~openbooktranslation.model.Book`. A *writer* takes the
 original file, the ``Book`` read from it and a ``{block_id: translated text}`` mapping, and
 produces a translated copy of the file. Formats register a :class:`BookFormatHandler`; the
-built-in ones (EPUB, TXT, Markdown) are registered on first use.
+built-in ones (EPUB, TXT, Markdown, DOCX, PDF) are registered on first use.
+
+A handler may also offer *exporters* (writers for other output formats, e.g. DOCX → EPUB) and
+a *converter*: a format that cannot be rewritten (PDF) is converted at import into a format
+that can (``import_as``, e.g. EPUB), and the project stores the converted file.
 """
 
 from __future__ import annotations
 
 import zipfile
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -88,12 +92,27 @@ class BookWriter(Protocol):
     ) -> WriteReport: ...
 
 
+class BookConverter(Protocol):
+    def __call__(
+        self,
+        path: Path,
+        out_path: Path,
+        options: FormatOptions | None = None,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> None: ...
+
+
 @dataclass(frozen=True)
 class BookFormatHandler:
     id: str
     extensions: tuple[str, ...]
     reader: BookReader
     writer: BookWriter
+    exporters: Mapping[str, BookWriter] = field(default_factory=dict[str, BookWriter])
+    """Writers for other output formats, by output format id (e.g. ``{"epub": ...}``)."""
+    converter: BookConverter | None = None
+    """Converts the file at import into an ``import_as`` file (PDF → EPUB)."""
+    import_as: str | None = None
 
 
 _REGISTRY: dict[str, BookFormatHandler] = {}
@@ -104,16 +123,32 @@ def register_format(handler: BookFormatHandler) -> None:
     _REGISTRY[handler.id] = handler
 
 
+_BUILTIN = frozenset({"epub", "txt", "md", "docx", "pdf"})
+
+
 def _ensure_builtin() -> None:
-    if {"epub", "txt", "md"} <= _REGISTRY.keys():
+    if _REGISTRY.keys() >= _BUILTIN:
         return
+    from openbooktranslation.formats.docx import read_docx, write_docx, write_docx_as_epub
     from openbooktranslation.formats.epub.reader import read_epub
     from openbooktranslation.formats.epub.writer import write_epub
+    from openbooktranslation.formats.pdf import convert_pdf, read_pdf, write_pdf
     from openbooktranslation.formats.text import read_md, read_txt, write_md, write_txt
 
-    register_format(BookFormatHandler("epub", (".epub",), read_epub, write_epub))
-    register_format(BookFormatHandler("txt", (".txt",), read_txt, write_txt))
-    register_format(BookFormatHandler("md", (".md", ".markdown"), read_md, write_md))
+    builtins = [
+        BookFormatHandler("epub", (".epub",), read_epub, write_epub),
+        BookFormatHandler("txt", (".txt",), read_txt, write_txt),
+        BookFormatHandler("md", (".md", ".markdown"), read_md, write_md),
+        BookFormatHandler(
+            "docx", (".docx",), read_docx, write_docx, exporters={"epub": write_docx_as_epub}
+        ),
+        BookFormatHandler(
+            "pdf", (".pdf",), read_pdf, write_pdf, converter=convert_pdf, import_as="epub"
+        ),
+    ]
+    for handler in builtins:
+        if handler.id not in _REGISTRY:  # a registered handler replaces the built-in one
+            register_format(handler)
 
 
 def get_format(format_id: str) -> BookFormatHandler:
@@ -139,6 +174,19 @@ def _is_epub_zip(path: Path) -> bool:
             return False
 
 
+def _is_docx_zip(path: Path) -> bool:
+    if not zipfile.is_zipfile(path):
+        return False
+    with zipfile.ZipFile(path) as archive:
+        names = set(archive.namelist())
+    return "[Content_Types].xml" in names and "word/document.xml" in names
+
+
+def _is_pdf(path: Path) -> bool:
+    with path.open("rb") as handle:
+        return handle.read(1024).lstrip().startswith(b"%PDF-")
+
+
 def detect_format(path: Path) -> str:
     """Detect a book's format from its extension, then from its content (magic)."""
     _ensure_builtin()
@@ -148,6 +196,10 @@ def detect_format(path: Path) -> str:
             return handler.id
     if _is_epub_zip(path):
         return "epub"
+    if _is_docx_zip(path):
+        return "docx"
+    if _is_pdf(path):
+        return "pdf"
     raise UnsupportedBookError("format", f"cannot detect the format of {path.name}")
 
 
@@ -166,7 +218,29 @@ def write_book(
     out_path: Path,
     target_language: str,
     options: FormatOptions | None = None,
+    *,
+    output_format: str | None = None,
 ) -> WriteReport:
-    """Write a translated copy of ``source_path`` with the handler for ``book.format``."""
+    """Write a translated copy of ``source_path`` with the handler for ``book.format``.
+
+    ``output_format`` (default: the book's format) picks one of the handler's exporters
+    instead, e.g. ``"epub"`` for a DOCX book.
+    """
     handler = get_format(book.format)
-    return handler.writer(source_path, book, translations, out_path, target_language, options)
+    writer = handler.writer
+    if output_format is not None and output_format != book.format:
+        exporter = handler.exporters.get(output_format)
+        if exporter is None:
+            raise UnsupportedBookError(
+                "format", f"a {book.format} book cannot be written as {output_format}"
+            )
+        writer = exporter
+    return writer(source_path, book, translations, out_path, target_language, options)
+
+
+def output_formats(format_id: str) -> tuple[str, ...]:
+    """The formats a book of ``format_id`` can be written as (its own format first)."""
+    handler = get_format(format_id)
+    if handler.import_as is not None:
+        return output_formats(handler.import_as)
+    return (handler.id, *handler.exporters)

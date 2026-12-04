@@ -34,12 +34,13 @@ CONFIG_HEADER = "# OpenBookTranslation pipeline configuration (docs/architecture
 # A pragmatic BCP 47 shape check: a 2-3 letter primary subtag, then alphanumeric subtags.
 _LANGUAGE_TAG_RE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*")
 
-OutputFormat = Literal["epub", "bilingual-epub", "md", "txt"]
+OutputFormat = Literal["epub", "bilingual-epub", "md", "txt", "docx"]
 
 _OUTPUT_FORMATS: dict[str, tuple[OutputFormat, ...]] = {
     "epub": ("epub",),
     "md": ("md",),
     "txt": ("txt",),
+    "docx": ("docx", "epub"),
 }
 
 
@@ -47,7 +48,9 @@ def valid_output_formats(source_format: str) -> tuple[OutputFormat, ...]:
     """The output formats that can be written for a source format (the first is the default).
 
     Writers produce a translated copy of the source, so the output keeps the source's format;
-    ``bilingual-epub`` (E07) will be added for EPUB sources.
+    DOCX books can also be exported as EPUB (built from the model, E08). PDF books are stored
+    as EPUB (converted at import), so their source format is ``epub``. ``bilingual-epub``
+    (E07) will be added for EPUB sources.
     """
     return _OUTPUT_FORMATS.get(source_format, ())
 

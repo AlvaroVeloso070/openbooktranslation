@@ -46,6 +46,8 @@ uv sync                              # install deps (incl. dev group)
 uv run pytest                        # unit + integration tests, coverage gate
 uv run pytest -m live                # opt-in real-engine smoke tests (needs OBT_LIVE_TESTS=1)
 uv run pytest -m epubcheck           # opt-in EPUB validation (needs Java + epubcheck)
+uv sync --extra pdf                  # optional PDF support (docling, CPU PyTorch; ~1 GB)
+OBT_PDF_TESTS=1 uv run pytest -m pdf # opt-in real docling conversions (needs the pdf extra)
 uv run ruff check . && uv run ruff format --check .
 uv run pyright
 uv run pre-commit install            # once per clone: ruff + hygiene hooks on commit

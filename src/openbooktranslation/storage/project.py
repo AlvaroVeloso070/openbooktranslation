@@ -14,7 +14,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -136,6 +136,7 @@ class ProjectStore:
         title: str | None = None,
         source_language: str | None = None,
         format_options: FormatOptions | None = None,
+        progress: Callable[[int, int], None] | None = None,
     ) -> Project:
         """Import ``file`` as a new project.
 
@@ -145,8 +146,12 @@ class ProjectStore:
         title (it also decides the slug). On failure nothing is left behind.
 
         Without ``format_options``, the preset's ``segmentation.skip_selectors`` are applied.
-        The output format is set to the source's format when the preset's one cannot be
-        written for this source (e.g. ``epub`` for a Markdown file).
+        The output format is set to the source's own format when the preset's one cannot be
+        written for this source (e.g. ``epub`` for a Markdown file), or when the preset asks
+        for EPUB and the source can be written back to its own format (a DOCX gives a DOCX).
+
+        Formats that are converted at import (PDF → EPUB) store the converted file; the
+        conversion runs in the worker thread and reports ``progress(done, total)`` there.
         """
         paths = await asyncio.to_thread(
             self._create,
@@ -156,6 +161,7 @@ class ProjectStore:
             title,
             source_language,
             format_options,
+            progress,
         )
         return Project(paths, Repository(paths.db))
 
@@ -167,6 +173,7 @@ class ProjectStore:
         title: str | None,
         source_language: str | None,
         format_options: FormatOptions | None,
+        progress: Callable[[int, int], None] | None = None,
     ) -> ProjectPaths:
         # Validate the cheap things before touching the disk.
         config = load_preset(
@@ -176,10 +183,14 @@ class ProjectStore:
         )
         if not file.is_file():
             raise FileNotFoundError(f"no such book file: {file}")
-        format_id = detect_format(file)
+        handler = get_format(detect_format(file))
+        format_id = handler.import_as or handler.id
         suffix = get_format(format_id).extensions[0]
         valid = valid_output_formats(format_id)
-        if valid and config.output.format not in valid:
+        preset_format = config.output.format
+        if valid and (
+            preset_format not in valid or (preset_format == "epub" and valid[0] != "epub")
+        ):
             config = config.model_copy(update={"output": OutputConfig(format=valid[0])})
         options = format_options or format_options_for(config)
 
@@ -188,8 +199,11 @@ class ProjectStore:
         staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=root))
         try:
             source = staging / f"{SOURCE_STEM}{suffix}"
-            shutil.copyfile(file, source)
-            digest = file_sha256(source)
+            if handler.converter is not None:
+                handler.converter(file, source, options, progress)
+            else:
+                shutil.copyfile(file, source)
+            digest = file_sha256(file)
             book = read_book(source, options, format_id=format_id)
             display_title = (title or book.title).strip() or file.stem
 

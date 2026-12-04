@@ -11,6 +11,8 @@ The first release (MVP). Rename this section to `## [0.1.0] - YYYY-MM-DD` before
 ### Added
 
 - **Books:** EPUB 2 and 3 (the XHTML is rewritten in place, so styles, fonts, images, links, footnotes and the table of contents survive), plain text and Markdown. DRM-protected EPUBs are rejected with a clear error.
+- **Word books (DOCX):** translated in place, keeping run formatting, links, lists, tables and images. Export to DOCX or to EPUB.
+- **PDF books** (optional `pdf` extra: `openbooktranslation[pdf]`): converted to EPUB at import with docling. Chapters come from the headings, running headers and page numbers are removed, footnotes go to the end of their chapter, and images are kept. Without the extra, a PDF is refused with `install openbooktranslation[pdf]`.
 - **Engines:**
   - `claude-subscription`: your own Claude plan, through the official Claude Agent SDK and your logged-in `claude` CLI. OpenBookTranslation never reads or stores credentials.
   - `anthropic-api`: an Anthropic API key, found by the official SDK (`ANTHROPIC_API_KEY` or `ant auth login`).
