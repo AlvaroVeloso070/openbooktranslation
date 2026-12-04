@@ -30,6 +30,11 @@ from pydantic_core import ErrorDetails
 from openbooktranslation.engines.base import DEFAULT_CLAUDE_MODEL, Effort
 from openbooktranslation.engines.registry import UnknownEngineError, get_engine_info
 from openbooktranslation.formats.base import FormatOptions
+from openbooktranslation.formats.epub.ereader import (
+    DEFAULT_CHARS_PER_PAGE,
+    EreaderOptions,
+    PageNumbers,
+)
 
 AUTO_LANGUAGE = "auto"
 DEFAULT_ENGINE = "claude-subscription"
@@ -195,11 +200,36 @@ class BilingualConfig(_Section):
     one."""
 
 
+class EreaderConfig(_Section):
+    """E-reader optimization of EPUB exports (Kindle, Kobo; E11)."""
+
+    enabled: bool = True
+    """Optimize EPUB exports: cover, navigation, metadata and page numbers."""
+    page_numbers: PageNumbers = "synthetic"
+    """``synthetic``: page numbers generated from the translated text (shown by Kindle as
+    "Page x of y"); ``off``: no page list."""
+    chars_per_page: int = Field(default=DEFAULT_CHARS_PER_PAGE, ge=500, le=10_000)
+    """Characters per generated page (1850 is the size Kindle uses)."""
+    normalize_cover: bool = True
+    """Re-encode covers that e-readers may not show (CMYK, progressive JPEG, EXIF, too large)."""
+    upgrade_epub2: bool = True
+    """Turn EPUB 2 books into EPUB 3, whose page list Kindle reads."""
+
+    def options(self) -> EreaderOptions:
+        return EreaderOptions(
+            page_numbers=self.page_numbers,
+            chars_per_page=self.chars_per_page,
+            normalize_cover=self.normalize_cover,
+            upgrade_epub2=self.upgrade_epub2,
+        )
+
+
 class OutputConfig(_Section):
     format: OutputFormat = "epub"
     """Must be valid for the source (``epub`` or ``bilingual-epub`` for EPUB and PDF, ``md`` for
     Markdown, ``txt`` for TXT, ``docx`` or ``epub`` for DOCX)."""
     bilingual: BilingualConfig = BilingualConfig()
+    ereader: EreaderConfig = EreaderConfig()
 
 
 class SegmentationConfig(_Section):

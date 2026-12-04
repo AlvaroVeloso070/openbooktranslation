@@ -44,7 +44,14 @@ from openbooktranslation.pipeline.config import (
 from openbooktranslation.pipeline.events import Event, EventBus, Subscription
 from openbooktranslation.pipeline.jobs import JobAlreadyRunning, JobManager
 from openbooktranslation.pipeline.stages.analyze import AnalysisOutcome
-from openbooktranslation.pipeline.stages.rebuild import ExportError, ExportReport, export
+from openbooktranslation.pipeline.stages.rebuild import (
+    CoverError,
+    ExportError,
+    ExportReport,
+    export,
+    remove_cover,
+    set_cover,
+)
 from openbooktranslation.pipeline.stages.review import QASummary
 from openbooktranslation.settings import Settings, SettingsError, load_settings
 from openbooktranslation.storage.errors import ProjectLockedError, ProjectNotFoundError
@@ -402,6 +409,10 @@ def _export_lines(report: ExportReport) -> list[str]:
             f"  {len(report.invalid)} translation(s) broke inline markup and kept the source: "
             + ", ".join(report.invalid[:10])
         )
+    if report.cover is not None:
+        pages = "no page numbers" if report.pages is None else f"{report.pages} pages"
+        lines.append(f"  Optimized for e-readers: {pages}, cover: {report.cover}")
+    lines.extend(f"  Warning: {warning}" for warning in report.warnings)
     return lines
 
 
@@ -516,14 +527,42 @@ def export_command(
         Path | None,
         typer.Option("--out", help="Output file (default: in the project folder).", dir_okay=False),
     ] = None,
+    cover: Annotated[
+        Path | None,
+        typer.Option(
+            "--cover",
+            help="Cover image (JPEG, PNG, WebP) for EPUB exports. It is kept in the project"
+            " and used by later exports too.",
+            exists=True,
+            dir_okay=False,
+            readable=True,
+        ),
+    ] = None,
+    no_cover: Annotated[
+        bool,
+        typer.Option("--no-cover", help="Forget the cover chosen with --cover."),
+    ] = False,
 ) -> None:
-    """Write the translated book (untranslated blocks keep the source text)."""
+    """Write the translated book (untranslated blocks keep the source text).
+
+    EPUB exports are optimized for Kindle and Kobo (cover, page numbers); see
+    output.ereader in pipeline.yaml.
+    """
     output_format = _output_format(format)
+    if cover is not None and no_cover:
+        _fail("use either --cover or --no-cover", EXIT_USAGE)
     settings = _state(ctx).settings()
     configure_logging(settings.log_level, settings.data_dir)
 
     async def run() -> ExportReport:
         project = await ProjectStore(settings.data_dir).open_project(slug)
+        if cover is not None:
+            try:
+                await asyncio.to_thread(set_cover, project, cover.read_bytes())
+            except CoverError as exc:
+                _fail(f"{cover} cannot be used as a cover: {exc}", EXIT_USAGE)
+        elif no_cover:
+            await asyncio.to_thread(remove_cover, project)
         return await export(project, output_format, out)
 
     for line in _export_lines(_run(run())):

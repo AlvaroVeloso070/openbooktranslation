@@ -17,6 +17,7 @@ The implementation is split into epics. Each one is sized for one or a few focus
 | [E08](E08-more-input-formats.md) | More input formats: PDF, DOCX | E01, E04 | | Done |
 | [E09](E09-more-engines.md) | More engines: Codex CLI, Gemini CLI, Ollama | E03 | | Done |
 | [E10](E10-packaging-and-release.md) | Packaging, release, user guide | E06 | ✅ (last) | Done |
+| [E11](E11-ereader-optimized-export.md) | E-reader optimized EPUB export (Kindle, Kobo) | E04, E06, E08 | | Done |
 
 Status values: `Not started`, `In progress`, `Done`. Update this table when an epic changes status.
 
@@ -31,7 +32,7 @@ E00 ──┬──► E01 ──► E02 ──┐
 ```
 
 - **MVP:** E00 → E01 → E02 → E03 → E04 → E05 → E06 → E10. E03 can run in parallel with E01 and E02.
-- **After the MVP:** E07, E08 and E09 are independent of each other.
+- **After the MVP:** E07, E08 and E09 are independent of each other. E11 builds on the export stage (E04), the web UI (E06) and the EPUB builder (E08).
 
 ## Definition of Done
 

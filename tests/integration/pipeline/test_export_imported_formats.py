@@ -62,3 +62,21 @@ async def test_a_docx_book_exports_as_epub_but_not_as_a_bilingual_epub(
 
     with pytest.raises(ExportError, match="valid formats: docx, epub"):
         await export(project, "bilingual-epub")
+
+
+async def test_a_docx_book_exported_as_epub_is_optimized(data_dir: Path, tmp_path: Path) -> None:
+    project = await ProjectStore(data_dir).create_project(
+        build_sample_docx(tmp_path / "Garden.docx"), "de"
+    )
+    await translate_all(project)
+
+    report = await export(project, "epub")
+
+    assert report.pages
+    assert report.cover == "none"
+    with zipfile.ZipFile(report.path) as archive:
+        names = archive.namelist()
+        nav = archive.read("EPUB/nav.xhtml").decode()
+    assert "EPUB/obt-toc.ncx" in names
+    assert 'epub:type="page-list"' in nav
+    assert 'epub:type="landmarks"' in nav

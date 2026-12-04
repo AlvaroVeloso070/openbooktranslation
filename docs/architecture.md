@@ -43,6 +43,8 @@ src/openbooktranslation/
       segmenter.py        # XHTML → Blocks (+ inline placeholders)
       writer.py           # Blocks + translations → new EPUB (in-place rewrite)
       bilingual.py        # (E07) bilingual-epub: each original block followed by its translation
+      ereader.py          # (E11) e-reader pass over EPUB exports: cover, page list, NCX, EPUB 2 → 3
+      cover.py            # (E11) cover image normalization (Pillow) and the full-screen cover page
       ncx.py              # toc.ncx labels (EPUB 2)
       builder.py          # (E08) a new EPUB 3 from any Book (DOCX → EPUB, PDF import)
     text.py               # TXT / Markdown reader & writer
@@ -157,7 +159,7 @@ encoded: He said ⟦1⟧never⟦/1⟧ to ⟦2⟧⟦3⟧1⟦/3⟧⟦/2⟧…
   Structural containers (`body`, `ul`, `ol`, `table`, `tr`, `figure`, `nav`, `pre`, ...) and inline elements
   that contain block-level elements also separate blocks, but are not blocks themselves.
 - **A block** is the deepest block-level element that directly contains non-whitespace text. When a block element mixes direct text with nested block elements, each contiguous text run becomes its own block (`kind="other"`).
-- **Skipped:** `script, style, pre, code, math, svg`, any element with `translate="no"`, and `epub:type="pagebreak"`. The skip list is configurable (`skip_tags`, plus CSS `skip_selectors`, where a bare type selector matches any namespace). A skipped element *inside* a block becomes an opaque `⟦n/⟧` placeholder.
+- **Skipped:** `script, style, pre, code, math, svg`, any element with `translate="no"`, `epub:type="pagebreak"` and the `page-list` navigation (page numbers; E11). The skip list is configurable (`skip_tags`, plus CSS `skip_selectors`, where a bare type selector matches any namespace). A skipped element *inside* a block becomes an opaque `⟦n/⟧` placeholder.
 - **Navigation:** `nav.xhtml` (EPUB 3) is segmented like any document, except that inside a `nav` the `a`/`span` label of each `li` is its own `toc_label` block (EPUB allows nothing else in a navigation `li`, so text cannot drift outside the link). `toc.ncx` `navLabel/text` entries (EPUB 2) become `toc_label` blocks; `pageList` labels are not translated.
 - **Locators** are element paths of local names, e.g. `/html[1]/body[1]/section[1]/p[3]`; a text run of a mixed-content element gets a `#k` suffix (the run after its k-th block-level child).
 - **Documents** of an EPUB: the XHTML spine items in reading order, then the nav document if it is not in the spine, then `toc.ncx`.
@@ -213,7 +215,7 @@ transition raises `InvalidTransition` (listing the offending blocks) and writes 
 | **chunk** | no | pending blocks → `Chunk[]` | Deterministic. Packs blocks up to `chunk_tokens` without splitting a block (a single oversized block is its own chunk) and never crosses a document boundary. |
 | **translate** | no | `Chunk` → translations | Uses the engine. Validates JSON and placeholders, retries up to `max_retries`, then marks blocks `failed`. |
 | **review** | yes (E07) | translations → QA findings, optional LLM revision | Deterministic checks first (placeholders, length ratio, untranslated text, glossary, artifacts), then the optional LLM pass. |
-| **rebuild** | no | blocks + translations → output file | `epub`, `bilingual-epub` (E07), `md`, `txt`, `docx`. Untranslated blocks keep the source text and are reported. |
+| **rebuild** | no | blocks + translations → output file | `epub`, `bilingual-epub` (E07), `md`, `txt`, `docx`. Untranslated blocks keep the source text and are reported. EPUB outputs then go through the e-reader pass (E11, `output.ereader`). |
 
 ### Chunk context
 
@@ -269,6 +271,12 @@ stages:
 output:
   format: epub                 # epub | bilingual-epub | md | txt | docx
   bilingual: { headings: both, css: null }  # headings: both | translation; css replaces the default
+  ereader:                     # (E11) EPUB exports for Kindle and Kobo
+    enabled: true
+    page_numbers: synthetic    # synthetic | off
+    chars_per_page: 1850       # 500–10 000
+    normalize_cover: true      # re-encode covers e-readers may not show
+    upgrade_epub2: true        # EPUB 2 → EPUB 3, so the page list works
 segmentation:
   skip_selectors: []           # extra CSS selectors to skip
 ```
@@ -295,6 +303,12 @@ Presets are copied into the project's `pipeline.yaml` and edited there. `Pipelin
 - **Analyze** (`stages/analyze.py`, `prompts/analyze.j2`): `sample_blocks` takes every heading plus the opening blocks of each chapter, up to `min(sample_tokens, max_total_tokens / chapters)` tokens per chapter (the first block always). One `engine.complete_json` call returns `{terms: [{term, translation, note, kind: name|place|term}], style_notes}` (at most 150 terms; the known glossary terms are sent so they are not proposed again). `merge_glossary` appends new terms (case-insensitive) with `source: analyze` and never overwrites an entry; the style notes go to `stages.analyze.style_notes` and into the translate prompt. `project.analyzed_at` records the run. A job runs the analysis first when `analyze.enabled` and the project was never analyzed; a failed analysis (`stage.failed`) does not stop the job, except `RateLimited`/`AuthRequired`, which pause it as usual. `obt analyze` and `POST .../analyze` run it on demand.
 - **QA checks** (`qa/`, pure functions over `QAInput` + `QAContext`): `placeholders` (re-validation, error), `length_ratio` (plain-text length ratio outside the bounds for the language pair: `length_ratio.pairs["src:tgt"]`, then primary subtags, then built-in bounds for Chinese, Japanese and Korean, then the default; sources under 20 characters are skipped; warning), `untranslated` (text identical to the source, or detected as the source language with ≥ 0.75 confidence by lingua; detection is skipped below `min_detect_chars`, when the source language is `auto` and unknown, when both languages share a primary subtag, or when the optional `qa` extra is missing; warning), `glossary` (a relevant term's rendering is missing from the translation; warning), `artifacts` (JSON, code fences, markup tags or block ids that are not in the source; error). Findings replace the earlier findings of the blocks checked (`qa_findings`). A manual edit or a retranslation deletes the block's findings and, with `review.enabled`, checks the block again.
 - **LLM review** (`stages/review.py`, `prompts/review.j2`): after the checks, with `llm_pass`, the `done` blocks with findings (or all `done` blocks with `llm_scope: all`) are sent in chunks of `chunk_tokens / 2` with their source, translation and finding messages. The answer uses the translate output contract; a correction is applied only when its placeholders validate, the block is still `done` and its text has not changed meanwhile (`revise_translations`), so `edited` blocks are never touched. Applied corrections are stored in `revisions` (old and new text, job, engine, model) and emitted as `chunk.revised`; the revised blocks are checked again. `InvalidOutput` discards the chunk; other engine errors skip it; `RateLimited`/`AuthRequired` pause the job, and the resumed job skips the blocks it already revised.
+- **E-reader pass** (E11, `formats/epub/ereader.py`, [ADR 0008](adr/0008-ereader-optimization-pass.md)): every EPUB export (`epub`, `bilingual-epub`, DOCX → `epub`) is rewritten for Kindle (Send to Kindle) and Kobo unless `output.ereader.enabled` is off. It works on the archive the writer produced; what it adds uses `obt-` ids and file names, and running it twice gives the same book.
+  - **Hygiene:** XML declaration with the encoding on every XHTML document; the book's language on every root (bilingual books keep their documents' languages); `dcterms:modified`; a stable identifier of its own (uuid5 of the original identifier, language and variant; the original goes to `dc:source` with id `obt-source`; the NCX `dtb:uid` follows); `img` without `src` removed; links to a `body` id point to the file.
+  - **EPUB 2 → 3** (`upgrade_epub2`): `opf:role`/`opf:file-as` become `meta refines`, other `opf:` attributes are dropped, documents get `<!DOCTYPE html>` and `<a name>` becomes `id`; `obt-nav.xhtml` is built from the NCX (or the spine), which is kept.
+  - **Navigation:** an EPUB 3 book without NCX gets `obt-toc.ncx` (from the nav `toc`); landmarks and the OPF `guide` get `cover` and the start of the text (the first linear document that is not cover, nav or front matter), labelled with text from the book. `svg`/`mathml` manifest properties follow the content.
+  - **Cover** (`formats/epub/cover.py`): the user's image (`cover.jpg`/`cover.png` in the project, set with `obt export --cover` or `PUT .../cover`) or the book's (`cover-image` property, `<meta name="cover">`, guide/landmarks cover page, image-only first page, an image named "cover"). It is re-encoded with Pillow only when needed (not JPEG/PNG, CMYK or palette, progressive, EXIF, over 1600×2560) as a baseline RGB JPEG; marked with `cover-image` and `<meta name="cover">`; shown by an SVG-wrapped page (`viewBox` = image size, `xMidYMid meet`) that replaces an image-only cover page or is added first in the spine (`obt-cover.xhtml`). SVG covers are kept with a warning.
+  - **Page numbers** (`page_numbers: synthetic`): page breaks from the source lose their semantics (ids kept). Each linear spine document starts a page, and a new page starts at the first block after every `chars_per_page` characters. Markers (`<span epub:type="pagebreak" role="doc-pagebreak" id="obt-page-N" aria-label="N">`) go between blocks (inside the block in lists, tables and XHTML 1.1 non-flow containers), so re-imported exports segment like their source. A hidden nav `page-list` and an NCX `pageList` list the pages with numeric labels; NCX `playOrder` is renumbered in reading order.
 - **Bilingual EPUB** (`formats/epub/bilingual.py`): each translated block element (`p`, `div`, `blockquote`, ...) is followed by a clone holding the translation (`class="obt-translation"`, `lang`/`xml:lang` for the target, ids removed); list items, table cells and mixed runs get an inline `<span class="obt-translation obt-block">` instead. Headings, nav labels and NCX labels become "Original / Translation" (`headings: both`) or the translation only. A stylesheet (`obt-bilingual.css`, or `output.bilingual.css`) is added to the manifest and linked from every modified document, and the target language is added as a second `dc:language`. Untranslated blocks are left alone.
 
 ### Jobs, events and resilience
@@ -326,7 +340,7 @@ Presets are copied into the project's `pipeline.yaml` and edited there. `Pipelin
   - runs the job (resuming a paused one) with a progress bar on stderr, then exports.
   - exit codes: `0` done (failed blocks are listed with a resume hint), `75` (`EX_TEMPFAIL`) paused on a usage/rate limit (the resume time is printed), `77` (`EX_NOPERM`) the engine needs a login, `1` job failed, `2` usage error, `130` interrupted.
   - `obt translate --resume SLUG` continues a project (its paused job, or a new job over the pending and failed blocks).
-- `obt projects list|show SLUG|delete SLUG [--yes]`, `obt export SLUG [--format] [--out]`.
+- `obt projects list|show SLUG|delete SLUG [--yes]`, `obt export SLUG [--format] [--out] [--cover IMAGE | --no-cover]`.
 - `obt analyze SLUG` runs the analyze stage and lists the new glossary entries and the style notes; `obt qa SLUG [--limit N]` runs the QA checks and lists the findings (exit codes as for `translate`: 75, 77, 1).
 - `obt doctor [--engine ID]` runs `health()` on every engine (the `claude-subscription` and `gemini-cli` probes send one tiny request; `codex-cli` runs `codex login status`; `ollama` lists the installed models).
 - The `fake` engine runs in `prefix` mode with `"[<target>] "` when built by the job manager, so demos show visibly changed text.
@@ -443,6 +457,7 @@ All CLI and local engines follow ADR 0002: they invoke the vendor's own tool or 
     pipeline.yaml
     glossary.yaml                            # [{term, translation, note, kind?, source?}] (kind/source: E07)
     .lock                                    # held by the process running a job on the project
+    cover.jpg | cover.png                    # (E11) the user's cover for EPUB exports, stored normalized
     output/<slug>.<target>.<format>          # exports
 ```
 
@@ -510,7 +525,8 @@ All routes live under `/api`; `obt serve` also serves the built UI at `/` (unkno
 | `POST /api/projects/{slug}/blocks/{block_id}/retranslate` | Re-run one block now (`force` to overwrite an edit) |
 | `POST /api/projects/{slug}/analyze` | Run the analyze stage now; returns the added entries and the style notes (409 while a job runs; 502 `analysis_failed`) |
 | `POST /api/projects/{slug}/qa` · `GET /api/projects/{slug}/findings` | Run the QA checks now; list findings (`document`, `check`, `severity`, `offset`, `limit`) with counts |
-| `POST /api/projects/{slug}/exports` · `GET /api/projects/{slug}/exports` · `GET /api/projects/{slug}/exports/{name}` | Build an export; list them; preview it (`?download=1` for an attachment) |
+| `POST /api/projects/{slug}/exports` · `GET /api/projects/{slug}/exports` · `GET /api/projects/{slug}/exports/{name}` | Build an export (the report adds `pages`, `cover`, `warnings` for EPUB); list them; preview it (`?download=1` for an attachment) |
+| `PUT /api/projects/{slug}/cover` · `GET` · `DELETE` | The cover of EPUB exports (E11): upload (JPEG, PNG, WebP, GIF; ≤ 20 MB; stored normalized; 413/415), the image, forget it. Project details carry `cover_url`. |
 
 Job ids are numbered per project (each project has its own database), so job routes are nested under the project.
 
@@ -540,7 +556,7 @@ Built with SvelteKit and `adapter-static`, then served by FastAPI.
 | **Run** | Start, pause, resume and cancel; overall and per-chapter progress bars (SSE); quality stages as they run and the book's QA findings; token usage; rate-limit and auth banners; log of failed chunks with a retry button |
 | **Review** | Chapter list. Side-by-side table of source and translation per block, with status badges. Inline editing with placeholder chips: placeholders render as non-editable tokens and are validated before save. Retranslate a block. Filter by status, and by QA check or review correction; findings show as badges, corrections as a word diff. |
 | **Preview** | [foliate-js](https://github.com/johnfactotum/foliate-js) reader. Toggle original or the latest export; bilingual export when available. |
-| **Export** | Pick a format (bilingual EPUB for EPUB books), build, download |
+| **Export** | Pick a format (bilingual EPUB for EPUB books), build, download. For EPUB: choose or remove the cover; the result shows pages, cover and warnings (E11) |
 
 **Implementation notes** (`web/`):
 - **API types** are generated from the OpenAPI export: `pnpm -C web gen:api` writes `src/lib/api/schema.d.ts` with `openapi-typescript` (a Vitest test fails while it is stale). `src/lib/api/client.ts` wraps `openapi-fetch`; failures become an `ApiError` (`code`, `message`, `fields`, `problems`, `hint`, `resumeAfter`) and show a toast with the server's message unless a call opts out. Uploads use `XMLHttpRequest` for progress.

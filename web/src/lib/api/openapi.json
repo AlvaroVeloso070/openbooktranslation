@@ -2435,6 +2435,241 @@
         }
       }
     },
+    "/api/projects/{slug}/cover": {
+      "put": {
+        "tags": [
+          "exports"
+        ],
+        "summary": "Put Cover",
+        "description": "Set the cover of the EPUB exports (JPEG, PNG, WebP or GIF, at most 20 MB).\n\nThe image is normalized for e-readers (baseline RGB JPEG without EXIF, at most\n1600x2560) unless it is already a clean JPEG or PNG. It replaces the book's own cover in\nthe next exports.",
+        "operationId": "put_cover",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_put_cover"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Image too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not a usable image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "exports"
+        ],
+        "summary": "Get Cover",
+        "description": "The cover chosen for the EPUB exports.",
+        "operationId": "get_cover",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/jpeg": {},
+              "image/png": {}
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "exports"
+        ],
+        "summary": "Delete Cover",
+        "description": "Forget the chosen cover; exports use the book's own cover again.",
+        "operationId": "delete_cover",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects/{slug}/analyze": {
       "post": {
         "tags": [
@@ -3105,6 +3340,21 @@
         ],
         "title": "Body_import_project"
       },
+      "Body_put_cover": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_put_cover"
+      },
       "ContextConfig": {
         "properties": {
           "previous_blocks": {
@@ -3118,6 +3368,38 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ContextConfig"
+      },
+      "CoverOut": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "title": "Media Type"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "media_type",
+          "width",
+          "height"
+        ],
+        "title": "CoverOut"
       },
       "DocumentOut": {
         "properties": {
@@ -3323,6 +3605,45 @@
         ],
         "title": "EngineRef"
       },
+      "EreaderConfig": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "page_numbers": {
+            "type": "string",
+            "enum": [
+              "synthetic",
+              "off"
+            ],
+            "title": "Page Numbers",
+            "default": "synthetic"
+          },
+          "chars_per_page": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 500.0,
+            "title": "Chars Per Page",
+            "default": 1850
+          },
+          "normalize_cover": {
+            "type": "boolean",
+            "title": "Normalize Cover",
+            "default": true
+          },
+          "upgrade_epub2": {
+            "type": "boolean",
+            "title": "Upgrade Epub2",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EreaderConfig",
+        "description": "E-reader optimization of EPUB exports (Kindle, Kobo; E11)."
+      },
       "ErrorInfo": {
         "properties": {
           "code": {
@@ -3513,6 +3834,41 @@
             },
             "type": "array",
             "title": "Invalid"
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "found",
+                  "custom",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
           }
         },
         "type": "object",
@@ -4014,6 +4370,16 @@
             "default": {
               "headings": "both"
             }
+          },
+          "ereader": {
+            "$ref": "#/components/schemas/EreaderConfig",
+            "default": {
+              "enabled": true,
+              "page_numbers": "synthetic",
+              "chars_per_page": 1850,
+              "normalize_cover": true,
+              "upgrade_epub2": true
+            }
           }
         },
         "additionalProperties": false,
@@ -4082,6 +4448,13 @@
               "format": "epub",
               "bilingual": {
                 "headings": "both"
+              },
+              "ereader": {
+                "chars_per_page": 1850,
+                "enabled": true,
+                "normalize_cover": true,
+                "page_numbers": "synthetic",
+                "upgrade_epub2": true
               }
             }
           },
@@ -4278,6 +4651,17 @@
           },
           "findings": {
             "$ref": "#/components/schemas/FindingSummary"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
           }
         },
         "type": "object",

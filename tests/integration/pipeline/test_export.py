@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import stat
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
+from PIL import Image
 
+from openbooktranslation.formats.epub.ereader import EreaderOptions, EreaderReport
 from openbooktranslation.pipeline.config import PipelineConfig, SegmentationConfig, save_config
-from openbooktranslation.pipeline.stages.rebuild import ExportError, export, output_path
+from openbooktranslation.pipeline.stages import rebuild
+from openbooktranslation.pipeline.stages.rebuild import (
+    CoverError,
+    ExportError,
+    export,
+    output_path,
+    remove_cover,
+    set_cover,
+)
 from openbooktranslation.storage.project import Project, ProjectStore
 from tests.helpers.books import TEXTS
 
@@ -139,3 +151,118 @@ async def test_bilingual_options_come_from_the_pipeline(epub_project: Project) -
         chapter = archive.read("OEBPS/fable1.xhtml").decode()
         assert archive.read("OEBPS/obt-bilingual.css") == b"p { color: red; }"
     assert ">A Raposa</h2>" in chapter
+
+
+# ---------------------------------------------------------------- e-reader optimization (E11)
+
+
+def jpeg(size: tuple[int, int] = (500, 800), mode: str = "RGB") -> bytes:
+    out = io.BytesIO()
+    color: object = (0, 60, 90, 0) if mode == "CMYK" else (40, 90, 160)
+    Image.new(mode, size, color).save(out, format="JPEG")  # type: ignore[arg-type]
+    return out.getvalue()
+
+
+def set_ereader(project: Project, **values: object) -> None:
+    data = project.load_pipeline().model_dump()
+    data["output"]["ereader"].update(values)
+    save_config(project.paths.pipeline, PipelineConfig.model_validate(data))
+
+
+async def test_epub_exports_are_optimized_for_e_readers(epub_project: Project) -> None:
+    report = await export(epub_project)
+
+    assert report.pages == 4
+    assert report.cover == "found"
+    assert report.warnings
+    assert "SVG" in report.warnings[0]
+    with zipfile.ZipFile(report.path) as archive:
+        nav = archive.read("OEBPS/nav.xhtml").decode()
+        package = archive.read("OEBPS/content.opf").decode()
+    assert 'epub:type="page-list"' in nav
+    assert "<dc:source" in package
+    assert not list(report.path.parent.glob(".*.tmp"))
+
+
+async def test_the_optimization_can_be_turned_off(epub_project: Project) -> None:
+    set_ereader(epub_project, enabled=False)
+
+    report = await export(epub_project)
+
+    assert (report.pages, report.cover, report.warnings) == (None, None, [])
+    with zipfile.ZipFile(report.path) as archive:
+        assert "page-list" not in archive.read("OEBPS/nav.xhtml").decode()
+
+
+async def test_the_ereader_options_come_from_the_pipeline(
+    epub_project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[EreaderOptions] = []
+    real = rebuild.optimize_epub
+
+    def spy(source: Path, out: Path, options: EreaderOptions, **kwargs: Any) -> EreaderReport:
+        seen.append(options)
+        return real(source, out, options, **kwargs)
+
+    monkeypatch.setattr(rebuild, "optimize_epub", spy)
+    set_ereader(epub_project, chars_per_page=900, normalize_cover=False, upgrade_epub2=False)
+    await export(epub_project)
+    set_ereader(epub_project, page_numbers="off")
+    none = await export(epub_project)
+
+    assert seen == [
+        EreaderOptions(chars_per_page=900, normalize_cover=False, upgrade_epub2=False),
+        EreaderOptions(
+            page_numbers="off", chars_per_page=900, normalize_cover=False, upgrade_epub2=False
+        ),
+    ]
+    assert none.pages is None
+    assert none.cover == "found"
+
+
+async def test_other_formats_are_not_optimized(md_project: Project) -> None:
+    report = await export(md_project)
+    assert (report.pages, report.cover) == (None, None)
+
+
+async def test_bilingual_exports_are_optimized_too(epub_project: Project) -> None:
+    report = await export(epub_project, "bilingual-epub")
+
+    assert report.pages == 4
+    with zipfile.ZipFile(report.path) as archive:
+        chapter = archive.read("OEBPS/fable1.xhtml").decode()
+    assert 'lang="en"' in chapter.split(">", 3)[2]  # the original text keeps its language
+
+
+async def test_a_chosen_cover_is_stored_and_used(epub_project: Project) -> None:
+    stored = set_cover(epub_project, jpeg(mode="CMYK"))
+
+    assert stored == epub_project.paths.root / "cover.jpg"
+    with Image.open(stored) as image:
+        assert image.mode == "RGB"
+    report = await export(epub_project)
+    assert report.cover == "custom"
+    assert report.warnings == []
+    with zipfile.ZipFile(report.path) as archive:
+        assert archive.read("OEBPS/obt-cover.jpg") == stored.read_bytes()
+        assert "obt-cover.xhtml" in archive.read("OEBPS/content.opf").decode()
+
+
+async def test_a_new_cover_replaces_the_old_one(epub_project: Project) -> None:
+    png = io.BytesIO()
+    Image.new("RGB", (300, 480), (1, 2, 3)).save(png, format="PNG")
+    set_cover(epub_project, jpeg())
+    set_cover(epub_project, png.getvalue())
+
+    assert epub_project.paths.cover == epub_project.paths.root / "cover.png"
+    assert not (epub_project.paths.root / "cover.jpg").exists()
+    assert remove_cover(epub_project)
+    assert epub_project.paths.cover is None
+    assert not remove_cover(epub_project)
+    assert (await export(epub_project)).cover == "found"
+
+
+def test_an_unusable_cover_is_refused(epub_project: Project) -> None:
+    with pytest.raises(CoverError):
+        set_cover(epub_project, b"<svg/>")
+    assert epub_project.paths.cover is None

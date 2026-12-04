@@ -7,7 +7,8 @@
   When an element mixes text with nested block elements, each contiguous text run becomes its
   own block (``kind="other"``).
 - **Skipped:** the configured tags (default ``script, style, pre, code, math, svg``), elements
-  with ``translate="no"``, ``epub:type="pagebreak"`` and the extra CSS ``skip_selectors``.
+  with ``translate="no"``, ``epub:type="pagebreak"``, the ``page-list`` navigation (page
+  numbers, like the NCX ``pageList``) and the extra CSS ``skip_selectors``.
   A skipped element inside a block becomes an opaque ``⟦n/⟧`` placeholder.
 - **Navigation:** inside ``nav``, the ``a``/``span`` label of each ``li`` is its own
   ``toc_label`` block (EPUB allows nothing else in a navigation ``li``).
@@ -114,6 +115,8 @@ KIND_BY_TAG: dict[str, BlockKind] = {
 }
 
 EPUB_TYPE = f"{{{EPUB_NS}}}type"
+_SKIPPED_TYPES = frozenset({"pagebreak", "page-list"})
+"""``epub:type`` values whose element is never translated (page numbers)."""
 
 
 class _AnyNamespaceTranslator(GenericTranslator):
@@ -194,7 +197,7 @@ class _Segmenter:
         return (
             local_name(node) in self.skip_tags
             or node.get("translate", "").strip().lower() == "no"
-            or "pagebreak" in node.get(EPUB_TYPE, "").split()
+            or any(t in _SKIPPED_TYPES for t in node.get(EPUB_TYPE, "").split())
             or node in self.selected
         )
 

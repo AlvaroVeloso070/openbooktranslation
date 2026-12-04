@@ -6,6 +6,7 @@ type S = components['schemas'];
 export type AnalyzeOut = S['AnalyzeOut'];
 export type BlockOut = S['BlockOut'];
 export type BlockPage = S['BlockPage'];
+export type CoverOut = S['CoverOut'];
 export type DocumentOut = S['DocumentOut'];
 export type EngineHealthOut = S['EngineHealthOut'];
 export type EngineOut = S['EngineOut'];

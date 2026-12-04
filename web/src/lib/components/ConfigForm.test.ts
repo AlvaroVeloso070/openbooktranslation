@@ -160,6 +160,62 @@ describe('ConfigForm', () => {
 		expect(sent.output.bilingual.headings).toBe('translation');
 	});
 
+	it('edits the e-reader settings of EPUB exports', async () => {
+		await setup();
+		const optimize = screen.getByRole('checkbox', { name: /Optimize EPUB exports for Kindle and Kobo/ });
+		const pages = screen.getByRole('checkbox', { name: /Add page numbers/ });
+		expect(optimize).toBeChecked();
+		expect(pages).toBeChecked();
+		await fireEvent.input(screen.getByLabelText('Characters per page'), { target: { value: '2000' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+
+		await waitFor(() => expect(mocks.savePipeline).toHaveBeenCalledTimes(1));
+		let sent = mocks.savePipeline.mock.calls[0][1] as PipelineConfig;
+		expect(sent.output.ereader).toMatchObject({
+			enabled: true,
+			page_numbers: 'synthetic',
+			chars_per_page: 2000
+		});
+
+		await fireEvent.click(pages);
+		expect(screen.queryByLabelText('Characters per page')).not.toBeInTheDocument();
+		await fireEvent.click(optimize);
+		expect(pages).toBeDisabled();
+		await fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+
+		await waitFor(() => expect(mocks.savePipeline).toHaveBeenCalledTimes(2));
+		sent = mocks.savePipeline.mock.calls[1][1] as PipelineConfig;
+		expect(sent.output.ereader).toMatchObject({ enabled: false, page_numbers: 'off' });
+	});
+
+	it('maps an e-reader error to its field', async () => {
+		await setup();
+		mocks.savePipeline.mockRejectedValueOnce(
+			new ApiError(422, {
+				code: 'validation_error',
+				message: 'invalid',
+				fields: [
+					{
+						path: 'output.ereader.chars_per_page',
+						message: 'Input should be greater than or equal to 500',
+						type: 'greater_than_equal'
+					}
+				]
+			})
+		);
+		await fireEvent.input(screen.getByLabelText('Characters per page'), { target: { value: '10' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+
+		const input = screen.getByLabelText('Characters per page');
+		await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'));
+		expect(input).toHaveAccessibleDescription(/greater than or equal to 500/);
+	});
+
+	it('has no e-reader settings for books that cannot be written as EPUB', async () => {
+		await setup({ source_format: 'md', output_formats: ['md'] });
+		expect(screen.queryByRole('heading', { name: 'E-readers' })).not.toBeInTheDocument();
+	});
+
 	it('runs the analysis and reloads the glossary', async () => {
 		await setup();
 		expect(screen.getByText(/Not analyzed yet/)).toBeInTheDocument();

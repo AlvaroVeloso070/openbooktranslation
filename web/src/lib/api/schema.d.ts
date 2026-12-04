@@ -487,6 +487,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{slug}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Cover
+         * @description The cover chosen for the EPUB exports.
+         */
+        get: operations["get_cover"];
+        /**
+         * Put Cover
+         * @description Set the cover of the EPUB exports (JPEG, PNG, WebP or GIF, at most 20 MB).
+         *
+         *     The image is normalized for e-readers (baseline RGB JPEG without EXIF, at most
+         *     1600x2560) unless it is already a clean JPEG or PNG. It replaces the book's own cover in
+         *     the next exports.
+         */
+        put: operations["put_cover"];
+        post?: never;
+        /**
+         * Delete Cover
+         * @description Forget the chosen cover; exports use the book's own cover again.
+         */
+        delete: operations["delete_cover"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{slug}/analyze": {
         parameters: {
             query?: never;
@@ -678,6 +710,14 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** Body_put_cover */
+        Body_put_cover: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
         /** ContextConfig */
         ContextConfig: {
             /**
@@ -685,6 +725,20 @@ export interface components {
              * @default 3
              */
             previous_blocks: number;
+        };
+        /** CoverOut */
+        CoverOut: {
+            /** Url */
+            url: string;
+            /**
+             * Media Type
+             * @enum {string}
+             */
+            media_type: "image/jpeg" | "image/png";
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
         };
         /** DocumentOut */
         DocumentOut: {
@@ -775,6 +829,38 @@ export interface components {
             /** Model */
             model: string;
         };
+        /**
+         * EreaderConfig
+         * @description E-reader optimization of EPUB exports (Kindle, Kobo; E11).
+         */
+        EreaderConfig: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Page Numbers
+             * @default synthetic
+             * @enum {string}
+             */
+            page_numbers: "synthetic" | "off";
+            /**
+             * Chars Per Page
+             * @default 1850
+             */
+            chars_per_page: number;
+            /**
+             * Normalize Cover
+             * @default true
+             */
+            normalize_cover: boolean;
+            /**
+             * Upgrade Epub2
+             * @default true
+             */
+            upgrade_epub2: boolean;
+        };
         /** ErrorInfo */
         ErrorInfo: {
             /** Code */
@@ -843,6 +929,15 @@ export interface components {
             edited: number;
             /** Invalid */
             invalid: string[];
+            /** Pages */
+            pages?: number | null;
+            /** Cover */
+            cover?: ("found" | "custom" | "none") | null;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
         };
         /**
          * FieldError
@@ -1050,6 +1145,16 @@ export interface components {
              *     }
              */
             bilingual: components["schemas"]["BilingualConfig"];
+            /**
+             * @default {
+             *       "enabled": true,
+             *       "page_numbers": "synthetic",
+             *       "chars_per_page": 1850,
+             *       "normalize_cover": true,
+             *       "upgrade_epub2": true
+             *     }
+             */
+            ereader: components["schemas"]["EreaderConfig"];
         };
         /**
          * PipelineConfig
@@ -1113,6 +1218,13 @@ export interface components {
              *       "format": "epub",
              *       "bilingual": {
              *         "headings": "both"
+             *       },
+             *       "ereader": {
+             *         "chars_per_page": 1850,
+             *         "enabled": true,
+             *         "normalize_cover": true,
+             *         "page_numbers": "synthetic",
+             *         "upgrade_epub2": true
              *       }
              *     }
              */
@@ -1190,6 +1302,8 @@ export interface components {
             /** Analyzed At */
             analyzed_at: string | null;
             findings: components["schemas"]["FindingSummary"];
+            /** Cover Url */
+            cover_url?: string | null;
         };
         /** ProjectSummaryOut */
         ProjectSummaryOut: {
@@ -3259,6 +3373,201 @@ export interface operations {
                     "text/plain; charset=utf-8": unknown;
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
                 };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_cover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                    "image/png": unknown;
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    put_cover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_put_cover"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Image too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not a usable image */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_cover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Bad request */
             400: {

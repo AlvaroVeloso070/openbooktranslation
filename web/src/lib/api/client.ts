@@ -229,7 +229,24 @@ export const api = {
 	buildExport: (slug: string, format: OutputFormat | null = null, o?: CallOptions) =>
 		call(() => client.POST('/api/projects/{slug}/exports', { ...at(slug), body: { format } }), o),
 	exports: (slug: string, o?: CallOptions) =>
-		call(() => client.GET('/api/projects/{slug}/exports', at(slug)), o)
+		call(() => client.GET('/api/projects/{slug}/exports', at(slug)), o),
+	uploadCover: (slug: string, file: File, o?: CallOptions) =>
+		call(
+			() =>
+				client.PUT('/api/projects/{slug}/cover', {
+					...at(slug),
+					// The generated type says `string` (binary); the form carries the File.
+					body: { file: '' },
+					bodySerializer: () => {
+						const form = new FormData();
+						form.append('file', file, file.name);
+						return form;
+					}
+				}),
+			o
+		),
+	deleteCover: (slug: string, o?: CallOptions) =>
+		call(() => client.DELETE('/api/projects/{slug}/cover', at(slug)), o)
 };
 
 /** URL of a project's original book file. */

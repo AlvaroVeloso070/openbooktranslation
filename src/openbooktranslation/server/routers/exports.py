@@ -1,4 +1,5 @@
-"""Exports: build the translated book, list the built files, download one."""
+"""Exports: build the translated book, list the built files, download one; the cover image
+used by EPUB exports (E11)."""
 
 from __future__ import annotations
 
@@ -9,13 +10,15 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Body, Query
+from fastapi import APIRouter, Body, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 
-from openbooktranslation.pipeline.stages.rebuild import export
-from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError
-from openbooktranslation.server.schemas import ExportFileOut, ExportIn, ExportOut
+from openbooktranslation.formats.epub.cover import CoverError, image_size
+from openbooktranslation.pipeline.stages.rebuild import export, remove_cover, set_cover
+from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorResponse
+from openbooktranslation.server.schemas import CoverOut, ExportFileOut, ExportIn, ExportOut
 from openbooktranslation.server.state import ProjectDep
+from openbooktranslation.storage.project import Project
 
 router = APIRouter(tags=["exports"], responses=ERROR_RESPONSES)
 
@@ -69,6 +72,9 @@ async def build_export(
         failed=report.failed,
         edited=report.edited,
         invalid=report.invalid,
+        pages=report.pages,
+        cover=report.cover,
+        warnings=report.warnings,
     )
 
 
@@ -108,3 +114,75 @@ async def download_export(
         filename=path.name,
         content_disposition_type="attachment" if download else "inline",
     )
+
+
+# ---------------------------------------------------------------- cover (E11)
+
+MAX_COVER_BYTES = 20 * 1024 * 1024
+_COVER_MEDIA_TYPES = {".jpg": "image/jpeg", ".png": "image/png"}
+
+
+def cover_url(project: Project) -> str | None:
+    """URL of the project's cover; it changes with the file, so browsers reload it."""
+    path = project.paths.cover
+    if path is None:
+        return None
+    return f"/api/projects/{project.slug}/cover?v={path.stat().st_mtime_ns}"
+
+
+def _cover_out(project: Project) -> CoverOut:
+    path = project.paths.cover
+    url = cover_url(project)
+    size = image_size(path.read_bytes()) if path is not None else None
+    if path is None or url is None or size is None:  # pragma: no cover - just written
+        raise ApiError(404, "cover_not_found", "the project has no cover")
+    media_type = "image/png" if path.suffix == ".png" else "image/jpeg"
+    return CoverOut(url=url, media_type=media_type, width=size[0], height=size[1])
+
+
+def _store_cover(project: Project, file: UploadFile) -> CoverOut:
+    data = file.file.read(MAX_COVER_BYTES + 1)
+    if len(data) > MAX_COVER_BYTES:
+        raise ApiError(413, "too_large", "the cover image is too large (limit: 20 MB)")
+    try:
+        set_cover(project, data)
+    except CoverError as exc:
+        raise ApiError(415, "unsupported_media_type", f"not a usable cover image: {exc}") from exc
+    return _cover_out(project)
+
+
+@router.put(
+    "/projects/{slug}/cover",
+    responses={
+        413: {"model": ErrorResponse, "description": "Image too large"},
+        415: {"model": ErrorResponse, "description": "Not a usable image"},
+    },
+)
+async def put_cover(project: ProjectDep, file: UploadFile) -> CoverOut:
+    """Set the cover of the EPUB exports (JPEG, PNG, WebP or GIF, at most 20 MB).
+
+    The image is normalized for e-readers (baseline RGB JPEG without EXIF, at most
+    1600x2560) unless it is already a clean JPEG or PNG. It replaces the book's own cover in
+    the next exports.
+    """
+    return await asyncio.to_thread(_store_cover, project, file)
+
+
+@router.get(
+    "/projects/{slug}/cover",
+    response_class=FileResponse,
+    responses={200: {"content": {media: {} for media in _COVER_MEDIA_TYPES.values()}}},
+)
+async def get_cover(project: ProjectDep) -> FileResponse:
+    """The cover chosen for the EPUB exports."""
+    path = project.paths.cover
+    if path is None:
+        raise ApiError(404, "cover_not_found", "the project has no cover")
+    return FileResponse(path, media_type=_COVER_MEDIA_TYPES[path.suffix])
+
+
+@router.delete("/projects/{slug}/cover", status_code=204)
+async def delete_cover(project: ProjectDep) -> Response:
+    """Forget the chosen cover; exports use the book's own cover again."""
+    await asyncio.to_thread(remove_cover, project)
+    return Response(status_code=204)

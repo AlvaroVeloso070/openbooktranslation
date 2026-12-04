@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import yaml
+from PIL import Image
 from typer.testing import CliRunner
 
 from openbooktranslation import cli
@@ -462,3 +463,49 @@ def test_export_bilingual_epub_from_the_cli(data_dir: Path, epub: Path) -> None:
     assert result.exit_code == 0, result.output
     assert f"{SLUG}.pt-BR.bilingual.epub" in result.stdout
     assert (project_dir(data_dir) / "output" / f"{SLUG}.pt-BR.bilingual.epub").is_file()
+
+
+# ---------------------------------------------------------------- e-reader optimization (E11)
+
+
+def test_export_reports_the_e_reader_optimization(data_dir: Path, epub: Path) -> None:
+    translated(data_dir, epub)
+
+    result = obt(data_dir, "export", SLUG)
+
+    assert result.exit_code == 0, result.output
+    assert "Optimized for e-readers: 4 pages, cover: found" in result.stdout
+    assert "Warning: the cover is an SVG image" in result.stdout
+
+
+def test_export_with_a_chosen_cover(data_dir: Path, epub: Path, tmp_path: Path) -> None:
+    translated(data_dir, epub)
+    picture = tmp_path / "my cover.png"
+    Image.new("RGB", (400, 640), (10, 20, 30)).save(picture, format="PNG")
+
+    chosen = obt(data_dir, "export", SLUG, "--cover", str(picture))
+    again = obt(data_dir, "export", SLUG)
+    forgotten = obt(data_dir, "export", SLUG, "--no-cover")
+
+    assert chosen.exit_code == 0, chosen.output
+    assert "cover: custom" in chosen.stdout
+    assert "Warning" not in chosen.stdout
+    assert "cover: custom" in again.stdout  # kept in the project
+    assert "cover: found" in forgotten.stdout
+    assert not (project_dir(data_dir) / "cover.png").exists()
+
+
+def test_export_refuses_unusable_covers(data_dir: Path, epub: Path, tmp_path: Path) -> None:
+    translated(data_dir, epub)
+    text = tmp_path / "cover.jpg"
+    text.write_text("not an image", encoding="utf-8")
+
+    bad = obt(data_dir, "export", SLUG, "--cover", str(text))
+    both = obt(data_dir, "export", SLUG, "--cover", str(text), "--no-cover")
+    missing = obt(data_dir, "export", SLUG, "--cover", str(tmp_path / "nope.jpg"))
+
+    assert bad.exit_code == 2
+    assert "cannot be used as a cover" in bad.stderr
+    assert both.exit_code == 2
+    assert "either --cover or --no-cover" in both.stderr
+    assert missing.exit_code == 2

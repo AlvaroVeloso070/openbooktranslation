@@ -235,6 +235,16 @@ Choose a format and click **Build export**, then **Download**. EPUB books (and P
 
 Exports are also saved in the book's project folder (`output/`), see [Where your data lives](#8-where-your-data-lives-and-backups).
 
+#### Reading on Kindle and Kobo
+
+Every EPUB export (also the bilingual one, and EPUBs made from Word books) is prepared for e-readers:
+
+- **Cover.** The book's cover is found and fixed so that it shows in the device library and fills the screen. Click **Choose cover** on the Export screen (or use `obt export --cover my-cover.jpg`) to use your own image, for example for a Word or PDF book that has no cover. It is kept with the book and used by every later export; **Remove cover** goes back to the book's own. JPEG, PNG, WebP or GIF, up to 20 MB. Big or unusual images are converted for you.
+- **Pages instead of locations.** The export lists page numbers, about 1850 characters per page (the size Kindle uses), and every chapter starts a new page. On a Kindle, tap the bottom-left corner of the reading screen until it shows **Page x of y** ("Page in book"). If you sent the book before, send the new export again. You can check the result before sending it by opening the EPUB in Amazon's free Kindle Previewer app. Kobo shows its own page count.
+- **Older EPUB 2 books** are turned into EPUB 3, which Kindle needs for the page list. The table of contents for older readers is kept.
+
+Send the `.epub` file to your Kindle with [Send to Kindle](https://www.amazon.com/sendtokindle) (by e-mail, the app or the website), or copy it to your Kobo over USB. To change the page size or turn any of this off, edit `output.ereader` in the book's `pipeline.yaml` (`chars_per_page`, `page_numbers: off`, `enabled: false`), or use the Configure screen.
+
 ## 6. The command line
 
 Everything can also run without the browser. Use `obt` (after `uv tool install openbooktranslation`) or `uvx openbooktranslation`:
@@ -254,6 +264,7 @@ obt projects delete my-book
 # Export again (after editing in the browser, for example)
 obt export my-book --out ~/Books/my-book.pt-BR.epub
 obt export my-book --format bilingual-epub
+obt export my-book --cover ~/Pictures/cover.jpg   # use your own cover from now on (--no-cover to stop)
 
 # Quality stages: analyze before translating, list what the checks flag
 obt analyze my-book
@@ -343,6 +354,7 @@ projects/<book>/           one folder per book
   project.sqlite           every paragraph, its translation and the run history
   pipeline.yaml            the book's settings (what Configure edits)
   glossary.yaml            the glossary
+  cover.jpg                the cover you chose for EPUB exports (if any)
   output/                  your exports
 ```
 
