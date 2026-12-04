@@ -28,7 +28,11 @@ export const EVENT_TYPES: readonly EventType[] = [
 	'job.resumed',
 	'job.completed',
 	'job.failed',
-	'job.cancelled'
+	'job.cancelled',
+	'stage.started',
+	'stage.completed',
+	'stage.failed',
+	'chunk.revised'
 ];
 
 const TERMINAL: Partial<Record<EventType, JobStatus>> = {
@@ -48,6 +52,15 @@ export interface PauseDetails {
 	resumeAfter: string | null;
 	message: string | null;
 	hint: string | null;
+}
+
+/** The quality stages a job runs around the translation (E07). */
+export type StageName = 'analyze' | 'review';
+
+export interface StageState {
+	status: 'running' | 'completed' | 'failed';
+	/** The event's data: counts (`added`, `findings`, `revised`, ...) or `error`. */
+	data: Record<string, unknown>;
 }
 
 export interface JobStreamOptions {
@@ -83,6 +96,10 @@ export class JobStream {
 	closed = $state(false);
 	pause = $state<PauseDetails | null>(null);
 	failedChunks = $state<FailedChunk[]>([]);
+	/** The analyze and review stages seen on this stream. */
+	stages = $state<Partial<Record<StageName, StageState>>>({});
+	/** Blocks the LLM review corrected so far. */
+	revised = $state(0);
 	lastEventId: string | null = null;
 	reconnects = 0;
 
@@ -195,6 +212,19 @@ export class JobStream {
 						kind: str(data.kind) ?? 'EngineError'
 					}
 				];
+				break;
+			case 'stage.started':
+			case 'stage.completed':
+			case 'stage.failed': {
+				const stage = str(data.stage);
+				if (stage === 'analyze' || stage === 'review') {
+					const status = event.type === 'stage.started' ? 'running' : event.type.slice(6);
+					this.stages = { ...this.stages, [stage]: { status, data } as StageState };
+				}
+				break;
+			}
+			case 'chunk.revised':
+				this.revised += Array.isArray(data.block_ids) ? data.block_ids.length : 0;
 				break;
 			default: {
 				const terminal = TERMINAL[event.type];

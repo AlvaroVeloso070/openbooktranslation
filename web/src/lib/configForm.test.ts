@@ -32,7 +32,7 @@ describe('server validation errors', () => {
 				{ path: 'stages.translate.chunk_tokens', message: 'must be ≥ 1', type: 'greater_than_equal' },
 				{ path: 'target_language', message: 'not a language tag', type: 'value_error' },
 				{ path: 'target_language', message: 'second', type: 'value_error' },
-				{ path: 'stages.review.llm_pass', message: 'bad', type: 'bool_type' },
+				{ path: 'stages.review.min_detect_chars', message: 'bad', type: 'int_type' },
 				{ path: '', message: 'whole body', type: 'x' }
 			],
 			isFormField
@@ -41,7 +41,7 @@ describe('server validation errors', () => {
 			'stages.translate.chunk_tokens': 'must be ≥ 1',
 			target_language: 'not a language tag second'
 		});
-		expect(mapped.other).toEqual(['stages.review.llm_pass: bad', 'whole body']);
+		expect(mapped.other).toEqual(['stages.review.min_detect_chars: bad', 'whole body']);
 		expect(fieldId('stages.translate.chunk_tokens')).toBe('field-stages-translate-chunk_tokens');
 	});
 
@@ -65,8 +65,18 @@ describe('presets', () => {
 	});
 
 	it('keep an output format the book can be written in', () => {
-		const next = applyPreset(config({ output: { format: 'md' } }), fast, ['md']);
+		const md = config({ output: { format: 'md', bilingual: { headings: 'both', css: null } } });
+		const next = applyPreset(md, fast, ['md']);
 		expect(next.output.format).toBe('md');
+	});
+
+	it("keep the analysis's style notes", () => {
+		const current = config();
+		current.stages.analyze.style_notes = 'A wry narrator.';
+		const next = applyPreset(current, fast, ['epub']);
+		expect(next.stages.analyze.style_notes).toBe('A wry narrator.');
+		expect(next.stages.analyze.enabled).toBe(false);
+		expect(matchingPreset(next, [fast], ['epub'])).toBe('fast');
 	});
 
 	it('recognise the preset a configuration matches', () => {

@@ -5,7 +5,7 @@
 <script lang="ts">
 	import { api } from '#lib/api/client.ts';
 	import type { ExportFileOut, ExportOut, OutputFormat, ProjectOut } from '#lib/api/types.ts';
-	import { formatBytes, formatDateTime, formatNumber } from '#lib/format.ts';
+	import { formatBytes, formatDateTime, formatLabel, formatNumber } from '#lib/format.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
 	import { onMount, untrack } from 'svelte';
 	import Banner from './Banner.svelte';
@@ -67,11 +67,16 @@
 			<div class="field">
 				<label for="export-format">Format</label>
 				<select id="export-format" class="select" bind:value={format}>
-					{#each project.output_formats as f (f)}<option value={f}>{f.toUpperCase()}</option>{/each}
+					{#each project.output_formats as f (f)}<option value={f}>{formatLabel(f)}</option>{/each}
 				</select>
 			</div>
 			<Button variant="primary" busy={building} onclick={build}>Build export</Button>
 		</div>
+		{#if format === 'bilingual-epub'}
+			<p class="muted small">
+				Each paragraph of the original is followed by its translation. Choose how headings look in Configure.
+			</p>
+		{/if}
 	</section>
 
 	{#if report}

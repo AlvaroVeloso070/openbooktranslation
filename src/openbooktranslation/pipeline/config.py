@@ -17,7 +17,14 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_core import ErrorDetails
 
 from openbooktranslation.engines.base import DEFAULT_CLAUDE_MODEL, Effort
@@ -37,7 +44,7 @@ _LANGUAGE_TAG_RE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*")
 OutputFormat = Literal["epub", "bilingual-epub", "md", "txt"]
 
 _OUTPUT_FORMATS: dict[str, tuple[OutputFormat, ...]] = {
-    "epub": ("epub",),
+    "epub": ("epub", "bilingual-epub"),
     "md": ("md",),
     "txt": ("txt",),
 }
@@ -47,7 +54,8 @@ def valid_output_formats(source_format: str) -> tuple[OutputFormat, ...]:
     """The output formats that can be written for a source format (the first is the default).
 
     Writers produce a translated copy of the source, so the output keeps the source's format;
-    ``bilingual-epub`` (E07) will be added for EPUB sources.
+    EPUB sources can also be written as ``bilingual-epub`` (each original block followed by its
+    translation).
     """
     return _OUTPUT_FORMATS.get(source_format, ())
 
@@ -90,10 +98,21 @@ class EngineConfig(_Section):
         return value
 
 
+MAX_STYLE_NOTES_CHARS = 10_000
+
+
 class AnalyzeStage(_Section):
     """Glossary and style analysis before translating (E07)."""
 
     enabled: bool = False
+    """Run the analysis at the start of a job when it has not run yet (``obt analyze`` and the
+    API run it on demand)."""
+    sample_tokens: int = Field(default=600, ge=50, le=20_000)
+    """Estimated tokens taken from the start of each chapter (headings are always taken)."""
+    max_total_tokens: int = Field(default=24_000, ge=100, le=150_000)
+    """Upper bound of the whole sample, so a long book stays one reasonable request."""
+    style_notes: str = Field(default="", max_length=MAX_STYLE_NOTES_CHARS)
+    """Style notes written by the analysis (editable); the translate prompt includes them."""
 
 
 class ContextConfig(_Section):
@@ -111,11 +130,50 @@ class TranslateStage(_Section):
     """Free text, e.g. "keep the archaic tone; translate idioms naturally"."""
 
 
+class RatioBounds(_Section):
+    """Accepted ``len(translation) / len(source)`` range (characters, placeholders ignored)."""
+
+    min: float = Field(default=0.5, gt=0, le=100)
+    max: float = Field(default=2.0, gt=0, le=100)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> RatioBounds:
+        if self.min >= self.max:
+            raise ValueError(f"min ({self.min}) must be smaller than max ({self.max})")
+        return self
+
+
+class LengthRatioConfig(RatioBounds):
+    """Length-ratio check bounds: a default range plus overrides per language pair.
+
+    ``pairs`` keys are ``source:target`` language tags (``en:ja``); a key with primary subtags
+    (``en:zh``) also matches regional tags (``en:zh-Hant``). Built-in defaults cover pairs
+    whose scripts differ a lot in density (e.g. alphabetic → CJK)."""
+
+    pairs: dict[str, RatioBounds] = Field(default_factory=dict[str, RatioBounds])
+
+    @field_validator("pairs")
+    @classmethod
+    def _check_pairs(cls, value: dict[str, RatioBounds]) -> dict[str, RatioBounds]:
+        for key in value:
+            source, sep, target = key.partition(":")
+            if not sep or not is_language_tag(source) or not is_language_tag(target):
+                raise ValueError(f"pair keys look like 'en:ja', got {key!r}")
+        return value
+
+
 class ReviewStage(_Section):
     """Quality checks and an optional LLM revision pass (E07)."""
 
     enabled: bool = False
+    """Run the deterministic QA checks after translating."""
     llm_pass: bool = False
+    """Then ask the engine to correct the flagged translations (needs ``enabled``)."""
+    llm_scope: Literal["findings", "all"] = "findings"
+    """Blocks the LLM pass sends: those with QA findings, or every translated block."""
+    length_ratio: LengthRatioConfig = LengthRatioConfig()
+    min_detect_chars: int = Field(default=40, ge=1, le=10_000)
+    """Language detection is skipped for translations shorter than this (unreliable)."""
 
 
 class StagesConfig(_Section):
@@ -124,10 +182,21 @@ class StagesConfig(_Section):
     review: ReviewStage = ReviewStage()
 
 
+class BilingualConfig(_Section):
+    """Options of the ``bilingual-epub`` output."""
+
+    headings: Literal["both", "translation"] = "both"
+    """Headings and table of contents: "Original / Translation", or the translation only."""
+    css: str | None = Field(default=None, max_length=MAX_STYLE_PROMPT_CHARS)
+    """Stylesheet for the translations (class ``obt-translation``); ``None`` uses the built-in
+    one."""
+
+
 class OutputConfig(_Section):
     format: OutputFormat = "epub"
-    """Must be valid for the source (``epub`` for EPUB, ``md`` for Markdown, ``txt`` for TXT);
-    ``bilingual-epub`` arrives with E07."""
+    """Must be valid for the source (``epub`` or ``bilingual-epub`` for EPUB, ``md`` for
+    Markdown, ``txt`` for TXT)."""
+    bilingual: BilingualConfig = BilingualConfig()
 
 
 class SegmentationConfig(_Section):

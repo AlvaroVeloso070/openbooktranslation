@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 import stat
+import zipfile
 from pathlib import Path
 
 import pytest
 
-from openbooktranslation.pipeline.config import SegmentationConfig, save_config
+from openbooktranslation.pipeline.config import PipelineConfig, SegmentationConfig, save_config
 from openbooktranslation.pipeline.stages.rebuild import ExportError, export, output_path
 from openbooktranslation.storage.project import Project, ProjectStore
 from tests.helpers.books import TEXTS
@@ -95,3 +96,46 @@ async def test_changed_skip_selectors_are_reported(
         report = await export(md_project)
     assert "only apply when a book is imported" in caplog.text
     assert report.total == 7
+
+
+async def test_epub_project_exports_a_bilingual_epub(epub_project: Project) -> None:
+    repo = epub_project.repo
+    blocks = await repo.blocks(1)
+    job = await repo.create_job({})
+    await repo.mark_in_progress([b.id for b in blocks], job.id)
+    await repo.save_translations({b.id: "[pt] " + b.source for b in blocks}, "fake", "m", job.id)
+
+    report = await export(epub_project, "bilingual-epub")
+
+    assert report.format == "bilingual-epub"
+    expected = epub_project.paths.output_dir / f"{epub_project.slug}.pt-BR.bilingual.epub"
+    assert report.path == expected
+    assert report.path == output_path(epub_project, "pt-BR", "bilingual-epub")
+    assert report.translated == len(blocks)
+    with zipfile.ZipFile(report.path) as archive:
+        chapter = archive.read("OEBPS/fable1.xhtml").decode()
+        css = archive.read("OEBPS/obt-bilingual.css").decode()
+    assert 'class="obt-translation"' in chapter
+    assert "A hungry Fox" in chapter
+    assert "[pt] A hungry Fox" in chapter
+    assert ".obt-translation" in css
+
+
+async def test_bilingual_options_come_from_the_pipeline(epub_project: Project) -> None:
+    data = epub_project.load_pipeline().model_dump()
+    data["output"] = {
+        "format": "bilingual-epub",
+        "bilingual": {"headings": "translation", "css": "p { color: red; }"},
+    }
+    save_config(epub_project.paths.pipeline, PipelineConfig.model_validate(data))
+    heading = (await epub_project.repo.blocks(1))[0]
+    job = await epub_project.repo.create_job({})
+    await epub_project.repo.mark_in_progress([heading.id], job.id)
+    await epub_project.repo.save_translations({heading.id: "A Raposa"}, "fake", "m", job.id)
+
+    report = await export(epub_project)
+
+    with zipfile.ZipFile(report.path) as archive:
+        chapter = archive.read("OEBPS/fable1.xhtml").decode()
+        assert archive.read("OEBPS/obt-bilingual.css") == b"p { color: red; }"
+    assert ">A Raposa</h2>" in chapter

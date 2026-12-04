@@ -159,6 +159,7 @@ class TranslateStage:
             source_language=self.config.source_language,
             target_language=self.config.target_language,
             style_prompt=settings.style_prompt,
+            style_notes=self.config.stages.analyze.style_notes,
             glossary=filter_glossary(self.glossary, texts),
         )
         context = await build_context(

@@ -12,7 +12,13 @@ export const FORM_FIELDS = [
 	'stages.translate.chunk_tokens',
 	'stages.translate.context.previous_blocks',
 	'stages.translate.style_prompt',
-	'output.format'
+	'stages.analyze.enabled',
+	'stages.analyze.style_notes',
+	'stages.review.enabled',
+	'stages.review.llm_pass',
+	'stages.review.llm_scope',
+	'output.format',
+	'output.bilingual.headings'
 ] as const;
 
 export type FormField = (typeof FORM_FIELDS)[number];
@@ -71,7 +77,8 @@ export function sameData(a: unknown, b: unknown): boolean {
 
 /**
  * `current` with a preset's settings applied. The languages stay the project's; an output
- * format the book cannot be written in falls back to the current one.
+ * format the book cannot be written in falls back to the current one, and the analysis's style
+ * notes stay.
  */
 export function applyPreset(
 	current: PipelineConfig,
@@ -90,6 +97,9 @@ export function applyPreset(
 	if (!format || !outputFormats.includes(format)) {
 		next.output = { ...next.output, format: current.output.format };
 	}
+	// The analysis's style notes describe this book, like the glossary: a preset keeps them.
+	const notes = current.stages.analyze?.style_notes ?? '';
+	next.stages = { ...next.stages, analyze: { ...next.stages.analyze, style_notes: notes } };
 	return next;
 }
 
@@ -109,6 +119,8 @@ export function cleanGlossary(entries: readonly GlossaryEntry[]): GlossaryEntry[
 	return entries.map((e) => ({
 		term: e.term.trim(),
 		translation: e.translation.trim(),
-		note: (e.note ?? '').trim()
+		note: (e.note ?? '').trim(),
+		kind: e.kind ?? null,
+		source: e.source ?? 'user'
 	}));
 }

@@ -1,6 +1,8 @@
 <!--
 	Review: chapter list with status counts, and a side-by-side table of the chapter's blocks
-	(original and translation) with filters, inline editing and per-block retranslation.
+	(original and translation) with filters, inline editing and per-block retranslation. The
+	quality filter shows the blocks with QA findings (one check or any) or the blocks the LLM
+	review corrected.
 
 	Blocks load in pages as the table scrolls; rows use `content-visibility: auto`, so the
 	browser only lays out and paints the rows on screen.
@@ -10,7 +12,8 @@
 -->
 <script lang="ts">
 	import { api } from '#lib/api/client.ts';
-	import type { BlockOut, ProjectOut, TranslationStatus } from '#lib/api/types.ts';
+	import type { BlockOut, FindingSummary, ProjectOut, TranslationStatus } from '#lib/api/types.ts';
+	import { qualityOptions, qualityQuery, type QualityFilter } from '#lib/quality.ts';
 	import { tick, untrack } from 'svelte';
 	import BlockRow from './BlockRow.svelte';
 	import Button from './Button.svelte';
@@ -34,6 +37,8 @@
 
 	let docIdx = $state(untrack(() => project.documents.find((d) => d.blocks > 0)?.idx ?? 0));
 	let filter = $state<Filter>('all');
+	let quality = $state<QualityFilter>('');
+	let summary = $state<FindingSummary | null>(null);
 	let blocks = $state<BlockOut[]>([]);
 	let total = $state(0);
 	let loading = $state(false);
@@ -46,6 +51,7 @@
 	let confirmResolve: ((answer: boolean) => void) | null = null;
 
 	const doc = $derived(project.documents.find((d) => d.idx === docIdx));
+	const options = $derived(qualityOptions(summary));
 	const counts = $derived.by(() => {
 		const p = doc?.progress;
 		return {
@@ -68,6 +74,7 @@
 			const status: TranslationStatus | null = filter === 'all' ? null : filter;
 			const page = await api.blocks(project.slug, docIdx, {
 				status,
+				...qualityQuery(quality),
 				offset: blocks.length,
 				limit: pageSize
 			});
@@ -81,11 +88,28 @@
 		}
 	}
 
+	/** The chapter's finding counts, for the quality filter. */
+	async function loadSummary() {
+		const idx = docIdx;
+		try {
+			const page = await api.findings(project.slug, { document: idx, limit: 1 }, { toast: false });
+			if (idx === docIdx) summary = page.summary;
+		} catch {
+			summary = null;
+		}
+	}
+
 	$effect(() => {
-		// Reload when the chapter or the filter changes.
+		// Reload when the chapter or a filter changes.
 		void docIdx;
 		void filter;
+		void quality;
 		untrack(() => void load(true));
+	});
+
+	$effect(() => {
+		void docIdx;
+		untrack(() => void loadSummary());
 	});
 
 	// Load the next page when the end of the table scrolls into view.
@@ -104,6 +128,7 @@
 	function changed(index: number, block: BlockOut) {
 		blocks[index] = block;
 		void refresh();
+		void loadSummary();
 	}
 
 	async function move(delta: number) {
@@ -193,6 +218,14 @@
 				{/each}
 			</div>
 		</div>
+		<div class="quality row">
+			<label for="quality-filter">Quality</label>
+			<select id="quality-filter" class="select" bind:value={quality}>
+				{#each options as option (option.value)}
+					<option value={option.value}>{option.label}</option>
+				{/each}
+			</select>
+		</div>
 		<details class="shortcuts">
 			<summary>Keyboard shortcuts</summary>
 			<p>
@@ -230,9 +263,11 @@
 			</table>
 			{#if !loading && blocks.length === 0}
 				<p class="empty">
-					{filter === 'all'
-						? 'This chapter has nothing to translate.'
-						: `No ${filter} blocks in this chapter.`}
+					{quality !== ''
+						? 'No blocks in this chapter match these filters.'
+						: filter === 'all'
+							? 'This chapter has nothing to translate.'
+							: `No ${filter} blocks in this chapter.`}
 				</p>
 			{/if}
 			<div bind:this={sentinel} class="sentinel">
@@ -352,6 +387,17 @@
 		font-family: var(--font-book);
 		font-size: var(--step-2);
 		font-weight: 600;
+	}
+
+	.quality {
+		gap: 0.6rem;
+		margin-bottom: 0.6rem;
+		font-size: var(--step--1);
+	}
+
+	.quality .select {
+		width: auto;
+		min-width: 16rem;
 	}
 
 	.shortcuts {

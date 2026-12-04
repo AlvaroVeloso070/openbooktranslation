@@ -1,7 +1,9 @@
 <!--
 	The Configure form: languages, engine (with an on-demand health check and its setup hint),
-	model, effort, preset, chunking, style prompt, output format and the glossary. Saves
-	pipeline.yaml and the glossary; server validation errors appear next to their fields.
+	model, effort, preset, chunking, style prompt, output format, the quality stages (analysis
+	with its style notes, QA checks, LLM review) and the glossary. Saves pipeline.yaml and the
+	glossary; server validation errors appear next to their fields. "Run analysis now" asks the
+	engine for names, terms and style notes and reloads the settings.
 -->
 <script lang="ts">
 	import { ApiError, api } from '#lib/api/client.ts';
@@ -17,6 +19,7 @@
 		matchingPreset,
 		sameData
 	} from '#lib/configForm.ts';
+	import { formatDateTime, formatLabel } from '#lib/format.ts';
 	import { languageName } from '#lib/languages.ts';
 	import { app } from '#lib/stores/app.svelte.ts';
 	import { toasts } from '#lib/stores/toasts.svelte.ts';
@@ -53,6 +56,7 @@
 	let errors = $state<Record<string, string>>({});
 	let otherErrors = $state<string[]>([]);
 	let saving = $state(false);
+	let analyzing = $state(false);
 	let loadError = $state<string | null>(null);
 
 	const engines = $derived<EngineOut[]>(app.engines);
@@ -103,6 +107,25 @@
 		glossary = clone(savedGlossary);
 		errors = {};
 		otherErrors = [];
+	}
+
+	export async function analyze() {
+		if (dirty || analyzing) return;
+		analyzing = true;
+		try {
+			const result = await api.analyze(project.slug);
+			await load();
+			const added = result.added.length;
+			toasts.success(
+				`Analysis done: ${added} new glossary ${added === 1 ? 'entry' : 'entries'} (${result.proposed} proposed).`,
+				result.style_notes ? 'Style notes were updated too. Review both before translating.' : undefined
+			);
+			onsaved?.();
+		} catch {
+			// The toast carries the server's message (rate limit, sign-in, job running, ...).
+		} finally {
+			analyzing = false;
+		}
 	}
 
 	function knownPath(path: string): boolean {
@@ -396,7 +419,7 @@
 							aria-invalid={invalid}
 						>
 							{#each project.output_formats as format (format)}
-								<option value={format}>{format.toUpperCase()}</option>
+								<option value={format}>{formatLabel(format)}</option>
 							{/each}
 						</select>
 					{/snippet}
@@ -418,6 +441,119 @@
 						aria-invalid={invalid}></textarea>
 				{/snippet}
 			</Field>
+		</section>
+
+		<section class="panel group" aria-labelledby="cfg-quality">
+			<h2 id="cfg-quality">Quality</h2>
+			<div class="checks">
+				<label class="check">
+					<input
+						id={fieldId('stages.analyze.enabled')}
+						type="checkbox"
+						bind:checked={config.stages.analyze.enabled}
+					/>
+					<span>
+						<strong>Analyze the book first</strong>
+						<span class="muted">
+							One request over the headings and chapter openings proposes glossary terms and style notes
+							before the first run.
+						</span>
+					</span>
+				</label>
+				<label class="check">
+					<input
+						id={fieldId('stages.review.enabled')}
+						type="checkbox"
+						bind:checked={config.stages.review.enabled}
+					/>
+					<span>
+						<strong>Check the translation</strong>
+						<span class="muted">
+							Free checks after each run: formatting markers, length, untranslated text, glossary terms, stray
+							markup.
+						</span>
+					</span>
+				</label>
+				<label class="check" class:disabled={!config.stages.review.enabled}>
+					<input
+						id={fieldId('stages.review.llm_pass')}
+						type="checkbox"
+						bind:checked={config.stages.review.llm_pass}
+						disabled={!config.stages.review.enabled}
+					/>
+					<span>
+						<strong>Let the engine correct its translation</strong>
+						<span class="muted">An extra pass of requests; never touches your edits.</span>
+					</span>
+				</label>
+			</div>
+			{#if config.stages.review.enabled && config.stages.review.llm_pass}
+				<Field
+					id={fieldId('stages.review.llm_scope')}
+					label="Blocks to send"
+					error={err('stages.review.llm_scope')}
+				>
+					{#snippet children({ id, describedby, invalid })}
+						<select
+							{id}
+							class="select scope-select"
+							bind:value={config!.stages.review.llm_scope}
+							aria-describedby={describedby}
+							aria-invalid={invalid}
+						>
+							<option value="findings">Only blocks the checks flagged</option>
+							<option value="all">Every block (more requests)</option>
+						</select>
+					{/snippet}
+				</Field>
+			{/if}
+			<Field
+				id={fieldId('stages.analyze.style_notes')}
+				label="Style notes"
+				hint="Written by the analysis (you can edit them); sent with every translation request."
+				error={err('stages.analyze.style_notes')}
+			>
+				{#snippet children({ id, describedby, invalid })}
+					<textarea
+						{id}
+						class="textarea"
+						maxlength="10000"
+						bind:value={config!.stages.analyze.style_notes}
+						aria-describedby={describedby}
+						aria-invalid={invalid}></textarea>
+				{/snippet}
+			</Field>
+			{#if project.output_formats.includes('bilingual-epub')}
+				<Field
+					id={fieldId('output.bilingual.headings')}
+					label="Bilingual EPUB headings"
+					error={err('output.bilingual.headings')}
+				>
+					{#snippet children({ id, describedby, invalid })}
+						<select
+							{id}
+							class="select scope-select"
+							bind:value={config!.output.bilingual.headings}
+							aria-describedby={describedby}
+							aria-invalid={invalid}
+						>
+							<option value="both">Original / translation</option>
+							<option value="translation">Translation only</option>
+						</select>
+					{/snippet}
+				</Field>
+			{/if}
+			<div class="row analyze-row">
+				<Button onclick={analyze} busy={analyzing} disabled={dirty}>Run analysis now</Button>
+				<span class="muted small">
+					{dirty
+						? 'Save your changes first.'
+						: project.analyzed_at
+							? `Last analyzed ${formatDateTime(project.analyzed_at)}.`
+							: 'Not analyzed yet.'}
+					Existing glossary entries are kept.
+				</span>
+			</div>
 		</section>
 
 		<section class="panel group" aria-labelledby="cfg-glossary">
@@ -550,6 +686,50 @@
 	.preset-note {
 		font-size: var(--step--1);
 		max-width: 40ch;
+	}
+
+	.checks {
+		display: grid;
+		gap: 0.6rem;
+	}
+
+	.check {
+		display: flex;
+		gap: 0.6rem;
+		align-items: flex-start;
+		cursor: pointer;
+	}
+
+	.check input {
+		margin-top: 0.25rem;
+		accent-color: var(--accent);
+		width: 1rem;
+		height: 1rem;
+		flex: none;
+	}
+
+	.check > span {
+		display: grid;
+		gap: 0.1rem;
+	}
+
+	.check.disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+
+	.check .muted,
+	.small {
+		font-size: var(--step--1);
+	}
+
+	.scope-select {
+		max-width: 20rem;
+	}
+
+	.analyze-row {
+		gap: 0.75rem;
+		flex-wrap: wrap;
 	}
 
 	.savebar {

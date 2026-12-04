@@ -10,24 +10,24 @@ describe('glossary CSV', () => {
 			'"Hare, the",Lebre,"says ""hi"""\n' +
 			'Wolf,Lobo,"two\nlines"\n';
 		expect(csvToGlossary(text)).toEqual([
-			{ term: 'Fox', translation: 'Raposa', note: '' },
-			{ term: 'Hare, the', translation: 'Lebre', note: 'says "hi"' },
-			{ term: 'Wolf', translation: 'Lobo', note: 'two\nlines' }
+			{ term: 'Fox', translation: 'Raposa', note: '', source: 'user' },
+			{ term: 'Hare, the', translation: 'Lebre', note: 'says "hi"', source: 'user' },
+			{ term: 'Wolf', translation: 'Lobo', note: 'two\nlines', source: 'user' }
 		]);
 	});
 
 	it('accepts files without a header and without notes', () => {
 		expect(csvToGlossary('Aesop,Esopo\nGrapes,Uvas')).toEqual([
-			{ term: 'Aesop', translation: 'Esopo', note: '' },
-			{ term: 'Grapes', translation: 'Uvas', note: '' }
+			{ term: 'Aesop', translation: 'Esopo', note: '', source: 'user' },
+			{ term: 'Grapes', translation: 'Uvas', note: '', source: 'user' }
 		]);
 	});
 
 	it('export round-trips through import', () => {
 		const entries: GlossaryEntry[] = [
-			{ term: 'Fox', translation: 'Raposa', note: '' },
-			{ term: 'Hare, the', translation: 'A "Lebre"', note: 'line one\nline two' },
-			{ term: 'Ærøskøbing', translation: 'Ærøskøbing', note: 'place ⟦name⟧' }
+			{ term: 'Fox', translation: 'Raposa', note: '', source: 'user' },
+			{ term: 'Hare, the', translation: 'A "Lebre"', note: 'line one\nline two', source: 'user' },
+			{ term: 'Ærøskøbing', translation: 'Ærøskøbing', note: 'place ⟦name⟧', source: 'user' }
 		];
 		const csv = glossaryToCsv(entries);
 		expect(csv.startsWith('term,translation,note\r\n')).toBe(true);

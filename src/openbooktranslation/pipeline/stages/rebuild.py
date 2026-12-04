@@ -3,6 +3,9 @@
 The E01 writer of the source's format gets the ``Book`` stored at import
 (:meth:`Repository.book`), the import-time :class:`FormatOptions` and every ``done`` or
 ``edited`` translation. Blocks without a translation keep their source text and are reported.
+
+``bilingual-epub`` (E07) uses :func:`write_bilingual_epub` instead, with the
+``output.bilingual`` options; its file is ``<slug>.<target>.bilingual.epub``.
 """
 
 from __future__ import annotations
@@ -17,14 +20,24 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from openbooktranslation.formats.base import FormatOptions, WriteReport, write_book
+from openbooktranslation.formats.epub.bilingual import BilingualOptions, write_bilingual_epub
 from openbooktranslation.model import Book
-from openbooktranslation.pipeline.config import OutputFormat, valid_output_formats
+from openbooktranslation.pipeline.config import (
+    BilingualConfig,
+    OutputFormat,
+    valid_output_formats,
+)
 from openbooktranslation.storage.project import Project
 from openbooktranslation.storage.repository import TranslationStatus
 
 logger = logging.getLogger(__name__)
 
-_EXTENSIONS: dict[str, str] = {"epub": "epub", "md": "md", "txt": "txt"}
+_EXTENSIONS: dict[str, str] = {
+    "epub": "epub",
+    "bilingual-epub": "bilingual.epub",
+    "md": "md",
+    "txt": "txt",
+}
 _TRANSLATED = frozenset({TranslationStatus.DONE, TranslationStatus.EDITED})
 
 
@@ -65,13 +78,22 @@ def _write_file(
     translations: Mapping[str, str],
     target_language: str,
     options: FormatOptions,
+    bilingual: BilingualConfig | None = None,
 ) -> WriteReport:
-    """Write through a temporary file next to ``out``, so ``out`` is never half-written."""
+    """Write through a temporary file next to ``out``, so ``out`` is never half-written.
+
+    With ``bilingual``, the bilingual EPUB writer is used."""
     out.parent.mkdir(parents=True, exist_ok=True)
     # Not mkstemp: the writer creates the file, so it gets the usual (umask) permissions.
     tmp = out.parent / f".{out.name}.{secrets.token_hex(6)}.tmp"
     try:
-        report = write_book(source, book, translations, tmp, target_language, options)
+        if bilingual is None:
+            report = write_book(source, book, translations, tmp, target_language, options)
+        else:
+            settings = BilingualOptions(headings=bilingual.headings, css=bilingual.css)
+            report = write_bilingual_epub(
+                source, book, translations, tmp, target_language, options, settings
+            )
         os.replace(tmp, out)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -119,6 +141,7 @@ async def export(
         translations,
         target,
         info.format_options,
+        config.output.bilingual if chosen == "bilingual-epub" else None,
     )
     invalid = list(written.invalid)
     counts = {status: 0 for status in TranslationStatus}

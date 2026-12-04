@@ -1,6 +1,7 @@
 <!--
 	Glossary table editor: add, remove and edit terms inline; import and export CSV
-	(`term,translation,note`). Imported terms replace existing ones with the same term.
+	(`term,translation,note`). Imported terms replace existing ones with the same term. Entries
+	the analysis proposed are marked, so they are easy to review.
 -->
 <script lang="ts">
 	import type { GlossaryEntry } from '#lib/api/types.ts';
@@ -20,7 +21,7 @@
 	let table = $state<HTMLTableElement>();
 
 	async function add() {
-		entries.push({ term: '', translation: '', note: '' });
+		entries.push({ term: '', translation: '', note: '', kind: null, source: 'user' });
 		await tick();
 		table?.querySelector<HTMLInputElement>(`#glossary-${entries.length - 1}-term`)?.focus();
 	}
@@ -124,6 +125,9 @@
 									aria-invalid={!!error}
 									aria-describedby={error ? `glossary-${index}-${column}-error` : undefined}
 								/>
+								{#if column === 'term' && entry.source === 'analyze'}
+									<span class="from-analysis">From the analysis{entry.kind ? ` · ${entry.kind}` : ''}</span>
+								{/if}
 								{#if error}
 									<p class="field-error" id="glossary-{index}-{column}-error">{error}</p>
 								{/if}
@@ -153,5 +157,12 @@
 
 	.actions {
 		width: 1%;
+	}
+
+	.from-analysis {
+		display: block;
+		margin-top: 0.2rem;
+		font-size: var(--step--1);
+		color: var(--accent);
 	}
 </style>

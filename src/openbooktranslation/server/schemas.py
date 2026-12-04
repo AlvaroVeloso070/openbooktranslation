@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal, cast
 
@@ -12,10 +13,14 @@ from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
 from openbooktranslation.pipeline.config import OutputFormat
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.qa import CheckName, Severity
 from openbooktranslation.storage.repository import (
     BlockRecord,
+    FindingRecord,
+    FindingSummary,
     JobRecord,
     JobStatus,
+    RevisionRecord,
     StatusCounts,
     TranslationStatus,
     UsageSummary,
@@ -156,6 +161,73 @@ class ProjectOut(ProjectSummaryOut):
     """The export formats valid for this book."""
     documents: list[DocumentOut]
     usage: UsageSummary
+    analyzed_at: datetime | None
+    """When the analyze stage last ran (``None``: never; a job then runs it first when
+    ``stages.analyze.enabled``)."""
+    findings: FindingSummary
+    """QA findings over the whole book."""
+
+
+# ---------------------------------------------------------------- quality (E07)
+
+
+class FindingOut(BaseModel):
+    id: int
+    block_id: str
+    document_idx: int
+    check: CheckName
+    severity: Severity
+    message: str
+    created_at: datetime
+
+    @classmethod
+    def of(cls, finding: FindingRecord) -> FindingOut:
+        return cls.model_validate(finding.model_dump())
+
+
+class RevisionOut(BaseModel):
+    """A correction the LLM review pass made to a block."""
+
+    old_text: str
+    new_text: str
+    job_id: int | None
+    engine: str | None
+    model: str | None
+    created_at: datetime
+
+    @classmethod
+    def of(cls, revision: RevisionRecord) -> RevisionOut:
+        return cls.model_validate(revision.model_dump(exclude={"id", "block_id"}))
+
+
+class FindingPage(BaseModel):
+    items: list[FindingOut]
+    total: int
+    """Findings matching the filters."""
+    offset: int
+    limit: int
+    summary: FindingSummary
+    """Counts of the document (or the whole book), whatever the check and severity filters."""
+
+
+class AnalyzeOut(BaseModel):
+    added: list[GlossaryEntry]
+    """Entries added to ``glossary.yaml`` (``source: analyze``)."""
+    proposed: int
+    """Terms the engine proposed (terms already in the glossary are not added again)."""
+    style_notes: str
+    """Saved as ``stages.analyze.style_notes`` when not empty."""
+    sampled_blocks: int
+    sampled_tokens: int
+
+
+class QAOut(BaseModel):
+    checked: int
+    """Translated blocks checked."""
+    findings: int
+    flagged: int
+    """Blocks with at least one finding."""
+    summary: FindingSummary
 
 
 class BlockOut(BaseModel):
@@ -175,9 +247,18 @@ class BlockOut(BaseModel):
     engine: str | None
     model: str | None
     updated_at: datetime | None
+    findings: list[FindingOut]
+    """The block's QA findings (E07)."""
+    revision: RevisionOut | None
+    """The latest correction of the LLM review pass, if any."""
 
     @classmethod
-    def of(cls, block: BlockRecord) -> BlockOut:
+    def of(
+        cls,
+        block: BlockRecord,
+        findings: Sequence[FindingRecord] = (),
+        revision: RevisionRecord | None = None,
+    ) -> BlockOut:
         return cls(
             id=block.id,
             document_idx=block.document_idx,
@@ -193,6 +274,8 @@ class BlockOut(BaseModel):
             engine=block.engine,
             model=block.model,
             updated_at=block.updated_at,
+            findings=[FindingOut.of(finding) for finding in findings],
+            revision=None if revision is None else RevisionOut.of(revision),
         )
 
 

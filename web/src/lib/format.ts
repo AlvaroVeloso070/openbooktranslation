@@ -26,6 +26,11 @@ export function statusTone(status: string): Tone {
 	return STATUS[status]?.[1] ?? 'neutral';
 }
 
+/** How an output format is named in the UI. */
+export function formatLabel(format: string): string {
+	return format === 'bilingual-epub' ? 'Bilingual EPUB' : format.toUpperCase();
+}
+
 export function formatNumber(value: number): string {
 	return new Intl.NumberFormat('en').format(value);
 }

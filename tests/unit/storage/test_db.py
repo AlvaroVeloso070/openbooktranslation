@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from openbooktranslation.qa import Finding
 from openbooktranslation.storage.db import (
     DatabaseTooNewError,
     MigrationError,
@@ -16,8 +17,18 @@ from openbooktranslation.storage.db import (
     open_db,
     schema_version,
 )
+from openbooktranslation.storage.repository import Repository
 
-EXPECTED_TABLES = {"project", "documents", "blocks", "translations", "jobs", "usage"}
+EXPECTED_TABLES = {
+    "project",
+    "documents",
+    "blocks",
+    "translations",
+    "jobs",
+    "usage",
+    "qa_findings",
+    "revisions",
+}
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:
@@ -182,3 +193,55 @@ def test_migration_0002_adds_the_source_checksum_to_a_version_1_database(tmp_pat
         columns = {row[1] for row in conn.execute("PRAGMA table_info(project)")}
         assert "source_sha256" in columns
         assert conn.execute("SELECT slug, source_sha256 FROM project").fetchone() == ("s", None)
+
+
+def _v1_project_database(path: Path) -> None:
+    """A project database as E02 wrote it (schema version 1), with one translated block."""
+    with closing(connect(path)) as conn:
+        migrate(conn, load_migrations()[:1])
+        conn.executescript(
+            """
+            INSERT INTO project (id, slug, title, authors, source_format, source_file,
+                original_filename, target_language, format_options, created_at, updated_at)
+            VALUES (1, 's', 't', '[]', 'md', 'source.md', 'a.md', 'de', '{}',
+                '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+            INSERT INTO documents (idx, href, title) VALUES (0, 'main-0000', 'One');
+            INSERT INTO blocks (id, document_idx, seq, locator, kind, source, spans, tokens)
+            VALUES ('0000-00000', 0, 0, 'l', 'paragraph', 'Hello there.', '[]', 3);
+            INSERT INTO translations (block_id, status, text)
+            VALUES ('0000-00000', 'done', 'Hallo.');
+            """
+        )
+        assert schema_version(conn) == 1
+
+
+async def test_migration_0003_adds_quality_tables_to_a_version_1_project(tmp_path: Path) -> None:
+    builtin = load_migrations()
+    assert builtin[2].name == "0003_quality.sql"
+    path = tmp_path / "p.sqlite"
+    _v1_project_database(path)
+
+    with closing(open_db(path)) as conn:
+        assert schema_version(conn) == latest_version() == 3
+        assert {"qa_findings", "revisions"} <= _tables(conn)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(project)")}
+        assert {"source_sha256", "analyzed_at"} <= columns
+
+    repo = Repository(path)
+    assert (await repo.project_info()).analyzed_at is None
+    finding = Finding(block_id="0000-00000", check="length_ratio", severity="warning", message="m")
+    await repo.replace_findings(["0000-00000"], [finding])
+    assert (await repo.finding_summary()).by_check == {"length_ratio": 1}
+    changes = {"0000-00000": ("Hallo.", "Hallo!")}
+    assert await repo.revise_translations(changes, "fake", None, None) == ["0000-00000"]
+    assert (await repo.get_block("0000-00000")).translation == "Hallo!"
+
+
+def test_qa_findings_severity_is_constrained(tmp_path: Path) -> None:
+    path = tmp_path / "p.sqlite"
+    _v1_project_database(path)
+    with closing(open_db(path)) as conn, pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            'INSERT INTO qa_findings (block_id, "check", severity, message, created_at)'
+            " VALUES ('0000-00000', 'x', 'fatal', 'm', 'now')"
+        )

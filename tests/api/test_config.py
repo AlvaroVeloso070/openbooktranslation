@@ -132,11 +132,11 @@ async def test_a_valid_glossary_put_persists(api: Api, tmp_path: Path) -> None:
     )
 
     assert response.status_code == 200
-    assert response.json() == {"entries": entries}
+    # Entries written by hand get the E07 defaults: no kind, source "user".
+    expected = {"entries": [entry | {"kind": None, "source": "user"} for entry in entries]}
+    assert response.json() == expected
     assert [entry.term for entry in project.load_glossary()] == ["Alpha", "Beta"]
-    assert (await api.client.get(f"/api/projects/{project.slug}/glossary")).json() == {
-        "entries": entries
-    }
+    assert (await api.client.get(f"/api/projects/{project.slug}/glossary")).json() == expected
 
 
 @pytest.mark.parametrize(

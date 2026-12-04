@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.ts';
-import type { BlockOut, InlineSpan, TranslationStatus } from '#lib/api/types.ts';
+import type { BlockOut, CheckFilter, FindingOut, InlineSpan, TranslationStatus } from '#lib/api/types.ts';
 import { toasts } from '#lib/stores/toasts.svelte.ts';
 import { project } from '#lib/testing/fixtures.ts';
 import ReviewScreen from './ReviewScreen.svelte';
@@ -10,7 +10,8 @@ import ReviewScreen from './ReviewScreen.svelte';
 const mocks = vi.hoisted(() => ({
 	blocks: vi.fn(),
 	editBlock: vi.fn(),
-	retranslate: vi.fn()
+	retranslate: vi.fn(),
+	findings: vi.fn()
 }));
 
 vi.mock('#lib/api/client.ts', async (original) => ({
@@ -43,6 +44,21 @@ function block(seq: number, overrides: Partial<BlockOut> = {}): BlockOut {
 		engine: 'fake',
 		model: 'm',
 		updated_at: '2026-12-04T10:00:00Z',
+		findings: [],
+		revision: null,
+		...overrides
+	};
+}
+
+function finding(blockId: string, overrides: Partial<FindingOut> = {}): FindingOut {
+	return {
+		id: 1,
+		block_id: blockId,
+		document_idx: 0,
+		check: 'glossary',
+		severity: 'warning',
+		message: "glossary: 'fox' should be translated as 'raposa'",
+		created_at: '2026-12-04T10:00:00Z',
 		...overrides
 	};
 }
@@ -54,9 +70,20 @@ function serve() {
 		async (
 			_slug: string,
 			_idx: number,
-			query: { status: TranslationStatus | null; offset: number; limit: number }
+			query: {
+				status: TranslationStatus | null;
+				check?: CheckFilter;
+				revised?: boolean;
+				offset: number;
+				limit: number;
+			}
 		) => {
-			const matching = stored.filter((b) => !query.status || b.status === query.status);
+			const matching = stored.filter(
+				(b) =>
+					(!query.status || b.status === query.status) &&
+					(!query.check || b.findings.some((f) => query.check === 'any' || f.check === query.check)) &&
+					(query.revised === undefined || (b.revision !== null) === query.revised)
+			);
 			return {
 				items: matching.slice(query.offset, query.offset + query.limit),
 				total: matching.length,
@@ -79,6 +106,13 @@ beforeEach(() => {
 	toasts.clear();
 	stored = [block(0), block(1), block(2, { status: 'failed', translation: null, error: 'refused' })];
 	serve();
+	mocks.findings.mockResolvedValue({
+		items: [],
+		total: 1,
+		offset: 0,
+		limit: 1,
+		summary: { total: 1, blocks: 1, by_check: { glossary: 1 }, by_severity: { warning: 1 } }
+	});
 });
 
 afterEach(() => vi.clearAllMocks());
@@ -122,6 +156,70 @@ describe('ReviewScreen', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Load more (3 left)' }));
 		await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(5));
 		expect(mocks.blocks).toHaveBeenLastCalledWith('three-fables', 0, { status: null, offset: 2, limit: 2 });
+	});
+
+	it('filters by QA finding and by review correction', async () => {
+		stored = [
+			block(0, { findings: [finding('0000-00000')] }),
+			block(1, {
+				revision: {
+					old_text: 'A ⟦1⟧raposa⟦/1⟧ corria 1.',
+					new_text: 'A ⟦1⟧raposa⟦/1⟧ correu 1.',
+					job_id: 1,
+					engine: 'fake',
+					model: 'm',
+					created_at: '2026-12-04T10:00:00Z'
+				}
+			}),
+			block(2)
+		];
+		setup();
+		await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+		expect(mocks.findings).toHaveBeenCalledWith('three-fables', { document: 0, limit: 1 }, { toast: false });
+		const select = screen.getByLabelText('Quality');
+		await waitFor(() =>
+			expect(within(select).getByRole('option', { name: 'Glossary (1)' })).toBeInTheDocument()
+		);
+
+		await fireEvent.change(select, { target: { value: 'glossary' } });
+		await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(2));
+		expect(mocks.blocks).toHaveBeenLastCalledWith('three-fables', 0, {
+			status: null,
+			check: 'glossary',
+			offset: 0,
+			limit: 200
+		});
+		expect(within(row(0)).getByText('QA 1')).toBeInTheDocument();
+		const findings = within(row(0)).getByRole('list', { name: 'Quality findings' });
+		expect(findings).toHaveTextContent("Glossary glossary: 'fox' should be translated as 'raposa'");
+
+		await fireEvent.change(select, { target: { value: 'revised' } });
+		await waitFor(() => expect(row(1)).toBeInTheDocument());
+		expect(screen.getAllByRole('row')).toHaveLength(2);
+		expect(mocks.blocks).toHaveBeenLastCalledWith('three-fables', 0, {
+			status: null,
+			revised: true,
+			offset: 0,
+			limit: 200
+		});
+		const diff = within(row(1)).getByLabelText('Changes made by the review');
+		expect(diff.querySelector('del')).toHaveTextContent('corria');
+		expect(diff.querySelector('ins')).toHaveTextContent('correu');
+		expect(within(row(1)).getByText('Corrected by the review')).toBeInTheDocument();
+
+		await fireEvent.change(select, { target: { value: 'untranslated' } });
+		await waitFor(() =>
+			expect(screen.getByText('No blocks in this chapter match these filters.')).toBeInTheDocument()
+		);
+	});
+
+	it('shows no counts when the findings cannot be loaded', async () => {
+		mocks.findings.mockRejectedValue(new Error('offline'));
+		setup();
+		await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4));
+		expect(
+			within(screen.getByLabelText('Quality')).getByRole('option', { name: 'Glossary' })
+		).toBeInTheDocument();
 	});
 
 	it('moves between blocks with j / k and Alt+arrows', async () => {

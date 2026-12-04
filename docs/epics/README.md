@@ -13,7 +13,7 @@ The implementation is split into epics. Each one is sized for one or a few focus
 | [E04](E04-pipeline-core-and-cli.md) | Pipeline core, jobs and CLI | E02, E03 | ✅ | Done |
 | [E05](E05-web-api.md) | Web API (FastAPI + SSE) | E04 | ✅ | Done |
 | [E06](E06-web-ui.md) | Web UI (SvelteKit + foliate-js) | E05 | ✅ | Done |
-| [E07](E07-quality-stages.md) | Quality stages: analyze, QA, review, bilingual | E04 (UI parts: E06) | | Not started |
+| [E07](E07-quality-stages.md) | Quality stages: analyze, QA, review, bilingual | E04 (UI parts: E06) | | Done |
 | [E08](E08-more-input-formats.md) | More input formats: PDF, DOCX | E01, E04 | | Not started |
 | [E09](E09-more-engines.md) | More engines: Codex CLI, Gemini CLI, Ollama | E03 | | Not started |
 | [E10](E10-packaging-and-release.md) | Packaging, release, user guide | E06 | ✅ (last) | Done |
