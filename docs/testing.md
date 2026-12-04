@@ -31,7 +31,7 @@ tests/
       minimal-epub3/          # unpacked sources; zipped by a fixture at test time
       minimal-epub2-ncx/
       inline-heavy/           # nested em/strong/a/sup, footnotes, br, img
-      gutenberg-short.epub    # one small public-domain book, checked in
+      public-domain-short/    # small public-domain book shaped like a Gutenberg EPUB (nav + NCX)
     text/                     # .txt and .md samples
   unit/                       # mirrors src/openbooktranslation/...
   integration/                # storage + pipeline + formats together
@@ -41,8 +41,8 @@ web/src/**/*.test.ts          # Vitest
 web/e2e/*.spec.ts             # Playwright
 ```
 
-- Build EPUB fixtures **programmatically** from small unpacked trees, so the inputs are readable and easy to change.
-- Keep binary fixtures to a minimum: one small Gutenberg book, with its license notice kept.
+- Build EPUB fixtures **programmatically** from small unpacked trees, so the inputs are readable and easy to change. `tests/helpers/books.py` (`build_epub`) zips a tree and can replace, add or remove entries to derive quirky variants (encrypted, zip-slip, HTML doctype, missing nav).
+- Keep binary fixtures to a minimum. A real Gutenberg EPUB (with its license notice kept) may be added later; for now `public-domain-short/` stands in for it.
 
 ## Markers
 
