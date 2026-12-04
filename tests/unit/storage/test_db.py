@@ -12,6 +12,7 @@ from openbooktranslation.storage.db import (
     connect,
     latest_version,
     load_migrations,
+    migrate,
     open_db,
     schema_version,
 )
@@ -162,3 +163,22 @@ def test_non_sql_files_are_ignored(tmp_path: Path) -> None:
         tmp_path / "migrations", {"0001_a.sql": "SELECT 1;", "README.md": "notes"}
     )
     assert [m.name for m in load_migrations(migrations)] == ["0001_a.sql"]
+
+
+def test_migration_0002_adds_the_source_checksum_to_a_version_1_database(tmp_path: Path) -> None:
+    builtin = load_migrations()
+    assert builtin[1].name == "0002_source_checksum.sql"
+    path = tmp_path / "p.sqlite"
+    with closing(connect(path)) as conn:
+        migrate(conn, builtin[:1])
+        conn.execute(
+            "INSERT INTO project (id, slug, title, authors, source_format, source_file,"
+            " original_filename, target_language, format_options, created_at, updated_at)"
+            " VALUES (1, 's', 't', '[]', 'md', 'source.md', 'a.md', 'de', '{}', 'x', 'x')"
+        )
+        assert schema_version(conn) == 1
+    with closing(open_db(path)) as conn:
+        assert schema_version(conn) == latest_version()
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(project)")}
+        assert "source_sha256" in columns
+        assert conn.execute("SELECT slug, source_sha256 FROM project").fetchone() == ("s", None)

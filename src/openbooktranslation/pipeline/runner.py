@@ -1,0 +1,136 @@
+"""Run the translate stage over a project's pending and failed blocks.
+
+The runner plans chunks once (from the blocks that are ``pending`` or ``failed`` when it
+starts), then feeds them to ``engine.concurrency`` workers. Between chunks it checks whether a
+stop (pause or cancel) was requested: in-flight chunks always finish, then it stops.
+
+:class:`RateLimited` and :class:`AuthRequired` stop the dispatch of new chunks; once the
+in-flight chunks are done, the first such error is raised for the job manager to pause the
+job. Any other unexpected error stops the run the same way and is re-raised.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any, Literal
+
+from openbooktranslation.engines.base import Engine
+from openbooktranslation.engines.errors import AuthRequired, RateLimited
+from openbooktranslation.pipeline.chunker import Chunk, make_chunks
+from openbooktranslation.pipeline.config import PipelineConfig
+from openbooktranslation.pipeline.events import EventType
+from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.pipeline.stages.translate import Emit, TranslateStage
+from openbooktranslation.storage.repository import BlockRecord, Repository, StatusCounts
+
+logger = logging.getLogger(__name__)
+
+RunOutcome = Literal["completed", "stopped"]
+
+
+def scoped_counts(
+    overall: StatusCounts, documents: Iterable[tuple[int, StatusCounts]], scope: set[int] | None
+) -> StatusCounts:
+    """``overall``, or the sum over the documents in ``scope``."""
+    if scope is None:
+        return overall
+    totals: dict[str, int] = {}
+    for idx, counts in documents:
+        if idx in scope:
+            for name in ("pending", "in_progress", "done", "failed", "edited"):
+                totals[name] = totals.get(name, 0) + getattr(counts, name)
+    return StatusCounts.model_validate(totals)
+
+
+async def progress_counts(repo: Repository, scope: set[int] | None) -> StatusCounts:
+    progress = await repo.progress()
+    return scoped_counts(
+        progress.overall, ((doc.idx, doc.counts) for doc in progress.documents), scope
+    )
+
+
+def progress_data(counts: StatusCounts) -> dict[str, int]:
+    """The payload of ``job.progress`` (and of the terminal events)."""
+    return {
+        "done": counts.done + counts.edited,
+        "failed": counts.failed,
+        "pending": counts.pending + counts.in_progress,
+        "total": counts.total,
+    }
+
+
+class PipelineRunner:
+    """One run of the translate stage for one job."""
+
+    def __init__(
+        self,
+        *,
+        repo: Repository,
+        engine: Engine,
+        config: PipelineConfig,
+        glossary: Sequence[GlossaryEntry],
+        job_id: int,
+        emit: Emit,
+        scope: Iterable[int] | None = None,
+        should_stop: Callable[[], bool] = lambda: False,
+    ) -> None:
+        self.repo = repo
+        self.config = config
+        self.scope = None if scope is None else set(scope)
+        self._emit = emit
+        self._should_stop = should_stop
+        self._stage = TranslateStage(
+            repo=repo,
+            engine=engine,
+            config=config,
+            glossary=glossary,
+            job_id=job_id,
+            emit=emit,
+        )
+        self._halt: BaseException | None = None
+        self.chunks_total = 0
+        self.chunks_done = 0
+
+    async def run(self) -> RunOutcome:
+        """Translate every pending or failed block in scope.
+
+        Returns ``completed`` when every planned chunk was processed (blocks may have
+        failed), ``stopped`` when a stop request ended the run early.
+        """
+        pending = await self.repo.pending_blocks(self.scope)
+        chunks = make_chunks(pending, self.config.stages.translate.chunk_tokens)
+        self.chunks_total = len(chunks)
+        logger.info("translating %d block(s) in %d chunk(s)", len(pending), len(chunks))
+        await self._progress()
+        queue: list[Chunk[BlockRecord]] = list(reversed(chunks))
+        workers = min(self.config.engine.concurrency, len(chunks))
+        async with asyncio.TaskGroup() as group:
+            for _ in range(workers):
+                group.create_task(self._worker(queue))
+        if self._halt is not None:
+            raise self._halt
+        return "completed" if self.chunks_done == self.chunks_total else "stopped"
+
+    async def _worker(self, queue: list[Chunk[BlockRecord]]) -> None:
+        while queue and self._halt is None and not self._should_stop():
+            chunk = queue.pop()
+            try:
+                await self._stage.run_chunk(chunk)
+            except (RateLimited, AuthRequired) as exc:
+                logger.info("pausing: %s", exc)
+                self._halt = self._halt or exc
+                return
+            except Exception as exc:
+                logger.exception("chunk %s..%s crashed", chunk.ids[0], chunk.ids[-1])
+                self._halt = self._halt or exc
+                return
+            self.chunks_done += 1
+            await self._progress()
+
+    async def _progress(self) -> None:
+        counts = await progress_counts(self.repo, self.scope)
+        data: dict[str, Any] = progress_data(counts)
+        event: EventType = "job.progress"
+        self._emit(event, data)

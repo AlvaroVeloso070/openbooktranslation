@@ -155,6 +155,34 @@ async def test_latency_is_cancellable() -> None:
         await task
 
 
+async def test_concurrency_bounds_parallel_calls() -> None:
+    gate = asyncio.Event()
+    active = 0
+    peak = 0
+
+    async def slow(_: float) -> None:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await gate.wait()
+        active -= 1
+
+    engine = FakeEngine(latency=1, sleep=slow, concurrency=2)
+    tasks = [asyncio.create_task(engine.translate(REQ)) for _ in range(5)]
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert peak == 2
+    gate.set()
+    results = await asyncio.gather(*tasks)
+    assert len(results) == 5
+    assert peak == 2
+
+
+def test_concurrency_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="concurrency"):
+        FakeEngine(concurrency=0)
+
+
 async def test_health_configurable() -> None:
     assert (await FakeEngine().health()).status is HealthStatus.OK
     down = EngineHealth(status=HealthStatus.AUTH_REQUIRED, hint="login")

@@ -11,11 +11,14 @@ from openbooktranslation.engines.base import BlockIn, TranslationRequest
 from openbooktranslation.engines.errors import InvalidOutput, InvalidOutputReason
 from openbooktranslation.engines.output import (
     check_placeholders,
+    check_spans,
     decode_json_output,
     parse_json_output,
     parse_translation_output,
+    spans_from_text,
     validate_translation_payload,
 )
+from openbooktranslation.placeholders import PlaceholderError
 
 REQUEST = TranslationRequest(
     system="sys",
@@ -145,14 +148,14 @@ class TestCheckPlaceholders:
     @pytest.mark.parametrize(
         ("source", "translation", "expected"),
         [
-            ("⟦1⟧a⟦/1⟧", "a", "missing ⟦/1⟧, ⟦1⟧"),
-            ("a", "⟦7/⟧a", "unexpected ⟦7/⟧"),
-            ("⟦1⟧a⟦/1⟧", "⟦1⟧a⟦/1⟧⟦1⟧b⟦/1⟧", "unexpected"),
-            ("⟦1⟧⟦2⟧a⟦/2⟧⟦/1⟧", "⟦1⟧⟦2⟧a⟦/1⟧⟦/2⟧", "improperly nested ⟦/1⟧"),
-            ("⟦1⟧a⟦/1⟧", "⟦/1⟧a⟦1⟧", "improperly nested ⟦/1⟧"),
-            ("⟦1⟧a⟦/1⟧", "⟦1⟧a⟦/1/⟧", "malformed placeholder"),
-            ("⟦1⟧a⟦/1⟧", "⟦1⟧a⟦/1⟧⟦", "malformed placeholder bracket"),
-            ("⟦1⟧a", "⟦1⟧b", "unclosed ⟦1⟧"),  # unbalanced source
+            ("⟦1⟧a⟦/1⟧", "a", "missing placeholder ⟦/1⟧; missing placeholder ⟦1⟧"),
+            ("a", "⟦7/⟧a", "unknown placeholder ⟦7/⟧"),
+            ("⟦1⟧a⟦/1⟧", "⟦1⟧a⟦/1⟧⟦1⟧b⟦/1⟧", "appears 2 times"),
+            ("⟦1⟧⟦2⟧a⟦/2⟧⟦/1⟧", "⟦1⟧⟦2⟧a⟦/1⟧⟦/2⟧", "⟦/1⟧ does not close the innermost"),
+            ("⟦1⟧a⟦/1⟧", "⟦/1⟧a⟦1⟧", "⟦/1⟧ does not close the innermost"),
+            ("⟦1⟧a⟦/1⟧", "⟦1⟧a⟦/1/⟧", "stray"),
+            ("⟦1⟧a⟦/1⟧", "⟦1⟧a⟦/1⟧⟦", "stray '⟦'"),
+            ("⟦1⟧a", "⟦1⟧b", "missing placeholder ⟦/1⟧"),  # unbalanced source
         ],
     )
     def test_invalid(self, source: str, translation: str, expected: str) -> None:
@@ -162,6 +165,21 @@ class TestCheckPlaceholders:
 
     def test_malformed_source_requires_no_placeholders(self) -> None:
         assert check_placeholders("⟦broken", "texto") is None
+
+    def test_escaped_brackets_are_not_placeholders(self) -> None:
+        # E01 escapes literal brackets by doubling them; they must survive as text.
+        assert check_placeholders("a ⟦⟦1⟧⟧ b", "x ⟦⟦1⟧⟧ y") is None
+        assert check_placeholders("a ⟦⟦1⟧⟧ b", "x ⟦1⟧ y") is not None
+
+    def test_check_spans_maps_placeholder_error_to_invalid_output(self) -> None:
+        spans = spans_from_text("⟦1⟧a⟦/1⟧ ⟦2/⟧")
+        check_spans("b1", "⟦2/⟧ ⟦1⟧x⟦/1⟧", spans)
+        with pytest.raises(InvalidOutput) as info:
+            check_spans("b1", "⟦1⟧x⟦/1⟧", spans)
+        assert info.value.reason is InvalidOutputReason.PLACEHOLDERS
+        assert "block b1" in info.value.details
+        assert "missing placeholder ⟦2/⟧" in info.value.details
+        assert isinstance(info.value.__cause__, PlaceholderError)
 
     @given(
         st.lists(st.integers(min_value=1, max_value=20), unique=True, max_size=5),

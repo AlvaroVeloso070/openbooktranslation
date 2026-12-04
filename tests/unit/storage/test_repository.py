@@ -260,3 +260,53 @@ async def test_failed_write_rolls_back(repo: Repository) -> None:
         # Job 999 does not exist: the foreign key rejects the update.
         await repo.mark_in_progress([SAMPLE_IDS[0]], 999)
     assert (await repo.get_translation(SAMPLE_IDS[0])).status is S.PENDING
+
+
+# ---------------------------------------------------------------- E04 helpers
+
+
+async def test_translated_before_returns_done_and_edited_of_the_same_document(
+    repo: Repository,
+) -> None:
+    job = await _job(repo)
+    a0, a1, a2, b0, b1, _b2 = SAMPLE_IDS
+    await repo.mark_in_progress([a0, a1, b0], job)
+    await repo.save_translations({a0: "Um", b0: "Dois"}, "fake", "m", job)
+    await repo.mark_failed([a1], "boom")
+    await repo.edit_translation(a2, "Beta editado")
+    await repo.edit_translation(b1, "Gama")
+
+    before_b2 = await repo.translated_before(1, 2, limit=5)
+    assert [(r.id, r.translation) for r in before_b2] == [(b0, "Dois"), (b1, "Gama")]
+    # Document 0: the failed block is skipped; reading order kept; the limit keeps the latest.
+    after_a2 = await repo.translated_before(0, 3, limit=5)
+    assert [r.id for r in after_a2] == [a0, a2]
+    assert [r.id for r in await repo.translated_before(0, 3, limit=1)] == [a2]
+    assert await repo.translated_before(0, 3, limit=0) == []
+    assert await repo.translated_before(0, 0, limit=3) == []
+
+
+async def test_translation_records_in_reading_order(repo: Repository) -> None:
+    await repo.edit_translation(SAMPLE_IDS[4], "x")
+    records = await repo.translation_records()
+    assert [r.block_id for r in records] == list(SAMPLE_IDS)
+    assert records[4].status is S.EDITED
+    assert records[4].text == "x"
+    assert {r.status for r in records[:4]} == {S.PENDING}
+
+
+async def test_interrupt_running_jobs(repo: Repository) -> None:
+    running = await _job(repo)
+    paused = await _job(repo)
+    await repo.update_job_status(paused, JobStatus.PAUSED, reason="user")
+    assert await repo.interrupt_running_jobs() == [running]
+    job = await repo.get_job(running)
+    assert job.status is JobStatus.INTERRUPTED
+    assert job.finished_at is not None
+    assert (await repo.get_job(paused)).status is JobStatus.PAUSED
+    assert await repo.interrupt_running_jobs() == []
+
+
+async def test_set_source_sha256(repo: Repository) -> None:
+    await repo.set_source_sha256("ab" * 32)
+    assert (await repo.project_info()).source_sha256 == "ab" * 32

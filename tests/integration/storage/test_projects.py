@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +15,11 @@ from openbooktranslation.formats import base as formats_base
 from openbooktranslation.formats.base import FormatOptions, SegmentOptions, read_book
 from openbooktranslation.formats.errors import InvalidBookError, UnsupportedBookError
 from openbooktranslation.model import Book
-from openbooktranslation.pipeline.config import PipelineConfig, UnknownPresetError
+from openbooktranslation.pipeline.config import (
+    PipelineConfig,
+    SegmentationConfig,
+    UnknownPresetError,
+)
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.storage.errors import ProjectNotFoundError
 from openbooktranslation.storage.paths import InvalidSlugError, ProjectPaths
@@ -76,8 +83,9 @@ async def test_import_epub_creates_a_complete_project(
 
     config = project.load_pipeline()
     assert (config.target_language, config.source_language) == ("pt-BR", "auto")
-    assert config.model_extra is not None
-    assert config.model_extra["engine"]["effort"] == "low"
+    assert config.engine.effort == "low"
+    assert config.output.format == "epub"
+    assert info.source_sha256 == hashlib.sha256(epub.read_bytes()).hexdigest()
     assert project.load_glossary() == []
     assert yaml.safe_load(paths.glossary.read_text(encoding="utf-8")) == []
 
@@ -95,6 +103,76 @@ async def test_format_options_are_stored_and_used(store: ProjectStore, epub: Pat
     assert await project.repo.book() == read_book(epub, options)
 
 
+async def test_preset_skip_selectors_apply_at_import(
+    store: ProjectStore, epub: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openbooktranslation.storage import project as project_module
+
+    real = project_module.load_preset
+
+    def with_selectors(name: str, **kwargs: str) -> PipelineConfig:
+        config = real(name, **kwargs)
+        return config.model_copy(
+            update={"segmentation": SegmentationConfig(skip_selectors=["p.moral"])}
+        )
+
+    monkeypatch.setattr(project_module, "load_preset", with_selectors)
+    project = await store.create_project(epub, "de")
+    info = await project.repo.project_info()
+    assert info.format_options.segmentation.skip_selectors == ("p.moral",)
+    options = FormatOptions(segmentation=SegmentOptions(skip_selectors=("p.moral",)))
+    assert await project.repo.book() == read_book(epub, options)
+
+
+@pytest.mark.parametrize(("name", "fmt"), [("plain.txt", "txt"), ("book.md", "md")])
+async def test_output_format_follows_a_text_source(
+    store: ProjectStore, name: str, fmt: str
+) -> None:
+    project = await store.create_project(TEXTS / name, "de")
+    assert project.load_pipeline().output.format == fmt
+
+
+async def test_find_by_source_matches_contents_and_target(
+    store: ProjectStore, epub: Path, tmp_path: Path
+) -> None:
+    german = await store.create_project(epub, "de")
+    await store.create_project(epub, "fr")
+    copy = tmp_path / "elsewhere" / "renamed.epub"
+    copy.parent.mkdir()
+    copy.write_bytes(epub.read_bytes())
+
+    matches = await store.find_by_source(copy, "de")
+    assert [m.info.slug for m in matches] == [german.slug]
+    assert await store.find_by_source(copy, "ja") == []
+    assert await store.find_by_source(TEXTS / "plain.txt", "de") == []
+
+
+async def test_find_by_source_backfills_projects_without_checksum(
+    store: ProjectStore, epub: Path
+) -> None:
+    project = await store.create_project(epub, "de")
+    with closing(sqlite3.connect(project.paths.db)) as conn:
+        conn.execute("UPDATE project SET source_sha256 = NULL")
+        conn.commit()
+    assert (await project.repo.project_info()).source_sha256 is None
+
+    matches = await store.find_by_source(epub, "de")
+    assert [m.info.slug for m in matches] == [project.slug]
+    info = await project.repo.project_info()
+    assert info.source_sha256 == hashlib.sha256(epub.read_bytes()).hexdigest()
+
+
+async def test_find_by_source_skips_projects_without_source_file(
+    store: ProjectStore, epub: Path
+) -> None:
+    project = await store.create_project(epub, "de")
+    with closing(sqlite3.connect(project.paths.db)) as conn:
+        conn.execute("UPDATE project SET source_sha256 = NULL")
+        conn.commit()
+    project.paths.source.unlink()
+    assert await store.find_by_source(epub, "de") == []
+
+
 async def test_import_with_quality_preset_and_overrides(store: ProjectStore, epub: Path) -> None:
     project = await store.create_project(
         epub, "fr", preset="quality", title="Fables", source_language="en-GB"
@@ -102,8 +180,7 @@ async def test_import_with_quality_preset_and_overrides(store: ProjectStore, epu
     assert project.slug == "fables"
     config = project.load_pipeline()
     assert config.source_language == "en-GB"
-    assert config.model_extra is not None
-    assert config.model_extra["engine"]["effort"] == "high"
+    assert config.engine.effort == "high"
     info = await project.repo.project_info()
     assert (info.title, info.source_language) == ("Fables", "en-GB")
 

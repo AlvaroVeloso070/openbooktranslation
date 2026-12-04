@@ -102,6 +102,8 @@ class ProjectInfo(BaseModel):
     target_language: str
     format_options: FormatOptions
     """The reader options used at import; export must use the same ones."""
+    source_sha256: str | None = None
+    """SHA-256 of the source file (hex); ``None`` for projects imported before E04."""
     created_at: datetime
     updated_at: datetime
 
@@ -264,6 +266,20 @@ def _block_record(row: Sequence[Any]) -> BlockRecord:
     )
 
 
+def _translation_record(row: Sequence[Any]) -> TranslationRecord:
+    return TranslationRecord(
+        block_id=row[0],
+        status=TranslationStatus(row[1]),
+        text=row[2],
+        engine=row[3],
+        model=row[4],
+        job_id=row[5],
+        attempts=row[6],
+        error=row[7],
+        updated_at=_parse_ts(row[8]),
+    )
+
+
 def _job_record(row: Sequence[Any]) -> JobRecord:
     return JobRecord(
         id=row[0],
@@ -321,6 +337,7 @@ def populate_project(
     target_language: str,
     format_options: FormatOptions,
     now: datetime,
+    source_sha256: str | None = None,
 ) -> None:
     """Fill a freshly migrated database with the project row, documents, blocks and ``pending``
     translations, in one transaction."""
@@ -330,8 +347,8 @@ def populate_project(
         conn.execute(
             "INSERT INTO project (id, slug, title, authors, source_format, source_file,"
             " original_filename, book_language, source_language, target_language,"
-            " format_options, created_at, updated_at)"
-            " VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " format_options, created_at, updated_at, source_sha256)"
+            " VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 slug,
                 title,
@@ -345,6 +362,7 @@ def populate_project(
                 format_options.model_dump_json(),
                 stamp,
                 stamp,
+                source_sha256,
             ),
         )
         conn.executemany(
@@ -416,7 +434,7 @@ class Repository:
             row = conn.execute(
                 "SELECT slug, title, authors, source_format, source_file, original_filename,"
                 " book_language, source_language, target_language, format_options,"
-                " created_at, updated_at FROM project WHERE id = 1"
+                " created_at, updated_at, source_sha256 FROM project WHERE id = 1"
             ).fetchone()
             if row is None:
                 raise StorageError(f"{self.path}: the project row is missing")
@@ -433,6 +451,7 @@ class Repository:
                 format_options=FormatOptions.model_validate_json(row[9]),
                 created_at=datetime.fromisoformat(row[10]),
                 updated_at=datetime.fromisoformat(row[11]),
+                source_sha256=row[12],
             )
 
         return await self._read(query)
@@ -447,6 +466,14 @@ class Repository:
                 " WHERE id = 1",
                 (source_language, target_language, stamp),
             )
+
+        await self._write(update)
+
+    async def set_source_sha256(self, digest: str) -> None:
+        """Record the SHA-256 of the source file (backfill for projects imported before E04)."""
+
+        def update(conn: sqlite3.Connection) -> None:
+            conn.execute("UPDATE project SET source_sha256 = ? WHERE id = 1", (digest,))
 
         await self._write(update)
 
@@ -543,6 +570,36 @@ class Repository:
 
         return await self._read(query)
 
+    async def translated_before(self, document_idx: int, seq: int, limit: int) -> list[BlockRecord]:
+        """The last ``limit`` ``done`` or ``edited`` blocks of a document before ``seq``, in
+        reading order (the continuity context of a chunk)."""
+        if limit <= 0:
+            return []
+        sql = (
+            f"SELECT {_BLOCK_COLUMNS}{_BLOCK_FROM} WHERE b.document_idx = ? AND b.seq < ?"
+            " AND t.status IN ('done', 'edited') AND t.text IS NOT NULL"
+            " ORDER BY b.seq DESC LIMIT ?"
+        )
+
+        def query(conn: sqlite3.Connection) -> list[BlockRecord]:
+            rows = conn.execute(sql, (document_idx, seq, limit)).fetchall()
+            return [_block_record(row) for row in reversed(rows)]
+
+        return await self._read(query)
+
+    async def translation_records(self) -> list[TranslationRecord]:
+        """The translation state of every block, in reading order."""
+
+        def query(conn: sqlite3.Connection) -> list[TranslationRecord]:
+            rows = conn.execute(
+                "SELECT t.block_id, t.status, t.text, t.engine, t.model, t.job_id, t.attempts,"
+                " t.error, t.updated_at FROM translations t JOIN blocks b ON b.id = t.block_id"
+                " ORDER BY b.document_idx, b.seq"
+            )
+            return [_translation_record(row) for row in rows]
+
+        return await self._read(query)
+
     async def get_translation(self, block_id: str) -> TranslationRecord:
         def query(conn: sqlite3.Connection) -> TranslationRecord:
             row = conn.execute(
@@ -552,17 +609,7 @@ class Repository:
             ).fetchone()
             if row is None:
                 raise UnknownBlockError([block_id])
-            return TranslationRecord(
-                block_id=row[0],
-                status=TranslationStatus(row[1]),
-                text=row[2],
-                engine=row[3],
-                model=row[4],
-                job_id=row[5],
-                attempts=row[6],
-                error=row[7],
-                updated_at=_parse_ts(row[8]),
-            )
+            return _translation_record(row)
 
         return await self._read(query)
 
@@ -757,6 +804,22 @@ class Repository:
             if cursor.rowcount == 0:
                 raise UnknownJobError(job_id)
             return self._get_job(conn, job_id)
+
+        return await self._write(update)
+
+    async def interrupt_running_jobs(self) -> list[int]:
+        """Mark every ``running`` job ``interrupted`` (crash recovery at startup); returns
+        their ids."""
+        stamp = _ts(self.clock())
+
+        def update(conn: sqlite3.Connection) -> list[int]:
+            ids = [row[0] for row in conn.execute("SELECT id FROM jobs WHERE status = 'running'")]
+            conn.execute(
+                "UPDATE jobs SET status = 'interrupted', reason = NULL, resume_after = NULL,"
+                " finished_at = ? WHERE status = 'running'",
+                (stamp,),
+            )
+            return ids
 
         return await self._write(update)
 

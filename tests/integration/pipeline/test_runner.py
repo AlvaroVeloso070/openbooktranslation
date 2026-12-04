@@ -1,0 +1,363 @@
+"""The translate stage and runner, driven through the job manager with fake engines."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from openbooktranslation.engines.base import TranslationRequest, TranslationResult
+from openbooktranslation.engines.errors import (
+    ContentRefused,
+    EngineError,
+    EngineUnavailable,
+    InvalidOutput,
+    InvalidOutputReason,
+)
+from openbooktranslation.engines.fake import FakeEngine
+from openbooktranslation.formats.base import read_book
+from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.pipeline.jobs import JobAlreadyRunning
+from openbooktranslation.pipeline.runner import PipelineRunner
+from openbooktranslation.pipeline.stages.rebuild import export
+from openbooktranslation.storage.project import Project
+from openbooktranslation.storage.repository import JobStatus, StatusCounts, TranslationStatus
+from tests.helpers.engines import HookEngine
+
+from .conftest import ManagerFactory, configure, drain
+
+S = TranslationStatus
+
+
+def invalid(details: str = "bad") -> InvalidOutput:
+    return InvalidOutput(InvalidOutputReason.NOT_JSON, details)
+
+
+async def run_job(make_manager: ManagerFactory, project: Project, engine: object, **kw: object):
+    manager = make_manager(engine, **kw)
+    with manager.bus.subscribe() as sub:
+        await manager.start(project)
+        record = await manager.wait(project)
+        events = drain(sub)
+    assert record is not None
+    return record, events
+
+
+# ---------------------------------------------------------------- happy path
+
+
+async def test_full_book_with_prefix_engine(
+    epub_project: Project, make_manager: ManagerFactory
+) -> None:
+    engine = HookEngine(prefix="[xx] ")
+    record, events = await run_job(make_manager, epub_project, engine)
+
+    assert record.status is JobStatus.COMPLETED
+    progress = await epub_project.repo.progress()
+    assert progress.overall == StatusCounts(done=25)
+    assert len(engine.log) > 6  # several chunks per document
+    original = await epub_project.repo.book()
+    assert sorted(engine.sent_ids()) == sorted(b.id for b in original.iter_blocks())
+
+    types = [e.type for e in events]
+    assert types[0] == "job.started"
+    assert types[-1] == "job.completed"
+    assert types.count("chunk.completed") == len(engine.log)
+    assert events[0].data["total"] == 25
+    assert events[-1].data == {"done": 25, "failed": 0, "pending": 0, "total": 25}
+    progress_done = [e.data["done"] for e in events if e.type == "job.progress"]
+    assert progress_done == sorted(progress_done)
+    assert progress_done[-1] == 25
+
+    usage = await epub_project.repo.usage_summary(record.id)
+    assert usage.calls == len(engine.log)
+    assert usage.input_tokens > 0
+
+    report = await export(epub_project)
+    assert report.translated == 25
+    assert report.path.name == f"{epub_project.slug}.pt-BR.epub"
+    exported = read_book(report.path)
+    source_blocks = {b.id: b.source for b in original.iter_blocks()}
+    assert {b.id: b.source for b in exported.iter_blocks()} == {
+        block_id: "[xx] " + source for block_id, source in source_blocks.items()
+    }
+
+
+async def test_requests_carry_prompt_glossary_context_and_settings(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    configure(md_project, chunk_tokens=8, style_prompt="Be terse.")
+    md_project.save_glossary(
+        [
+            GlossaryEntry(term="Beta", translation="Béta"),
+            GlossaryEntry(term="Delta", translation="Delta"),
+        ]
+    )
+    engine = HookEngine()
+    record, _ = await run_job(make_manager, md_project, engine)
+    assert record.status is JobStatus.COMPLETED
+
+    by_first_id = {req.blocks[0].id: req for req in engine.log}
+    beta = next(req for req in engine.log if any("Beta" in b.text for b in req.blocks))
+    assert "Be terse." in beta.system
+    assert "Beta → Béta" in beta.system
+    assert "Delta →" not in beta.system
+    assert beta.model == "claude-opus-5-5"
+    assert beta.effort == "low"
+    # Context: previous translated pairs of the same document only, at most 3.
+    first_of_doc1 = by_first_id["0001-00000"]
+    assert first_of_doc1.context == []
+    last = engine.log[-1]
+    assert 0 < len(last.context) <= 3
+    assert all(translation.startswith("[xx] ") for _, translation in last.context)
+    assert all(not source.startswith("Alpha") for source, _ in last.context)
+
+
+# ---------------------------------------------------------------- retries and fallbacks
+
+
+async def test_invalid_output_twice_then_success(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    blocks = await md_project.repo.blocks(0)
+    doc0 = [b.id for b in blocks]
+    good = {b.id: f"ok {b.source}" for b in blocks}
+    engine = FakeEngine("scripted", script=[invalid(), invalid(), good])
+    manager = make_manager(engine)
+    await manager.start(md_project, scope=[0])
+    record = await manager.wait(md_project)
+
+    assert record is not None
+    assert record.status is JobStatus.COMPLETED
+    assert len(engine.requests) == 3
+    for block_id in doc0:
+        translation = await md_project.repo.get_translation(block_id)
+        assert (translation.status, translation.text) == (S.DONE, good[block_id])
+        assert translation.attempts == 1  # one claim; retries happen within it
+    assert (await md_project.repo.progress()).documents[1].counts == StatusCounts(pending=3)
+
+
+async def test_persistent_invalid_output_splits_then_fails_then_retries_next_run(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    doc0 = [b.id for b in await md_project.repo.blocks(0)]
+    engine = FakeEngine("scripted", script=[invalid()] * 5)
+    manager = make_manager(engine)
+    with manager.bus.subscribe() as sub:
+        await manager.start(md_project, scope=[0])
+        record = await manager.wait(md_project)
+        events = drain(sub)
+
+    assert record is not None
+    assert record.status is JobStatus.COMPLETED
+    # 1 + max_retries (2) attempts on the whole chunk, then one attempt per half.
+    assert [[b.id for b in req.blocks] for req in engine.requests] == [
+        doc0,
+        doc0,
+        doc0,
+        doc0[:2],
+        doc0[2:],
+    ]
+    for block_id in doc0:
+        translation = await md_project.repo.get_translation(block_id)
+        assert translation.status is S.FAILED
+        assert translation.error is not None
+        assert "not_json" in translation.error
+    failed_events = [e for e in events if e.type == "chunk.failed"]
+    assert [e.data["block_ids"] for e in failed_events] == [doc0[:2], doc0[2:]]
+    assert failed_events[0].data["kind"] == "InvalidOutput"
+    assert events[-1].data["failed"] == 4
+
+    # The next run retries the failed blocks.
+    retry = HookEngine()
+    second = make_manager(retry)
+    await second.start(md_project, scope=[0])
+    await second.wait(md_project)
+    assert retry.sent_ids() == doc0
+    statuses = {(await md_project.repo.get_translation(i)).status for i in doc0}
+    assert statuses == {S.DONE}
+
+
+async def test_split_fallback_keeps_the_good_half(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    configure(md_project, max_retries=0)
+    blocks = await md_project.repo.blocks(0)
+    doc0 = [b.id for b in blocks]
+    first_half = {b.id: f"fine {b.source}" for b in blocks[:2]}
+    engine = FakeEngine("scripted", script=[invalid(), first_half, invalid()])
+    manager = make_manager(engine)
+    await manager.start(md_project, scope=[0])
+    await manager.wait(md_project)
+    statuses = [(await md_project.repo.get_translation(i)).status for i in doc0]
+    assert statuses == [S.DONE, S.DONE, S.FAILED, S.FAILED]
+
+
+async def test_single_block_chunk_fails_without_split(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    configure(md_project, max_retries=1, chunk_tokens=1)
+    engine = FakeEngine("scripted", script=[invalid(), invalid()])
+    manager = make_manager(engine)
+    await manager.start(md_project, scope=[1])
+    # Only the first chunk gets the scripted failures; the script then runs out (EngineError).
+    await manager.wait(md_project)
+    first = (await md_project.repo.blocks(1))[0].id
+    assert len([r for r in engine.requests if r.blocks[0].id == first]) == 2
+    assert (await md_project.repo.get_translation(first)).status is S.FAILED
+
+
+async def test_broken_placeholders_from_the_engine_are_rejected_before_saving(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    configure(md_project, chunk_tokens=1)  # one block per chunk
+    alpha = (await md_project.repo.blocks(0))[1]
+    assert alpha.source == "Alpha ⟦1⟧bold⟦/1⟧ word."
+    broken = TranslationResult(translations={alpha.id: "Alfa negrito palavra."})
+    fixed = TranslationResult(translations={alpha.id: "Alfa ⟦1⟧negrito⟦/1⟧ palavra."})
+
+    engine = FakeEngine("scripted", script=[{"0000-00000": "Um"}, broken, fixed])
+    manager = make_manager(engine)
+    await manager.start(md_project, scope=[0])
+    await manager.wait(md_project)
+    translation = await md_project.repo.get_translation(alpha.id)
+    assert (translation.status, translation.text) == (S.DONE, "Alfa ⟦1⟧negrito⟦/1⟧ palavra.")
+    assert [r.blocks[0].id for r in engine.requests[:3]] == ["0000-00000", alpha.id, alpha.id]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        EngineUnavailable("claude crashed"),
+        ContentRefused(category="cyber"),
+        EngineError("something else"),
+    ],
+)
+async def test_other_engine_errors_fail_the_chunk_and_the_job_goes_on(
+    md_project: Project, make_manager: ManagerFactory, error: EngineError
+) -> None:
+    async def hook(call: int, req: TranslationRequest) -> None:
+        if call == 1:
+            raise error
+
+    engine = HookEngine(hook)
+    record, events = await run_job(make_manager, md_project, engine)
+
+    assert record.status is JobStatus.COMPLETED
+    assert len(engine.log) == 2  # no retry for these errors
+    counts = (await md_project.repo.progress()).overall
+    assert counts == StatusCounts(failed=4, done=3)
+    failed = next(e for e in events if e.type == "chunk.failed")
+    assert failed.data["error"] == error.message
+    assert failed.data["kind"] == type(error).__name__
+    assert record.reason is None
+
+
+# ---------------------------------------------------------------- edited blocks
+
+
+async def test_edited_blocks_are_never_sent_or_overwritten(
+    epub_project: Project, make_manager: ManagerFactory
+) -> None:
+    repo = epub_project.repo
+    blocks = (await repo.book()).iter_blocks()
+    edited_before = [blocks[1].id, blocks[10].id]
+    for block_id in edited_before:
+        await repo.edit_translation(block_id, f"my edit of {block_id}")
+    pending = await repo.pending_blocks()
+    later_block = pending[-1].id  # its chunk comes last
+    manager_box: list[object] = []
+
+    async def hook(call: int, req: TranslationRequest) -> None:
+        if call == 1:
+            # The user edits a block of this in-flight chunk and a block of a later chunk.
+            await repo.edit_translation(req.blocks[0].id, "edited while in flight")
+            await repo.edit_translation(later_block, "edited before its chunk")
+            manager_box.append(req.blocks[0].id)
+
+    engine = HookEngine(hook)
+    record, _ = await run_job(make_manager, epub_project, engine)
+
+    assert record.status is JobStatus.COMPLETED
+    sent = engine.sent_ids()
+    assert not set(edited_before) & set(sent)
+    assert later_block not in sent
+    for block_id in edited_before:
+        translation = await repo.get_translation(block_id)
+        assert (translation.status, translation.text) == (S.EDITED, f"my edit of {block_id}")
+    in_flight = await repo.get_translation(str(manager_box[0]))
+    assert (in_flight.status, in_flight.text) == (S.EDITED, "edited while in flight")
+    later = await repo.get_translation(later_block)
+    assert (later.status, later.text) == (S.EDITED, "edited before its chunk")
+    assert (await repo.progress()).overall == StatusCounts(done=21, edited=4)
+
+
+async def test_a_chunk_whose_blocks_were_all_edited_is_skipped(md_project: Project) -> None:
+    repo = md_project.repo
+    config = md_project.load_pipeline()
+    job = await repo.create_job({})
+    engine = HookEngine()
+    runner = PipelineRunner(
+        repo=repo, engine=engine, config=config, glossary=[], job_id=job.id, emit=lambda *_: None
+    )
+    # Plan the chunks, then edit every block of document 0 before the runner claims them.
+    real_pending = repo.pending_blocks
+
+    async def pending_then_edit(scope: object = None) -> list:
+        blocks = await real_pending(scope)  # type: ignore[arg-type]
+        for block in blocks:
+            if block.document_idx == 0:
+                await repo.edit_translation(block.id, "mine")
+        return blocks
+
+    repo.pending_blocks = pending_then_edit  # type: ignore[method-assign]
+    assert await runner.run() == "completed"
+    assert all(not block_id.startswith("0000-") for block_id in engine.sent_ids())
+    assert (await repo.progress()).overall == StatusCounts(edited=4, done=3)
+
+
+# ---------------------------------------------------------------- concurrency
+
+
+async def test_concurrency_limits_in_flight_calls(
+    epub_project: Project, make_manager: ManagerFactory
+) -> None:
+    configure(epub_project, chunk_tokens=60, concurrency=2)
+    both_in_flight = asyncio.Event()
+
+    async def hook(call: int, req: TranslationRequest) -> None:
+        if engine.in_flight >= 2:
+            both_in_flight.set()
+        if call == 1:
+            await asyncio.wait_for(both_in_flight.wait(), 10)
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+    engine = HookEngine(hook)
+    manager = make_manager(engine)
+    await manager.start(epub_project)
+    with pytest.raises(JobAlreadyRunning):
+        await manager.start(epub_project)
+    with pytest.raises(JobAlreadyRunning):
+        await manager.resume(epub_project)
+    record = await manager.wait(epub_project)
+
+    assert record is not None
+    assert record.status is JobStatus.COMPLETED
+    assert engine.peak == 2
+    assert (await epub_project.repo.progress()).overall == StatusCounts(done=25)
+
+
+async def test_concurrency_one_is_sequential(
+    epub_project: Project, make_manager: ManagerFactory
+) -> None:
+    async def hook(call: int, req: TranslationRequest) -> None:
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+    engine = HookEngine(hook)
+    await run_job(make_manager, epub_project, engine)
+    assert engine.peak == 1
+    # Sequential: chunks are sent in reading order.
+    sent = engine.sent_ids()
+    assert sent == sorted(sent)

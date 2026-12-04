@@ -7,11 +7,36 @@ from typer.testing import CliRunner
 
 from openbooktranslation import cli
 from openbooktranslation.cli import NOT_IMPLEMENTED_MESSAGE, app
+from openbooktranslation.engines.base import EngineHealth, HealthStatus
+from openbooktranslation.engines.fake import FakeEngine
 
 runner = CliRunner()
 
-COMMANDS = ("version", "doctor", "translate", "projects", "serve")
-STUBS = ("translate", "projects", "serve")
+COMMANDS = ("version", "doctor", "translate", "projects", "export", "serve")
+STUBS = ("serve",)
+
+HEALTH = {
+    "claude-subscription": EngineHealth(
+        status=HealthStatus.AUTH_REQUIRED, message="not logged in", hint="run `claude`, then /login"
+    ),
+    "anthropic-api": EngineHealth(status=HealthStatus.ERROR, message="no credentials"),
+    "fake": EngineHealth.ok(),
+}
+
+
+@pytest.fixture(autouse=True)
+def fake_engines(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """``doctor`` must never probe a real engine in tests: every engine is a FakeEngine."""
+    created: list[str] = []
+
+    def create(engine_id: str, **_options: object) -> FakeEngine:
+        created.append(engine_id)
+        if engine_id == "broken":
+            raise RuntimeError("cannot build")
+        return FakeEngine(health=HEALTH.get(engine_id, EngineHealth.ok()))
+
+    monkeypatch.setattr(cli, "create_engine", create)
+    return created
 
 
 def _which_nothing(_name: str) -> str | None:
@@ -102,3 +127,46 @@ def test_doctor_reports_invalid_settings(data_dir: Path) -> None:
 
     assert result.exit_code == 1
     assert "Invalid settings file" in result.stderr
+
+
+def test_doctor_shows_the_health_of_every_engine(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, fake_engines: list[str]
+) -> None:
+    monkeypatch.setattr(cli.shutil, "which", _which_nothing)
+
+    result = runner.invoke(app, ["--data-dir", str(data_dir), "doctor"])
+
+    assert result.exit_code == 0
+    out = result.stdout
+    assert "Engines:" in out
+    assert "claude-subscription (Claude (your subscription)): auth_required: not logged in" in out
+    assert "hint: run `claude`, then /login" in out
+    assert "anthropic-api (Anthropic API): error: no credentials" in out
+    assert "hint: Run `ant auth login`" in out  # the registry's setup hint
+    assert "fake (Fake (testing)): ok" in out
+    assert fake_engines == ["claude-subscription", "anthropic-api", "fake"]
+    assert not (data_dir / "logs").exists()
+
+
+def test_doctor_checks_one_engine(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, fake_engines: list[str]
+) -> None:
+    monkeypatch.setattr(cli.shutil, "which", _which_nothing)
+    result = runner.invoke(app, ["--data-dir", str(data_dir), "doctor", "--engine", "fake"])
+    assert result.exit_code == 0
+    assert fake_engines == ["fake"]
+    bad = runner.invoke(app, ["--data-dir", str(data_dir), "doctor", "--engine", "nope"])
+    assert bad.exit_code == 2
+    assert "unknown engine 'nope'" in bad.stderr
+
+
+async def test_engine_check_errors_become_error_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert (await cli._check_engine("broken")).message == "RuntimeError: cannot build"
+
+    class Slow(FakeEngine):
+        async def health(self) -> EngineHealth:
+            raise TimeoutError
+
+    monkeypatch.setattr(cli, "create_engine", lambda engine_id: Slow())
+    health = await cli._check_engine("fake")
+    assert (health.status, health.message) == (HealthStatus.ERROR, "health check timed out")

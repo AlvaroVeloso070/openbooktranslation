@@ -69,9 +69,12 @@ class FakeEngine:
         latency: float = 0.0,
         sleep: SleepFn | None = None,
         health: EngineHealth | None = None,
+        concurrency: int | None = None,
     ) -> None:
         if latency < 0:
             raise ValueError("latency must be >= 0")
+        if concurrency is not None and concurrency < 1:
+            raise ValueError("concurrency must be >= 1")
         self.mode: FakeMode = mode
         self.prefix = prefix
         self.script: deque[ScriptItem] = deque(script)
@@ -79,6 +82,9 @@ class FakeEngine:
         self.latency = latency
         self._sleep: SleepFn = sleep or asyncio.sleep
         self._health = health or EngineHealth.ok()
+        self.concurrency = concurrency
+        """Like the real engines, an optional bound on parallel calls (``None``: unbounded)."""
+        self._semaphore = asyncio.Semaphore(concurrency) if concurrency is not None else None
         self.requests: list[TranslationRequest] = []
         """Every translate request received, in order (for assertions in tests)."""
         self.json_calls: list[tuple[str, str]] = []
@@ -90,6 +96,12 @@ class FakeEngine:
         return self._health
 
     async def translate(self, req: TranslationRequest) -> TranslationResult:
+        if self._semaphore is None:
+            return await self._translate(req)
+        async with self._semaphore:
+            return await self._translate(req)
+
+    async def _translate(self, req: TranslationRequest) -> TranslationResult:
         self.requests.append(req)
         await self._delay()
         if self.mode == "fail":

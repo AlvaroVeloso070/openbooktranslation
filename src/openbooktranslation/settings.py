@@ -1,4 +1,4 @@
-"""Application settings: data directory, logging level and server address.
+"""Application settings: data directory, logging level, server address and default engine.
 
 Resolution order for every field (highest first):
 
@@ -7,6 +7,9 @@ Resolution order for every field (highest first):
 3. ``settings.yaml`` in the data directory (optional; never holds ``data_dir`` itself)
 4. built-in defaults (``platformdirs.user_data_dir("openbooktranslation")``, ``INFO``,
    ``127.0.0.1``, port ``0`` = pick a free port)
+
+``default_engine`` comes from ``settings.yaml`` only: the engine of new projects when
+``obt translate`` gets no ``--engine`` (otherwise the preset's engine is used).
 """
 
 from __future__ import annotations
@@ -51,6 +54,8 @@ class FileSettings(BaseModel):
     log_level: LogLevel | None = None
     host: str | None = None
     port: int | None = Field(default=None, ge=0, le=65535)
+    default_engine: str | None = None
+    """Engine id for new projects (``claude-subscription``, ``anthropic-api``, ``fake``)."""
 
 
 class Settings(BaseModel):
@@ -62,6 +67,7 @@ class Settings(BaseModel):
     log_level: LogLevel = "INFO"
     host: str = DEFAULT_HOST
     port: int = Field(default=0, ge=0, le=65535)
+    default_engine: str | None = None
 
     @property
     def settings_file(self) -> Path:
@@ -119,7 +125,10 @@ def load_settings(
     resolved_dir = resolve_data_dir(data_dir, environ)
     file_settings = load_settings_file(resolved_dir / SETTINGS_FILENAME)
 
-    values: dict[str, Any] = {"data_dir": resolved_dir}
+    values: dict[str, Any] = {
+        "data_dir": resolved_dir,
+        "default_engine": file_settings.default_engine,
+    }
     candidates: dict[str, tuple[Any, str | None, Any]] = {
         "log_level": (log_level, environ.get(ENV_LOG_LEVEL), file_settings.log_level),
         "host": (host, environ.get(ENV_HOST), file_settings.host),

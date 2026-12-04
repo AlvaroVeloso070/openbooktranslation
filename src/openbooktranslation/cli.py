@@ -2,21 +2,64 @@
 
 from __future__ import annotations
 
+import asyncio
 import platform
 import shutil
 import sys
-from dataclasses import dataclass
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, NoReturn, cast
 
 import typer
+from pydantic import ValidationError
+from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
 
 from openbooktranslation import __version__
+from openbooktranslation.engines.base import EngineHealth, HealthStatus
+from openbooktranslation.engines.registry import create_engine, list_engines
+from openbooktranslation.formats.errors import BookError
+from openbooktranslation.logging import configure_logging
+from openbooktranslation.pipeline.config import (
+    ConfigError,
+    OutputFormat,
+    PipelineConfig,
+    UnknownPresetError,
+    format_validation_error,
+    is_language_tag,
+    valid_output_formats,
+)
+from openbooktranslation.pipeline.events import Event, EventBus, Subscription
+from openbooktranslation.pipeline.jobs import JobManager
+from openbooktranslation.pipeline.stages.rebuild import ExportError, ExportReport, export
 from openbooktranslation.settings import Settings, SettingsError, load_settings
+from openbooktranslation.storage.errors import ProjectNotFoundError
+from openbooktranslation.storage.paths import InvalidSlugError
+from openbooktranslation.storage.project import DEFAULT_PRESET, Project, ProjectStore
+from openbooktranslation.storage.repository import JobRecord, JobStatus
 
 NOT_IMPLEMENTED_MESSAGE = "not implemented yet (see docs/epics)"
 NOT_IMPLEMENTED_EXIT_CODE = 2
 CLAUDE_CLI = "claude"
+
+EXIT_FAILURE = 1
+EXIT_USAGE = 2
+EX_TEMPFAIL = 75
+"""``translate`` paused on a rate or usage limit: try again later (sysexits.h)."""
+EX_NOPERM = 77
+"""``translate`` paused because the engine needs the user to sign in (sysexits.h)."""
+EXIT_INTERRUPTED = 130
+HEALTH_TIMEOUT_SECONDS = 120.0
+OUTPUT_FORMAT_CHOICES = ("epub", "md", "txt")
 
 app = typer.Typer(
     name="obt",
@@ -25,9 +68,13 @@ app = typer.Typer(
     add_completion=False,
     pretty_exceptions_enable=False,
 )
+projects_app = typer.Typer(
+    help="List, show and delete projects.", no_args_is_help=True, add_completion=False
+)
+app.add_typer(projects_app, name="projects")
 
-# Stubs accept any arguments so that the planned usage (e.g. `obt translate book.epub --to pt-BR`)
-# reaches the "not implemented" message instead of a usage error.
+# Stubs accept any arguments so that the planned usage reaches the "not implemented" message
+# instead of a usage error.
 _STUB_CONTEXT = {"allow_extra_args": True, "ignore_unknown_options": True}
 
 
@@ -79,15 +126,58 @@ def _state(ctx: typer.Context) -> CliState:
     return ctx.ensure_object(CliState)
 
 
+def _fail(message: str, code: int = EXIT_FAILURE) -> NoReturn:
+    typer.echo(f"Error: {message}", err=True)
+    raise typer.Exit(code=code)
+
+
+def _run[T](coro: Coroutine[Any, Any, T]) -> T:
+    """Run a coroutine, turning the expected errors into clean messages and exit codes."""
+    try:
+        return asyncio.run(coro)
+    except ProjectNotFoundError as exc:
+        _fail(str(exc))
+    except InvalidSlugError as exc:
+        _fail(str(exc), EXIT_USAGE)
+    except (ConfigError, BookError, ExportError) as exc:
+        _fail(str(exc))
+
+
+# ---------------------------------------------------------------- version / doctor
+
+
 @app.command()
 def version() -> None:
     """Show the version."""
     typer.echo(f"obt {__version__}")
 
 
+async def _check_engine(engine_id: str) -> EngineHealth:
+    try:
+        engine = create_engine(engine_id)
+        return await asyncio.wait_for(engine.health(), HEALTH_TIMEOUT_SECONDS)
+    except TimeoutError:
+        return EngineHealth(status=HealthStatus.ERROR, message="health check timed out")
+    except Exception as exc:
+        return EngineHealth(status=HealthStatus.ERROR, message=f"{type(exc).__name__}: {exc}")
+
+
+async def _check_engines(engine_ids: list[str]) -> list[EngineHealth]:
+    return [await _check_engine(engine_id) for engine_id in engine_ids]
+
+
 @app.command()
-def doctor(ctx: typer.Context) -> None:
-    """Check the local environment (Python, data directory, engines)."""
+def doctor(
+    ctx: typer.Context,
+    engine: Annotated[
+        str | None,
+        typer.Option("--engine", help="Only check this engine.", show_default=False),
+    ] = None,
+) -> None:
+    """Check the local environment: Python, data directory and the health of every engine.
+
+    The claude-subscription check sends one tiny request with your plan.
+    """
     settings = _state(ctx).settings()
     claude_path = shutil.which(CLAUDE_CLI)
 
@@ -100,22 +190,429 @@ def doctor(ctx: typer.Context) -> None:
     else:
         typer.echo("claude CLI: not found on PATH (needed for the claude-subscription engine)")
 
+    infos = list_engines()
+    if engine is not None:
+        infos = [info for info in infos if info.id == engine]
+        if not infos:
+            known = ", ".join(info.id for info in list_engines())
+            _fail(f"unknown engine {engine!r}; known engines: {known}", EXIT_USAGE)
+    typer.echo("Engines:")
+    for info, health in zip(infos, asyncio.run(_check_engines([i.id for i in infos])), strict=True):
+        line = f"  {info.id} ({info.display_name}): {health.status.value}"
+        if health.message:
+            line += f": {health.message}"
+        typer.echo(line)
+        if health.status is not HealthStatus.OK:
+            typer.echo(f"    hint: {health.hint or info.setup_hint}")
+
+
+# ---------------------------------------------------------------- translate
+
+
+@dataclass
+class _TranslateRun:
+    """State shared between the async part of ``translate`` and its error handling."""
+
+    slug: str | None = None
+    lines: list[str] = field(default_factory=list[str])
+
+
+def _apply_overrides(
+    config: PipelineConfig, engine: str | None, model: str | None
+) -> PipelineConfig:
+    if engine is None and model is None:
+        return config
+    data = config.model_dump()
+    if engine is not None:
+        data["engine"]["id"] = engine
+    if model is not None:
+        data["engine"]["model"] = model
+    try:
+        return PipelineConfig.model_validate(data)
+    except ValidationError as exc:
+        _fail(f"invalid option:\n{format_validation_error(exc, PipelineConfig)}", EXIT_USAGE)
+
+
+async def _open_for_translate(
+    store: ProjectStore,
+    settings: Settings,
+    file: Path | None,
+    to: str | None,
+    preset: str | None,
+    resume: str | None,
+    engine: str | None,
+    err: Console,
+) -> tuple[Project, str | None]:
+    """The project to translate, and the engine override to apply to it."""
+    if resume is not None or file is None or to is None:
+        return await store.open_project(resume or ""), engine
+    matches = await store.find_by_source(file, to)
+    if matches:
+        project = await store.open_project(matches[0].info.slug)
+        err.print(f"Reusing project [bold]{project.slug}[/] (same book, same target language).")
+        if preset is not None:
+            err.print("Note: --preset only applies to new projects; edit pipeline.yaml instead.")
+        return project, engine
+    try:
+        project = await store.create_project(file, to, preset or DEFAULT_PRESET)
+    except UnknownPresetError as exc:
+        _fail(str(exc), EXIT_USAGE)
+    err.print(f"Created project [bold]{project.slug}[/] in {project.paths.root}")
+    return project, engine or settings.default_engine
+
+
+async def _follow(
+    subscription: Subscription,
+    job_task: asyncio.Future[JobRecord | None],
+    on_event: Callable[[Event], None],
+) -> None:
+    """Feed events to ``on_event`` until the job task ends, then drain the queue."""
+    while True:
+        getter = asyncio.ensure_future(subscription.get())
+        done, _ = await asyncio.wait({getter, job_task}, return_when=asyncio.FIRST_COMPLETED)
+        if getter in done:
+            on_event(getter.result())
+            continue
+        getter.cancel()
+        while (event := subscription.get_nowait()) is not None:
+            on_event(event)
+        return
+
+
+def _format_time(value: datetime) -> str:
+    return value.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+
+
+async def _translate(
+    run: _TranslateRun,
+    settings: Settings,
+    file: Path | None,
+    to: str | None,
+    engine: str | None,
+    model: str | None,
+    preset: str | None,
+    output_format: OutputFormat | None,
+    out: Path | None,
+    resume: str | None,
+) -> int:
+    err = Console(stderr=True, highlight=False, soft_wrap=True)
+    store = ProjectStore(settings.data_dir)
+    project, engine_override = await _open_for_translate(
+        store, settings, file, to, preset, resume, engine, err
+    )
+    run.slug = project.slug
+    config = project.load_pipeline()
+    updated = _apply_overrides(config, engine_override, model)
+    if updated != config:
+        await project.save_pipeline(updated)
+    info = await project.repo.project_info()
+    if output_format is not None and output_format not in valid_output_formats(info.source_format):
+        valid = ", ".join(valid_output_formats(info.source_format))
+        _fail(f"--format {output_format} is not valid for a {info.source_format} book ({valid})")
+
+    bus = EventBus()
+    manager = JobManager(bus)
+    with bus.subscribe(project=project.slug) as subscription:
+        job = await manager.resume(project)
+        err.print(
+            f"Job {job.id}: translating into {updated.target_language} with "
+            f"{updated.engine.id} ({updated.engine.model})"
+        )
+        job_task = asyncio.ensure_future(manager.wait(project))
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("{task.description}"),
+            BarColumn(),
+            MofNCompleteColumn(),
+            TextColumn("blocks"),
+            TimeElapsedColumn(),
+            console=err,
+        ) as progress:
+            bar = progress.add_task(project.slug, total=None)
+
+            def on_event(event: Event) -> None:
+                if "done" in event.data and "total" in event.data:
+                    progress.update(bar, completed=event.data["done"], total=event.data["total"])
+
+            await _follow(subscription, job_task, on_event)
+        record = await job_task
+    if record is None:  # pragma: no cover - a job was just started, so there is a row
+        _fail("the job disappeared")
+    return await _report_outcome(run, project, record, output_format, out)
+
+
+async def _report_outcome(
+    run: _TranslateRun,
+    project: Project,
+    record: JobRecord,
+    output_format: OutputFormat | None,
+    out: Path | None,
+) -> int:
+    resume_hint = f"obt translate --resume {project.slug}"
+    if record.status is JobStatus.COMPLETED:
+        report = await export(project, output_format, out)
+        run.lines.extend(_export_lines(report))
+        if report.failed:
+            run.lines.append(f"{report.failed} block(s) failed; retry them with: {resume_hint}")
+        return 0
+    if record.status is JobStatus.PAUSED and record.reason == "rate_limited":
+        when = (
+            f"after {_format_time(record.resume_after)}"
+            if record.resume_after is not None
+            else "later (the engine did not say when)"
+        )
+        run.lines.append(f"Paused: usage or rate limit reached. Resume {when} with: {resume_hint}")
+        return EX_TEMPFAIL
+    if record.status is JobStatus.PAUSED and record.reason == "auth_required":
+        run.lines.append(
+            "Paused: the engine needs you to sign in (for claude-subscription: run `claude`, "
+            f"then `/login`). Then continue with: {resume_hint}"
+        )
+        return EX_NOPERM
+    if record.status is JobStatus.PAUSED:
+        run.lines.append(f"Paused ({record.reason}). Continue with: {resume_hint}")
+        return EX_TEMPFAIL
+    run.lines.append(f"Job {record.id} {record.status.value}: {record.reason or 'no details'}")
+    return EXIT_FAILURE
+
+
+def _export_lines(report: ExportReport) -> list[str]:
+    lines = [
+        f"Wrote {report.path}",
+        f"  {report.translated}/{report.total} blocks translated"
+        f" ({report.edited} edited, {report.untranslated} untranslated, {report.failed} failed)",
+    ]
+    if report.invalid:
+        lines.append(
+            f"  {len(report.invalid)} translation(s) broke inline markup and kept the source: "
+            + ", ".join(report.invalid[:10])
+        )
+    return lines
+
+
+def _output_format(value: str | None) -> OutputFormat | None:
+    if value is None:
+        return None
+    if value not in OUTPUT_FORMAT_CHOICES:
+        _fail(f"--format must be one of {', '.join(OUTPUT_FORMAT_CHOICES)}", EXIT_USAGE)
+    return cast(OutputFormat, value)
+
+
+@app.command()
+def translate(
+    ctx: typer.Context,
+    file: Annotated[
+        Path | None,
+        typer.Argument(
+            help="The book to translate (.epub, .md, .txt).",
+            exists=True,
+            dir_okay=False,
+            show_default=False,
+        ),
+    ] = None,
+    to: Annotated[
+        str | None,
+        typer.Option("--to", help="Target language (BCP 47, e.g. pt-BR).", show_default=False),
+    ] = None,
+    engine: Annotated[
+        str | None,
+        typer.Option(
+            "--engine",
+            help="Engine id: claude-subscription, anthropic-api or fake.",
+            show_default=False,
+        ),
+    ] = None,
+    model: Annotated[
+        str | None, typer.Option("--model", help="Model id.", show_default=False)
+    ] = None,
+    preset: Annotated[
+        str | None,
+        typer.Option("--preset", help="fast or quality (new projects only).", show_default=False),
+    ] = None,
+    format: Annotated[
+        str | None,
+        typer.Option(
+            "--format", help="Output format: epub, md or txt (the source's).", show_default=False
+        ),
+    ] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="Output file (default: in the project folder).", dir_okay=False),
+    ] = None,
+    resume: Annotated[
+        str | None,
+        typer.Option(
+            "--resume", metavar="SLUG", help="Continue the project SLUG.", show_default=False
+        ),
+    ] = None,
+) -> None:
+    """Translate a book: import it (or reuse its project), translate every block, export.
+
+    Exits with 75 when a usage or rate limit pauses the job (continue later with --resume)
+    and 77 when the engine needs you to sign in.
+    """
+    if (file is None) == (resume is None):
+        _fail("give either FILE (with --to) or --resume SLUG", EXIT_USAGE)
+    if file is not None:
+        if to is None:
+            _fail("--to LANG is required with FILE", EXIT_USAGE)
+        if not is_language_tag(to):
+            _fail(f"--to: not a language tag: {to!r}", EXIT_USAGE)
+    output_format = _output_format(format)
+    settings = _state(ctx).settings()
+    configure_logging(settings.log_level, settings.data_dir)
+
+    run = _TranslateRun()
+    try:
+        code = _run(
+            _translate(run, settings, file, to, engine, model, preset, output_format, out, resume)
+        )
+    except KeyboardInterrupt:
+        typer.echo("Interrupted.", err=True)
+        if run.slug is not None:
+            typer.echo(f"Continue with: obt translate --resume {run.slug}", err=True)
+        raise typer.Exit(code=EXIT_INTERRUPTED) from None
+    for line in run.lines:
+        typer.echo(line)
+    if code:
+        raise typer.Exit(code=code)
+
+
+# ---------------------------------------------------------------- export
+
+
+@app.command("export")
+def export_command(
+    ctx: typer.Context,
+    slug: Annotated[str, typer.Argument(help="The project to export.")],
+    format: Annotated[
+        str | None,
+        typer.Option(
+            "--format", help="Output format: epub, md or txt (the source's).", show_default=False
+        ),
+    ] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="Output file (default: in the project folder).", dir_okay=False),
+    ] = None,
+) -> None:
+    """Write the translated book (untranslated blocks keep the source text)."""
+    output_format = _output_format(format)
+    settings = _state(ctx).settings()
+    configure_logging(settings.log_level, settings.data_dir)
+
+    async def run() -> ExportReport:
+        project = await ProjectStore(settings.data_dir).open_project(slug)
+        return await export(project, output_format, out)
+
+    for line in _export_lines(_run(run())):
+        typer.echo(line)
+
+
+# ---------------------------------------------------------------- projects
+
+
+@projects_app.command("list")
+def projects_list(ctx: typer.Context) -> None:
+    """List projects, most recently updated first."""
+    settings = _state(ctx).settings()
+    summaries = _run(ProjectStore(settings.data_dir).list_projects())
+    if not summaries:
+        typer.echo("No projects yet. Start one with: obt translate BOOK --to LANG")
+        return
+    rows = [("SLUG", "LANGUAGES", "DONE", "FAILED", "UPDATED", "TITLE")]
+    for summary in summaries:
+        info, counts = summary.info, summary.progress
+        rows.append(
+            (
+                info.slug,
+                f"{info.source_language or 'auto'} -> {info.target_language}",
+                f"{counts.done + counts.edited}/{counts.total}",
+                str(counts.failed),
+                info.updated_at.astimezone().strftime("%Y-%m-%d %H:%M"),
+                info.title,
+            )
+        )
+    widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]) - 1)]
+    for row in rows:
+        cells = [cell.ljust(width) for cell, width in zip(row[:-1], widths, strict=True)]
+        typer.echo("  ".join([*cells, row[-1]]))
+
+
+@projects_app.command("show")
+def projects_show(
+    ctx: typer.Context, slug: Annotated[str, typer.Argument(help="The project to show.")]
+) -> None:
+    """Show a project: metadata, progress per document, jobs and usage."""
+    settings = _state(ctx).settings()
+
+    async def gather() -> list[str]:
+        project = await ProjectStore(settings.data_dir).open_project(slug)
+        repo = project.repo
+        info = await repo.project_info()
+        config = project.load_pipeline()
+        progress = await repo.progress()
+        documents = {doc.idx: doc for doc in await repo.documents()}
+        jobs = await repo.jobs()
+        usage = await repo.usage_summary()
+        overall = progress.overall
+        lines = [
+            f"Slug:      {info.slug}",
+            f"Title:     {info.title}",
+            f"Authors:   {', '.join(info.authors) or '-'}",
+            f"Source:    {info.original_filename} ({info.source_format})",
+            f"Languages: {config.source_language} -> {config.target_language}",
+            f"Engine:    {config.engine.id} ({config.engine.model}, effort {config.engine.effort})",
+            f"Folder:    {project.paths.root}",
+            f"Progress:  {overall.done + overall.edited}/{overall.total} done"
+            f" ({overall.edited} edited, {overall.failed} failed,"
+            f" {overall.pending + overall.in_progress} pending)",
+            "Documents:",
+        ]
+        for doc in progress.documents:
+            counts = doc.counts
+            title = documents[doc.idx].title or documents[doc.idx].href
+            lines.append(
+                f"  {doc.idx:>4}  {counts.done + counts.edited:>5}/{counts.total:<5}"
+                f" {counts.failed:>3} failed  {title}"
+            )
+        lines.append("Jobs:" if jobs else "Jobs: none")
+        for job in jobs:
+            detail = f" ({job.reason})" if job.reason else ""
+            started = job.started_at.astimezone().strftime("%Y-%m-%d %H:%M")
+            lines.append(f"  #{job.id}  {job.status.value}{detail}  started {started}")
+        cost = "" if usage.cost_usd is None else f", reported cost ${usage.cost_usd:.4f}"
+        lines.append(
+            f"Usage:     {usage.calls} call(s), {usage.input_tokens} input /"
+            f" {usage.output_tokens} output tokens{cost}"
+        )
+        return lines
+
+    for line in _run(gather()):
+        typer.echo(line)
+
+
+@projects_app.command("delete")
+def projects_delete(
+    ctx: typer.Context,
+    slug: Annotated[str, typer.Argument(help="The project to delete.")],
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Delete a project folder and everything in it (translations included)."""
+    settings = _state(ctx).settings()
+    store = ProjectStore(settings.data_dir)
+    if not yes:
+        typer.confirm(f"Delete project {slug} and all its translations?", abort=True)
+    _run(store.delete_project(slug))
+    typer.echo(f"Deleted project {slug}.")
+
+
+# ---------------------------------------------------------------- stubs
+
 
 def _not_implemented() -> None:
     typer.echo(NOT_IMPLEMENTED_MESSAGE, err=True)
     raise typer.Exit(code=NOT_IMPLEMENTED_EXIT_CODE)
-
-
-@app.command(context_settings=_STUB_CONTEXT)
-def translate() -> None:
-    """Translate a book (planned: E04)."""
-    _not_implemented()
-
-
-@app.command(context_settings=_STUB_CONTEXT)
-def projects() -> None:
-    """List and manage projects (planned: E04)."""
-    _not_implemented()
 
 
 @app.command(context_settings=_STUB_CONTEXT)

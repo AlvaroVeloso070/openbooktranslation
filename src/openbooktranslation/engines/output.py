@@ -4,10 +4,11 @@ Every engine funnels the model's answer through :func:`parse_translation_output`
 or :func:`validate_translation_payload` (already-decoded JSON), so all engines reject the
 same things with the same :class:`~openbooktranslation.engines.errors.InvalidOutput` reasons.
 
-Placeholder validation here is a minimal, self-contained validator for the ``⟦n⟧…⟦/n⟧`` and
-``⟦n/⟧`` syntax (architecture §3). E01 owns ``openbooktranslation.placeholders``; once both
-exist, :func:`check_placeholders` should delegate to ``placeholders.validate`` (follow-up
-noted in the E03 epic file).
+Placeholder checks delegate to :func:`openbooktranslation.placeholders.validate` (E01). The
+engine only sees block texts, so the expected placeholders are read from the source text;
+the pipeline re-checks each translation against the block's stored spans before saving it
+(:func:`check_spans`), mapping :class:`~openbooktranslation.placeholders.PlaceholderError` to
+``InvalidOutput``.
 """
 
 from __future__ import annotations
@@ -15,79 +16,58 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from collections.abc import Sequence
 from typing import Any, cast
 
 from pydantic import BaseModel, ValidationError
 
+from openbooktranslation import placeholders
 from openbooktranslation.engines.base import TranslationRequest
 from openbooktranslation.engines.errors import InvalidOutput, InvalidOutputReason
+from openbooktranslation.model import InlineSpan
 
 _FENCE_RE = re.compile(r"```[ \t]*(?:json|JSON)?[ \t]*\r?\n(.*?)\r?\n?[ \t]*```", re.DOTALL)
-_PLACEHOLDER_RE = re.compile(r"⟦(/?)(\d+)(/?)⟧")
 _MAX_IDS_IN_MESSAGE = 10
-
-_Token = tuple[str, int]  # (kind, number); kind is "open", "close" or "void"
 
 
 # ---------------------------------------------------------------------------- placeholders
 
 
-def _tokenize(text: str) -> list[_Token] | str:
-    """Return the placeholder tokens of ``text``, or an error string if one is malformed."""
-    tokens: list[_Token] = []
-    for match in _PLACEHOLDER_RE.finditer(text):
-        leading_slash, number, trailing_slash = match.groups()
-        if leading_slash and trailing_slash:
-            return f"malformed placeholder {match.group(0)!r}"
-        kind = "close" if leading_slash else "void" if trailing_slash else "open"
-        tokens.append((kind, int(number)))
-    stripped = _PLACEHOLDER_RE.sub("", text)
-    if "⟦" in stripped or "⟧" in stripped:
-        return "malformed placeholder bracket"
-    return tokens
+def spans_from_text(source: str) -> list[InlineSpan]:
+    """The placeholders used in an encoded text, as minimal :class:`InlineSpan`s.
 
-
-def _render(token: _Token) -> str:
-    kind, number = token
-    return {"open": f"⟦{number}⟧", "close": f"⟦/{number}⟧", "void": f"⟦{number}/⟧"}[kind]
+    Only ``n`` and ``void`` matter to :func:`placeholders.validate`. Stray brackets in the
+    source are ignored (the source is ours; escaped brackets are not placeholders).
+    """
+    tokens, _ = placeholders.tokenize(source)
+    spans: dict[int, InlineSpan] = {}
+    for token in tokens:
+        if token.kind != "text" and token.n not in spans:
+            spans[token.n] = InlineSpan.model_construct(
+                n=token.n, tag="span", attrs={}, void=token.kind == "void", nsmap={}, raw=None
+            )
+    return list(spans.values())
 
 
 def check_placeholders(source: str, translation: str) -> str | None:
     """Check that ``translation`` keeps the placeholders of ``source``.
 
-    Checks the same placeholder multiset, proper nesting and no unknown numbers. Returns
-    ``None`` when valid, otherwise a human-readable reason.
+    Same placeholders (each exactly once), proper nesting, no unknown numbers, no stray
+    brackets. Returns ``None`` when valid, otherwise a human-readable reason.
     """
-    target_tokens = _tokenize(translation)
-    if isinstance(target_tokens, str):
-        return target_tokens
-    source_tokens = _tokenize(source)
-    if isinstance(source_tokens, str):
-        # The source is ours; if it is malformed, only demand an identical token sequence.
-        source_tokens = []
+    problems = placeholders.validate(translation, spans_from_text(source))
+    if not problems:
+        return None
+    return "; ".join(problem.message for problem in problems)
 
-    expected, actual = Counter(source_tokens), Counter(target_tokens)
-    if expected != actual:
-        missing = sorted(_render(t) for t in (expected - actual).elements())
-        unexpected = sorted(_render(t) for t in (actual - expected).elements())
-        parts: list[str] = []
-        if missing:
-            parts.append(f"missing {', '.join(missing)}")
-        if unexpected:
-            parts.append(f"unexpected {', '.join(unexpected)}")
-        return "; ".join(parts)
 
-    stack: list[int] = []
-    for kind, number in target_tokens:
-        if kind == "open":
-            stack.append(number)
-        elif kind == "close":
-            if not stack or stack[-1] != number:
-                return f"improperly nested {_render((kind, number))}"
-            stack.pop()
-    if stack:  # only possible when the source itself is unbalanced
-        return f"unclosed {_render(('open', stack[-1]))}"
-    return None
+def check_spans(block_id: str, translation: str, spans: Sequence[InlineSpan]) -> None:
+    """Check ``translation`` against a block's stored spans; raises :class:`InvalidOutput`
+    (``placeholders``) when :func:`placeholders.parse` rejects it."""
+    try:
+        placeholders.parse(translation, spans)
+    except placeholders.PlaceholderError as exc:
+        raise InvalidOutput(InvalidOutputReason.PLACEHOLDERS, f"block {block_id}: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------- JSON decoding

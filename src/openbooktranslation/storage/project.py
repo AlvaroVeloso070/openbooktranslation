@@ -8,6 +8,7 @@ is complete. On any failure the staging folder is removed, so no partial project
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import shutil
@@ -24,10 +25,13 @@ from pydantic import BaseModel, ConfigDict
 from openbooktranslation.formats.base import FormatOptions, detect_format, get_format, read_book
 from openbooktranslation.pipeline.config import (
     AUTO_LANGUAGE,
+    OutputConfig,
     PipelineConfig,
+    format_options_for,
     load_config,
     load_preset,
     save_config,
+    valid_output_formats,
 )
 from openbooktranslation.pipeline.glossary import GlossaryEntry, load_glossary, save_glossary
 from openbooktranslation.storage.db import MigrationError, connect, open_db
@@ -53,6 +57,16 @@ from openbooktranslation.storage.repository import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_PRESET = "fast"
+_HASH_CHUNK = 1024 * 1024
+
+
+def file_sha256(path: Path) -> str:
+    """Hex SHA-256 of a file's contents."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(_HASH_CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 class ProjectSummary(BaseModel):
@@ -128,6 +142,10 @@ class ProjectStore:
         translation ``pending``, and writes ``pipeline.yaml`` (from ``preset``, with the
         languages filled in) and an empty ``glossary.yaml``. ``title`` overrides the book's
         title (it also decides the slug). On failure nothing is left behind.
+
+        Without ``format_options``, the preset's ``segmentation.skip_selectors`` are applied.
+        The output format is set to the source's format when the preset's one cannot be
+        written for this source (e.g. ``epub`` for a Markdown file).
         """
         paths = await asyncio.to_thread(
             self._create,
@@ -136,7 +154,7 @@ class ProjectStore:
             preset,
             title,
             source_language,
-            format_options or FormatOptions(),
+            format_options,
         )
         return Project(paths, Repository(paths.db))
 
@@ -147,7 +165,7 @@ class ProjectStore:
         preset: str,
         title: str | None,
         source_language: str | None,
-        options: FormatOptions,
+        format_options: FormatOptions | None,
     ) -> ProjectPaths:
         # Validate the cheap things before touching the disk.
         config = load_preset(
@@ -159,6 +177,10 @@ class ProjectStore:
             raise FileNotFoundError(f"no such book file: {file}")
         format_id = detect_format(file)
         suffix = get_format(format_id).extensions[0]
+        valid = valid_output_formats(format_id)
+        if valid and config.output.format not in valid:
+            config = config.model_copy(update={"output": OutputConfig(format=valid[0])})
+        options = format_options or format_options_for(config)
 
         root = self.projects_dir
         root.mkdir(parents=True, exist_ok=True)
@@ -166,6 +188,7 @@ class ProjectStore:
         try:
             source = staging / f"{SOURCE_STEM}{suffix}"
             shutil.copyfile(file, source)
+            digest = file_sha256(source)
             book = read_book(source, options, format_id=format_id)
             display_title = (title or book.title).strip() or file.stem
 
@@ -187,6 +210,7 @@ class ProjectStore:
                     target_language=target_language,
                     format_options=options,
                     now=datetime.now(UTC),
+                    source_sha256=digest,
                 )
             slug = self._publish(staging, slug, candidates)
         except BaseException:
@@ -252,6 +276,31 @@ class ProjectStore:
             summaries.append(ProjectSummary(info=info, progress=progress.overall))
         summaries.sort(key=lambda s: s.info.updated_at, reverse=True)
         return summaries
+
+    async def find_by_source(self, file: Path, target_language: str) -> list[ProjectSummary]:
+        """Projects imported from a file with the same contents as ``file`` and translating
+        into ``target_language``, most recently updated first.
+
+        Projects imported before the checksum existed get it computed (and stored) here.
+        """
+        digest = await asyncio.to_thread(file_sha256, Path(file))
+        matches: list[ProjectSummary] = []
+        for summary in await self.list_projects():
+            info = summary.info
+            if info.target_language != target_language:
+                continue
+            stored = info.source_sha256
+            if stored is None:
+                project = await self.open_project(info.slug)
+                try:
+                    source = project.paths.source
+                except FileNotFoundError:
+                    continue
+                stored = await asyncio.to_thread(file_sha256, source)
+                await project.repo.set_source_sha256(stored)
+            if stored == digest:
+                matches.append(summary)
+        return matches
 
     async def delete_project(self, slug: str) -> None:
         """Delete a project folder and everything in it."""
