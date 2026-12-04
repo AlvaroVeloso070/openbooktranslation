@@ -19,10 +19,18 @@ import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
-import pytest
-from hypothesis import settings as hypothesis_settings
+# CLI output must be plain text whatever the runner's terminal is. GitHub Actions sets
+# GITHUB_ACTIONS, which makes Typer force a rich terminal and split words like "--data-dir"
+# with ANSI codes. Typer reads these at import time, so scrub them before anything imports it.
+for _name in ("FORCE_COLOR", "PY_COLORS", "TTY_COMPATIBLE", "TTY_INTERACTIVE"):
+    os.environ.pop(_name, None)
+os.environ["NO_COLOR"] = "1"
+os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
-from openbooktranslation.logging import shutdown_logging
+import pytest  # noqa: E402
+from hypothesis import settings as hypothesis_settings  # noqa: E402
+
+from openbooktranslation.logging import shutdown_logging  # noqa: E402
 
 pytest_plugins = ["pytester"]
 
