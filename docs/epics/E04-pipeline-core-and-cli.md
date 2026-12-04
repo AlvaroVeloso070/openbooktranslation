@@ -1,6 +1,6 @@
 # E04: Pipeline core, jobs and CLI
 
-**Status:** Not started · **Depends on:** E02, E03 · **MVP:** yes
+**Status:** Done · **Depends on:** E02, E03 · **MVP:** yes
 
 ## Goal
 
@@ -116,20 +116,20 @@ As a power user, I want everything available headless, so that I can script tran
 - `obt doctor`: shows the health of every engine.
 
 ## Required tests
-- [ ] **Config:** presets load; unknown key error; round-trip save and load; the JSON schema is exported.
-- [ ] **Chunker (unit):** budget respected; document boundaries; oversized block alone; determinism.
-- [ ] **Chunker (Hypothesis):** for random block sizes, every block appears in exactly one chunk, in order, and no chunk except a single oversized block exceeds the budget.
-- [ ] **Context:** previous pairs come from the same document only, including edited blocks and excluding failed ones.
-- [ ] **Prompt snapshots:** a glossary filtered to the chunk; the style prompt included; the placeholder rules present.
-- [ ] **Runner (FakeEngine `prefix`):** the full fixture book ends with every block done; the exported EPUB contains the prefixed text (reuses E01 checks).
-- [ ] **Retries:** a scripted `InvalidOutput` twice and then success → done; persistent invalid output → split-in-half fallback → then failed; failed blocks are retried on the next run.
-- [ ] **Rate limit:** a scripted `RateLimited(retry_after=60)` mid-book → the job is `paused` with `resume_after`; resume finishes **without resending completed blocks** (assert on the engine call log).
-- [ ] **Auth required:** pauses with `reason=auth_required`.
-- [ ] **Crash recovery:** simulate a crash by cancelling the task mid-chunk; restart the manager; stale `in_progress` rows → `pending`; finishing translates only the remainder.
-- [ ] **Edited blocks:** never sent to the engine and never overwritten.
-- [ ] **Concurrency:** with `concurrency=2`, at most 2 in-flight calls (instrumented fake); one job per project is enforced.
-- [ ] **EventBus:** event ordering; a slow subscriber drops only progress events; terminal events are always delivered.
-- [ ] **CLI (CliRunner, fake engine):** `translate` happy path producing an output file; exit code 75 on a rate-limit pause; `--resume`; `projects list/show/delete`; `export`; `doctor` lists the engines.
+- [x] **Config:** presets load; unknown key error; round-trip save and load; the JSON schema is exported.
+- [x] **Chunker (unit):** budget respected; document boundaries; oversized block alone; determinism.
+- [x] **Chunker (Hypothesis):** for random block sizes, every block appears in exactly one chunk, in order, and no chunk except a single oversized block exceeds the budget.
+- [x] **Context:** previous pairs come from the same document only, including edited blocks and excluding failed ones.
+- [x] **Prompt snapshots:** a glossary filtered to the chunk; the style prompt included; the placeholder rules present.
+- [x] **Runner (FakeEngine `prefix`):** the full fixture book ends with every block done; the exported EPUB contains the prefixed text (reuses E01 checks).
+- [x] **Retries:** a scripted `InvalidOutput` twice and then success → done; persistent invalid output → split-in-half fallback → then failed; failed blocks are retried on the next run.
+- [x] **Rate limit:** a scripted `RateLimited(retry_after=60)` mid-book → the job is `paused` with `resume_after`; resume finishes **without resending completed blocks** (assert on the engine call log).
+- [x] **Auth required:** pauses with `reason=auth_required`.
+- [x] **Crash recovery:** simulate a crash by cancelling the task mid-chunk; restart the manager; stale `in_progress` rows → `pending`; finishing translates only the remainder.
+- [x] **Edited blocks:** never sent to the engine and never overwritten.
+- [x] **Concurrency:** with `concurrency=2`, at most 2 in-flight calls (instrumented fake); one job per project is enforced.
+- [x] **EventBus:** event ordering; a slow subscriber drops only progress events; terminal events are always delivered.
+- [x] **CLI (CliRunner, fake engine):** `translate` happy path producing an output file; exit code 75 on a rate-limit pause; `--resume`; `projects list/show/delete`; `export`; `doctor` lists the engines.
 
 ## Deliverables
 
@@ -139,11 +139,41 @@ As a power user, I want everything available headless, so that I can script tran
 - `jinja2` and `rich` as dependencies
 
 ## Definition of Done
-- [ ] Global [Definition of Done](README.md#definition-of-done)
+- [x] Global [Definition of Done](README.md#definition-of-done)
 - [ ] Manual check recorded in *Notes*: translate a short public-domain story with `claude-subscription` (or `anthropic-api`) and open the result in an e-reader.
 
 ## Kick-off prompt
 > Implement epic E04 described in `docs/epics/E04-pipeline-core-and-cli.md`. Read `docs/architecture.md` §4–6 first. Build config → chunker → prompts → runner → job manager → export → CLI, testing each with FakeEngine (scripted mode for failures, fake clock for timing). The rate-limit, resume and crash-recovery tests are the most important ones in this epic.
 
 ## Notes / follow-ups
--
+
+- **Manual check (pending, for the developer).** The implementing session was not allowed to make real LLM calls, so the real-engine check is not done. To record it, run with a short public-domain book (the fixture works: `uv run python -c "from pathlib import Path; from tests.helpers.books import build_epub; build_epub('public-domain-short', Path('/tmp/fables.epub'))"`):
+  `uv run obt --data-dir /tmp/obt-manual translate /tmp/fables.epub --to pt-BR --engine claude-subscription`
+  then open `/tmp/obt-manual/projects/three-fables-of-aesop/output/three-fables-of-aesop.pt-BR.epub` in an e-reader and tick the DoD item above.
+- **Demonstrated with the fake engine:** `obt --data-dir <tmp> translate "Three Fables.epub" --to pt-BR --engine fake` imports the book (6 documents, 25 blocks), runs 6 chunks and writes `projects/three-fables-of-aesop/output/three-fables-of-aesop.pt-BR.epub` with every block prefixed `[pt-BR] ` (exit 0); running it again reuses the project.
+- **Where things live:** `pipeline/{config,chunker,runner,events,jobs}.py`, `pipeline/prompts/{__init__.py,translate.j2}`, `pipeline/stages/{translate,rebuild}.py`, `cli.py`. Tests: `tests/unit/pipeline/` (config, chunker incl. Hypothesis, prompts + snapshots, events), `tests/integration/pipeline/` (runner, jobs, export), `tests/integration/test_cli_pipeline.py`, `tests/unit/test_cli.py`; helper `tests/helpers/engines.py` (`HookEngine`).
+- **Follow-ups from earlier epics handled here:**
+  - E01/E03: `engines.output.check_placeholders` delegates to `placeholders.validate` (expected placeholders read from the source text; escaped `⟦⟦`/`⟧⟧` are now handled correctly). New `engines.output.check_spans()` re-checks every translation against the block's stored spans before it is saved, mapping `PlaceholderError` to `InvalidOutput(placeholders)`. The expected messages in `tests/unit/engines/test_output.py` changed to E01's wording (same cases, plus escaped brackets and `check_spans`); the engine contract suite is unchanged and green.
+  - E03: engines are built with `create_engine(id, concurrency=...)` (`jobs.default_engine_factory`); `FakeEngine` gained an optional `concurrency` (semaphore) so every engine accepts it. `ContentRefused` fails the chunk, no pause. Rendered system prompts stay under 64 KiB (glossary trimmed, `style_prompt` capped at 10 000 characters).
+  - E02: `PipelineConfig` extended in place (typed sections, `extra="forbid"`); `skip_selectors` go into `SegmentOptions` at import (`format_options_for`); export uses `ProjectInfo.format_options` and `Repository.book()`; recovery calls `reset_stale_in_progress()` and the new bulk `Repository.interrupt_running_jobs()`.
+  - E00: `translate` and `export` call `configure_logging`; `doctor` still creates nothing in the data dir. `FileSettings`/`Settings` gained `default_engine` (from `settings.yaml` only).
+- **Deviations / decisions taken in E04:**
+  - **"Creates or reuses a project":** migration `0002_source_checksum.sql` adds `project.source_sha256`, filled at import. `ProjectStore.find_by_source(file, target)` matches on contents + target language (renamed copies match); projects imported before 0002 get their checksum computed from the stored source and backfilled.
+  - **Output format** must be the source's format (the E01 writers rewrite a copy of the source): `epub`→`epub`, `md`→`md`, `txt`→`txt`. At import, a preset's `epub` is switched to the source's format for TXT/MD books. `bilingual-epub` is accepted by the config model but refused by export until E07.
+  - **Split fallback:** after `1 + max_retries` invalid answers, the chunk is split in half once and each half gets **one** attempt (keeps the cost bounded); single-block chunks are not split.
+  - **Job outcome:** a job whose chunks all ran is `completed` even with failed blocks (counts in `job.completed`); `failed` is reserved for unexpected errors (stored in `jobs.reason`). `obt translate` exits 0 in that case and prints how many blocks failed plus the `--resume` command.
+  - **Exit codes:** 75 on a rate-limit pause (as specified); **77** (`EX_NOPERM`) on an auth pause; 1 on a failed job; 2 on usage errors; 130 on Ctrl-C (prints the resume command).
+  - **Events:** droppable "progress" events are `job.progress`, `chunk.completed` and `chunk.failed`; all other events are never dropped (the queue grows past its bound for them). Every event has a bus-wide `seq`.
+  - **`jobs.config`** stores a `JobSpec` (`{pipeline, scope}`) instead of the bare pipeline config, so a resumed job keeps its scope. Resume uses the current `pipeline.yaml` (an engine or model fix applies).
+  - **Recovery** runs the first time a `JobManager` touches a project. Cancelling a job task outright (shutdown) cleans up nothing, so shutdown and crash share one recovery path.
+  - The `fake` engine built by the job manager runs in `prefix` mode with `"[<target>] "`, so CLI demos and the E06 e2e suite produce visibly changed output.
+  - `chunk_tokens` minimum is 1 (one-block chunks are legitimate), maximum 200 000.
+  - `save_config` keeps the leading comment block of an existing `pipeline.yaml`; other comments are not kept (a clean rewrite from the model).
+  - `obt doctor` calls `health()` on every engine (`--engine ID` limits it to one); the claude-subscription probe spends one tiny turn.
+  - Dependencies added: `jinja2` (BSD-3, + `markupsafe`) and `rich` (MIT; already present through typer, now explicit).
+- **Follow-ups for later epics:**
+  - E05: serve `pipeline_json_schema()` for the settings form; one `JobManager` + `EventBus` per server process; call `JobManager.shutdown()` on exit; map `JobAlreadyRunning` → 409 and `JobNotRunning` → 409/404; `ExportError` → 400. Auto-resume can be offered as a server option (`JobManager(auto_resume=True)`).
+  - E05/E06: two processes (e.g. `obt serve` and `obt translate --resume`) on the same project would each treat the other's running job as stale. Consider a per-project lock file before the server and CLI are used together.
+  - E06: `obt serve --engine fake` should rely on `default_engine_factory` (prefix mode) for visible e2e output.
+  - E07: add `bilingual-epub` to `valid_output_formats("epub")` and the rebuild stage; analyze/review prompt templates go next to `translate.j2`.
+  - Later: a `--skip-selector` option for `obt translate` (today `skip_selectors` only come from the preset at import); an `obt translate --wait` that sleeps until `resume_after` instead of exiting 75; re-wrapping/escaping review for Markdown output (brackets are backslash-escaped by the E01 writer).

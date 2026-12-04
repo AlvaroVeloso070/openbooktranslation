@@ -25,7 +25,8 @@
 
 ```
 tests/
-  conftest.py                 # tmp data dir, network guard, fake clock, factories
+  conftest.py                 # tmp data dir, network guard, factories
+  helpers/                    # books.py (build_epub), engines.py (HookEngine)
   fixtures/
     books/
       minimal-epub3/          # unpacked sources; zipped by a fixture at test time
@@ -42,6 +43,10 @@ web/e2e/*.spec.ts             # Playwright
 ```
 
 - Build EPUB fixtures **programmatically** from small unpacked trees, so the inputs are readable and easy to change. `tests/helpers/books.py` (`build_epub`) zips a tree and can replace, add or remove entries to derive quirky variants (encrypted, zip-slip, HTML doctype, missing nav).
+- **Pipeline tests** (`tests/integration/pipeline/`) drive the real `JobManager`, repository and formats with fake engines. `tests/helpers/engines.py` (`HookEngine`) is a `FakeEngine` in `prefix` mode that logs every request (including those that raised) and runs an async hook before answering: the hook raises `RateLimited`/`AuthRequired`/other errors on a given call, holds a call in flight on an `asyncio.Event` (crash and concurrency tests) or acts on the manager (pause, cancel). Assertions about "never resent" use that call log. `FakeEngine("scripted")` covers retry sequences. Timing goes through the manager's injectable `clock` and `sleep` (auto-resume is tested with a sleep that records the delay and returns at once).
+- **Crash recovery** is simulated by cancelling the job task mid-call (nothing is cleaned up, as in a real crash) and starting a fresh `JobManager` on the same project.
+- **Prompt snapshots** live in `tests/unit/pipeline/snapshots/`. After an intentional template change, regenerate them with `OBT_UPDATE_SNAPSHOTS=1 uv run pytest tests/unit/pipeline/test_prompts.py` and review the diff.
+- **CLI tests** use Typer's `CliRunner` with `--data-dir <tmp>`. `translate` runs the real fake engine (`--engine fake`), or a `HookEngine` by monkeypatching `cli.JobManager`. `doctor` tests replace `cli.create_engine`, so no real engine is ever probed.
 - Keep binary fixtures to a minimum. A real Gutenberg EPUB (with its license notice kept) may be added later; for now `public-domain-short/` stands in for it.
 
 ## Markers
