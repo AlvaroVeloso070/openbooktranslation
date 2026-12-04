@@ -56,6 +56,8 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: lint (prettier + eslint)
+        run: pnpm lint
       - name: svelte-check
         run: pnpm check
       - name: vitest
@@ -85,7 +87,7 @@ jobs:
             echo "epubcheck=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # Lands with E06: Playwright against `obt serve --engine fake`.
+  # Playwright against `obt serve --engine-override fake` (see web/playwright.config.ts).
   e2e:
     needs: [detect, python, web]
     if: needs.detect.outputs.e2e == 'true'
@@ -110,6 +112,13 @@ jobs:
       - run: pnpm -C web build
       - run: pnpm -C web exec playwright install --with-deps chromium
       - run: pnpm -C web test:e2e
+      - name: Upload Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: web/test-results/
+          retention-days: 7
 
   # Lands with the EPUB writer (E01): validates produced EPUBs with epubcheck.
   epubcheck:

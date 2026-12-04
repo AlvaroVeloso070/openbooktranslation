@@ -60,13 +60,14 @@ def content_security_policy(script_hashes: Iterable[str] = ()) -> str:
     """The CSP sent with every response.
 
     Book content is rendered by foliate-js in ``blob:`` frames, which inherit this policy, so
-    scripts inside a book never run.
+    scripts inside a book never run. foliate-js turns a book's stylesheets, images and fonts
+    into ``blob:`` URLs, so those sources allow ``blob:`` (stylesheets carry no script).
     """
     scripts = " ".join(["'self'", *script_hashes])
     directives = [
         "default-src 'self'",
         f"script-src {scripts}",
-        "style-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline' blob:",
         "img-src 'self' data: blob:",
         "font-src 'self' data: blob:",
         "media-src 'self' blob:",

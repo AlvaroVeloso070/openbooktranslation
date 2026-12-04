@@ -133,6 +133,20 @@ def test_inline_scripts_of_the_ui_are_allowed_by_hash(tmp_path: Path) -> None:
     assert inline_script_hashes(None) == []
 
 
+def test_the_csp_lets_the_book_preview_load_blob_resources_but_no_blob_scripts() -> None:
+    # foliate-js (Preview screen) loads a book's stylesheets, images and fonts as blob: URLs
+    # and renders its pages in blob: frames; a book's scripts must stay blocked.
+    directives = dict(
+        directive.split(" ", 1) for directive in content_security_policy().split("; ")
+    )
+
+    for name in ("style-src", "img-src", "font-src", "frame-src"):
+        assert "blob:" in directives[name].split(), name
+    assert "blob:" not in directives["script-src"]
+    assert "'unsafe-inline'" not in directives["script-src"]
+    assert directives["object-src"] == "'none'"
+
+
 def test_loopback_names() -> None:
     assert is_loopback("127.0.0.1")
     assert is_loopback("localhost")
