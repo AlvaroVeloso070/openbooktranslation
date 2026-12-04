@@ -78,7 +78,8 @@ select = [
 
 [tool.ruff.lint.per-file-ignores]
 # assert is the point of a test; subprocess use in tests is controlled.
-"tests/**" = ["S101", "S603", "S607"]
+# Async tests may block on small file checks (ASYNC240).
+"tests/**" = ["S101", "S603", "S607", "ASYNC240"]
 
 [tool.ruff.format]
 docstring-code-format = true
