@@ -54,6 +54,24 @@ def _anthropic_api(**options: Any) -> Engine:
     return AnthropicApiEngine(**options)
 
 
+def _codex_cli(**options: Any) -> Engine:
+    from openbooktranslation.engines.codex_cli import CodexCliEngine
+
+    return CodexCliEngine(**options)
+
+
+def _gemini_cli(**options: Any) -> Engine:
+    from openbooktranslation.engines.gemini_cli import GeminiCliEngine
+
+    return GeminiCliEngine(**options)
+
+
+def _ollama(**options: Any) -> Engine:
+    from openbooktranslation.engines.ollama import OllamaEngine
+
+    return OllamaEngine(**options)
+
+
 _ENGINES: dict[str, EngineInfo] = {
     info.id: info
     for info in (
@@ -88,6 +106,59 @@ _ENGINES: dict[str, EngineInfo] = {
                 subscription_based=False,
             ),
             factory=_anthropic_api,
+        ),
+        EngineInfo(
+            id="codex-cli",
+            display_name="OpenAI Codex CLI (your ChatGPT plan)",
+            subscription_based=True,
+            setup_hint=(
+                "Install the Codex CLI so that `codex` is on your PATH, then run `codex login` "
+                "and sign in with your ChatGPT account. Set the model to `default` to use the "
+                "Codex default. OpenBookTranslation never sees your credentials."
+            ),
+            capabilities=EngineCapabilities(
+                structured_output=True,
+                reports_usage=True,
+                supports_effort=True,
+                subscription_based=True,
+            ),
+            factory=_codex_cli,
+        ),
+        EngineInfo(
+            id="gemini-cli",
+            display_name="Gemini CLI",
+            subscription_based=False,
+            setup_hint=(
+                "Install the Gemini CLI so that `gemini` is on your PATH, and set GEMINI_API_KEY "
+                "(a paid Gemini API key) or sign in with a Gemini Code Assist Standard/Enterprise "
+                "license. Google AI Pro/Ultra sign-ins no longer work with the Gemini CLI. Set "
+                "the model to `auto` for the default. OpenBookTranslation never sees your "
+                "credentials."
+            ),
+            capabilities=EngineCapabilities(
+                structured_output=False,
+                reports_usage=True,
+                supports_effort=False,
+                subscription_based=False,
+            ),
+            factory=_gemini_cli,
+        ),
+        EngineInfo(
+            id="ollama",
+            display_name="Ollama (local models)",
+            subscription_based=False,
+            setup_hint=(
+                "Install and start Ollama, pull a model (e.g. `ollama pull gemma3`) and set the "
+                "engine's model to its name. Runs on your computer; set OLLAMA_HOST if Ollama "
+                "does not listen on http://127.0.0.1:11434."
+            ),
+            capabilities=EngineCapabilities(
+                structured_output=True,
+                reports_usage=True,
+                supports_effort=False,
+                subscription_based=False,
+            ),
+            factory=_ollama,
         ),
         EngineInfo(
             id="fake",

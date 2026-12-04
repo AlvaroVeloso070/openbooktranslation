@@ -24,6 +24,7 @@ dependencies = [
     "claude-agent-sdk>=0.2.189",
     "cssselect>=1.6.0",
     "fastapi>=0.165.1",
+    "httpx2>=2.18.0",
     "jinja2>=3.1.6",
     "lxml>=6.2.1",
     "markdown-it-py>=4.3.0",

@@ -1,0 +1,96 @@
+"""A mocked Ollama server: an ``httpx2.MockTransport`` answering ``/api/tags`` and
+``/api/chat``. No socket is ever opened (the default network guard stays on)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Callable
+from typing import Any
+
+import httpx2
+
+Answer = httpx2.Response | Callable[["OllamaMock", httpx2.Request], Any]
+
+
+def chat_response(
+    content: str,
+    *,
+    model: str = "gemma3:latest",
+    done_reason: str = "stop",
+    prompt_eval_count: int | None = 812,
+    eval_count: int | None = 143,
+) -> httpx2.Response:
+    body: dict[str, Any] = {
+        "model": model,
+        "created_at": "2026-12-04T12:00:00.000000Z",
+        "message": {"role": "assistant", "content": content},
+        "done": True,
+        "done_reason": done_reason,
+        "total_duration": 174560334,
+    }
+    if prompt_eval_count is not None:
+        body["prompt_eval_count"] = prompt_eval_count
+    if eval_count is not None:
+        body["eval_count"] = eval_count
+    return httpx2.Response(200, json=body)
+
+
+def tags_response(names: list[str]) -> httpx2.Response:
+    models = [
+        {
+            "name": name,
+            "model": name,
+            "modified_at": "2026-10-03T23:34:03.409490317-07:00",
+            "size": 9608350245,
+            "digest": "c6eb396dbd5992bbe3f5cdb947e8bbc0ee413d7c17e2beaae69f5d569cf982eb",
+            "details": {"format": "gguf", "family": "gemma3", "parameter_size": "8.0B"},
+        }
+        for name in names
+    ]
+    return httpx2.Response(200, json={"models": models})
+
+
+class OllamaMock:
+    """Routes requests by path; records them; can refuse connections or hang."""
+
+    def __init__(self, *, chat: Answer | None = None, tags: Answer | None = None) -> None:
+        self.answers: dict[str, Answer | None] = {"/api/chat": chat, "/api/tags": tags}
+        self.requests: list[httpx2.Request] = []
+        self.started = asyncio.Event()
+        self.active = 0
+        self.transport = httpx2.MockTransport(self._handle)
+
+    def bodies(self) -> list[dict[str, Any]]:
+        return [json.loads(request.content) for request in self.requests if request.content]
+
+    def idle(self) -> bool:
+        return self.active == 0
+
+    @staticmethod
+    def refused(_: OllamaMock, request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("[Errno 111] Connection refused", request=request)
+
+    @staticmethod
+    async def hang(mock: OllamaMock, _: httpx2.Request) -> httpx2.Response:
+        mock.started.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        self.active += 1
+        try:
+            answer = self.answers.get(request.url.path)
+            if answer is None:
+                return httpx2.Response(404, json={"error": f"no mock for {request.url.path}"})
+            if isinstance(answer, httpx2.Response):  # a fresh copy: responses are single-use
+                return httpx2.Response(
+                    answer.status_code, headers=answer.headers, content=answer.content
+                )
+            result = answer(self, request)
+            if asyncio.iscoroutine(result):
+                result = await result
+            return result
+        finally:
+            self.active -= 1

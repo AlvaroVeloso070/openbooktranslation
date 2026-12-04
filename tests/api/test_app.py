@@ -200,8 +200,16 @@ async def test_engines_are_listed_with_capabilities_and_hints(api: Api) -> None:
 
     assert response.status_code == 200
     engines = {engine["id"]: engine for engine in response.json()}
-    assert list(engines) == ["claude-subscription", "anthropic-api", "fake"]
+    assert list(engines) == [
+        "claude-subscription",
+        "anthropic-api",
+        "codex-cli",
+        "gemini-cli",
+        "ollama",
+        "fake",
+    ]
     assert engines["claude-subscription"]["subscription_based"] is True
+    assert engines["ollama"]["capabilities"]["structured_output"] is True
     assert "/login" in engines["claude-subscription"]["setup_hint"]
     assert engines["fake"]["capabilities"]["structured_output"] is True
 

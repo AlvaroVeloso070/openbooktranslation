@@ -11,9 +11,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import anthropic
+import httpx2
 
 from openbooktranslation.engines.anthropic_api import AnthropicApiEngine
 from openbooktranslation.engines.base import (
@@ -24,8 +25,11 @@ from openbooktranslation.engines.base import (
     TranslationRequest,
 )
 from openbooktranslation.engines.claude_subscription import ClaudeSubscriptionEngine
+from openbooktranslation.engines.codex_cli import CodexCliEngine
 from openbooktranslation.engines.errors import AuthRequired, EngineUnavailable, RateLimited
 from openbooktranslation.engines.fake import FakeEngine
+from openbooktranslation.engines.gemini_cli import GeminiCliEngine
+from openbooktranslation.engines.ollama import OllamaEngine
 from tests.engine_mocks import (
     FakeAnthropicClient,
     FakeQuery,
@@ -40,6 +44,15 @@ from tests.engine_mocks import (
     which_found,
     which_missing,
 )
+from tests.helpers.cli_events import (
+    CODEX_LOGGED_IN,
+    CODEX_NOT_LOGGED_IN,
+    GEMINI_AUTH_STDERR,
+    codex_success,
+    gemini_success,
+)
+from tests.helpers.ollama_mock import OllamaMock, chat_response, tags_response
+from tests.helpers.stub_cli import StubCli, recorded
 
 Scenario = Literal[
     "success",
@@ -208,4 +221,92 @@ class AnthropicApiFactory(EngineFactory):
         )
 
 
-FACTORIES: list[EngineFactory] = [FakeFactory(), ClaudeSubscriptionFactory(), AnthropicApiFactory()]
+def _stub_harness(stub: StubCli, engine: Engine) -> Harness:
+    # The stub leader is reaped by run_cli; `all_dead` checks it (and any recorded child).
+    return Harness(engine=engine, in_flight=stub.started, cleaned_up=stub.all_dead)
+
+
+class CodexCliFactory(EngineFactory):
+    id = "codex-cli"
+
+    def make(self, scenario: Scenario) -> Harness:
+        failed = {"exit": 1}
+        execs: dict[Scenario, dict[str, Any]] = {
+            "success": {"stdout": codex_success(translations_json(TRANSLATED))},
+            "rate_limited": {"stdout_file": recorded("codex/usage_limit.jsonl"), **failed},
+            "auth_required": {"stdout_file": recorded("codex/unauthorized.jsonl"), **failed},
+            "unavailable": {"stdout_file": recorded("codex/stream_disconnected.jsonl"), **failed},
+            "invalid_json": {"stdout": codex_success(NOT_JSON)},
+            "missing_id": {"stdout": codex_success(MISSING_ID)},
+            "broken_placeholder": {"stdout": codex_success(BROKEN_PLACEHOLDER)},
+            "hang": {"stdout": codex_success("")[:2], "hang": True},
+        }
+        stub = StubCli("codex")
+        login: dict[str, Any] = {"stdout": [CODEX_LOGGED_IN]}
+        if scenario == "health_auth_required":
+            login = {"stdout": [CODEX_NOT_LOGGED_IN], "exit": 1}
+        stub.set({"exec": execs.get(scenario, {}), "login": login})
+        which = (lambda _: None) if scenario == "health_not_installed" else stub.which
+        return _stub_harness(stub, CodexCliEngine(which=which))
+
+
+class GeminiCliFactory(EngineFactory):
+    id = "gemini-cli"
+
+    def make(self, scenario: Scenario) -> Harness:
+        failed = {"exit": 1}
+        auth = {"stderr": GEMINI_AUTH_STDERR, "exit": 41}
+        responses: dict[Scenario, dict[str, Any]] = {
+            "success": {"stdout": gemini_success(translations_json(TRANSLATED))},
+            "rate_limited": {"stdout_file": recorded("gemini/quota_exhausted.jsonl"), **failed},
+            "auth_required": auth,
+            "unavailable": {"stdout_file": recorded("gemini/overloaded.jsonl"), **failed},
+            "invalid_json": {"stdout": gemini_success(NOT_JSON)},
+            "missing_id": {"stdout": gemini_success(MISSING_ID)},
+            "broken_placeholder": {"stdout": gemini_success(BROKEN_PLACEHOLDER)},
+            "hang": {"stdout": gemini_success("")[:1], "hang": True},
+            "health_ok": {"stdout": gemini_success("OK")},
+            "health_auth_required": auth,
+        }
+        stub = StubCli("gemini").set(**responses.get(scenario, {}))
+        which = (lambda _: None) if scenario == "health_not_installed" else stub.which
+        return _stub_harness(stub, GeminiCliEngine(which=which))
+
+
+class OllamaFactory(EngineFactory):
+    id = "ollama"
+
+    def make(self, scenario: Scenario) -> Harness:
+        retry = {"retry-after": str(int(RETRY_AFTER))}
+        mocks: dict[Scenario, OllamaMock] = {
+            "success": OllamaMock(chat=chat_response(translations_json(TRANSLATED))),
+            "rate_limited": OllamaMock(
+                chat=httpx2.Response(429, json={"error": "too many requests"}, headers=retry)
+            ),
+            "auth_required": OllamaMock(chat=httpx2.Response(401, json={"error": "unauthorized"})),
+            "unavailable": OllamaMock(chat=OllamaMock.refused),
+            "invalid_json": OllamaMock(chat=chat_response(NOT_JSON)),
+            "missing_id": OllamaMock(chat=chat_response(MISSING_ID)),
+            "broken_placeholder": OllamaMock(chat=chat_response(BROKEN_PLACEHOLDER)),
+            "hang": OllamaMock(chat=OllamaMock.hang),
+            "health_ok": OllamaMock(tags=tags_response(["gemma3:latest"])),
+            "health_not_installed": OllamaMock(tags=OllamaMock.refused),
+            "health_auth_required": OllamaMock(
+                tags=httpx2.Response(401, json={"error": "unauthorized"})
+            ),
+        }
+        mock = mocks[scenario]
+        engine = OllamaEngine(
+            default_model="gemma3", transport=mock.transport, env={}, clock=lambda: NOW
+        )
+        return Harness(engine=engine, in_flight=mock.started.wait, cleaned_up=mock.idle)
+
+
+FACTORIES: list[EngineFactory] = [
+    FakeFactory(),
+    ClaudeSubscriptionFactory(),
+    AnthropicApiFactory(),
+    CodexCliFactory(),
+    GeminiCliFactory(),
+    OllamaFactory(),
+]

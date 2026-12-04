@@ -170,7 +170,8 @@ def doctor(
 ) -> None:
     """Check the local environment: Python, data directory and the health of every engine.
 
-    The claude-subscription check sends one tiny request with your plan.
+    The claude-subscription and gemini-cli checks send one tiny request; codex-cli only asks
+    `codex login status`; ollama lists the installed models.
     """
     settings = _state(ctx).settings()
     claude_path = shutil.which(CLAUDE_CLI)

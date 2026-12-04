@@ -37,7 +37,18 @@
 
 	let { project, dirty = $bindable(false), onsaved }: Props = $props();
 
-	const MODEL_SUGGESTIONS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
+	const CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
+	/** Model suggestions per engine id; `default`/`auto` keep the vendor tool's own default. */
+	const MODEL_SUGGESTIONS: Record<string, string[]> = {
+		'codex-cli': ['default'],
+		'gemini-cli': ['auto', 'pro', 'flash', 'flash-lite'],
+		ollama: []
+	};
+	/** What the engine's health check costs, by engine id. */
+	const CHECK_NOTES: Record<string, string> = {
+		'claude-subscription': 'Sends one tiny request with your plan.',
+		'gemini-cli': 'Sends one tiny request.'
+	};
 	const EFFORTS = [
 		{ value: 'low', label: 'Low (faster, cheaper)' },
 		{ value: 'medium', label: 'Medium' },
@@ -58,6 +69,7 @@
 	const engines = $derived<EngineOut[]>(app.engines);
 	const selectedEngine = $derived(engines.find((e) => e.id === config?.engine.id));
 	const supportsEffort = $derived(selectedEngine?.capabilities.supports_effort ?? true);
+	const modelSuggestions = $derived(MODEL_SUGGESTIONS[config?.engine.id ?? ''] ?? CLAUDE_MODELS);
 	const activePreset = $derived(config ? matchingPreset(config, presets, project.output_formats) : null);
 
 	$effect(() => {
@@ -229,7 +241,9 @@
 								? 'Uses your subscription'
 								: engine.id === 'fake'
 									? 'For testing'
-									: 'Pay per use'}
+									: engine.id === 'ollama'
+										? 'Runs on your computer'
+										: 'Pay per use'}
 						</span>
 						{#if result}
 							<span class="engine-health health-{result.status}">{HEALTH_TEXT[result.status]}</span>
@@ -259,8 +273,8 @@
 							>
 								Check {selectedEngine.display_name}
 							</Button>
-							{#if selectedEngine.subscription_based}
-								<span class="muted">Sends one tiny request with your plan.</span>
+							{#if CHECK_NOTES[selectedEngine.id]}
+								<span class="muted">{CHECK_NOTES[selectedEngine.id]}</span>
 							{/if}
 						{/if}
 						{#if health}
@@ -281,7 +295,7 @@
 							aria-invalid={invalid}
 						/>
 						<datalist id="model-options">
-							{#each MODEL_SUGGESTIONS as model (model)}<option value={model}></option>{/each}
+							{#each modelSuggestions as model (model)}<option value={model}></option>{/each}
 						</datalist>
 					{/snippet}
 				</Field>

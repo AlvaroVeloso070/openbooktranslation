@@ -39,7 +39,15 @@ These terms changed several times during 2026.
 - Tests enforce the "no credential access" rule; see [testing.md](../testing.md#the-engine-contract-suite).
 - The README carries a clear notice and links to the official terms.
 
+## Vendor notes (E09, checked 2026-12-04)
+
+- **OpenAI Codex CLI (`codex-cli`).** `codex exec` is OpenAI's documented non-interactive mode for scripts and automation, and it reuses the CLI's own saved sign-in (ChatGPT plan or API key). When signed in with ChatGPT, the ChatGPT Terms of Use apply and usage counts against the plan's Codex limits. We found no term that forbids a local tool from running the user's own, unmodified `codex` under their own sign-in; OpenAI's pricing page describes API keys as the option meant for shared automation such as CI, which this single-user local app is not. Sign-in state comes only from `codex login status` (its exit status); `~/.codex` is never opened.
+- **Gemini CLI (`gemini-cli`).** Headless mode (`-p`, `--output-format json|stream-json`) is documented for scripting. Since 18 June 2026 the Gemini CLI no longer serves Google AI Pro/Ultra or free personal sign-ins (Google moved them to the Antigravity CLI); paid Gemini API keys and Gemini Code Assist Standard/Enterprise licenses keep working. The engine ships for those users; the CLI resolves `GEMINI_API_KEY` or its own sign-in itself, and `~/.gemini` is never opened. The Antigravity CLI is not supported yet.
+- **Ollama (`ollama`).** A local server with a documented REST API and no credentials; the user runs it and pulls the models. Using a model is subject to that model's own license.
+- Each CLI engine runs its tool as a pure text task: an empty temporary directory, no tools or a read-only sandbox, no extensions or MCP servers, none of the user's memory or instruction files, and no telemetry where the tool lets us turn it off.
+
 ## Revisit when
 
 - Anthropic's terms for the Agent SDK or subscription use change
 - a vendor ships an official, documented way for local apps to use subscription access
+- OpenAI's or Google's terms for their CLIs change, or Google ships a headless mode for the Antigravity CLI

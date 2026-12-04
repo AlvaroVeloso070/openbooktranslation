@@ -14,6 +14,9 @@ The first release (MVP). Rename this section to `## [0.1.0] - YYYY-MM-DD` before
 - **Engines:**
   - `claude-subscription`: your own Claude plan, through the official Claude Agent SDK and your logged-in `claude` CLI. OpenBookTranslation never reads or stores credentials.
   - `anthropic-api`: an Anthropic API key, found by the official SDK (`ANTHROPIC_API_KEY` or `ant auth login`).
+  - `codex-cli`: your ChatGPT plan, through OpenAI's official Codex CLI (`codex exec`, read-only sandbox, no web search, none of your Codex settings). Sign in with `codex login`.
+  - `gemini-cli`: Gemini through Google's official Gemini CLI, headless and tool-less (a paid Gemini API key or a Code Assist Standard/Enterprise license; Google AI Pro/Ultra sign-ins no longer work with the Gemini CLI).
+  - `ollama`: local models served by Ollama (`OLLAMA_HOST`), with structured JSON output.
   - `fake`: for trying the interface and for tests.
 - **Pipeline:** `fast` and `quality` presets, editable as `pipeline.yaml` or in the interface; languages, model, effort, chunk size, context, style prompt and a glossary. Translations are checked for placeholders (inline formatting) and retried or split when the engine returns invalid output.
 - **Resumable jobs:** every block is tracked in a per-project SQLite database. A usage or rate limit pauses the job (with the reset time when the engine reports it); resume it later without resending finished work. Crashes and restarts are recovered.

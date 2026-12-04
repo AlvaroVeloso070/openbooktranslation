@@ -74,7 +74,7 @@ obt serve
 
 **Update.** `uvx openbooktranslation@latest serve` runs the newest release. With `uv tool install`, run `uv tool upgrade openbooktranslation`.
 
-**Check your setup** at any time with `obt doctor` (or `uvx openbooktranslation doctor`). It prints the version, your data folder, whether the `claude` CLI was found, and the health of every engine with a hint when something is missing. The Claude subscription check sends one tiny request with your plan; `obt doctor --engine anthropic-api` (or `--engine fake`) checks a single engine.
+**Check your setup** at any time with `obt doctor` (or `uvx openbooktranslation doctor`). It prints the version, your data folder, whether the `claude` CLI was found, and the health of every engine with a hint when something is missing. The Claude subscription and Gemini CLI checks send one tiny request; `obt doctor --engine anthropic-api` (or any other engine id: `codex-cli`, `gemini-cli`, `ollama`, `fake`) checks a single engine.
 
 ## 4. Choose an engine
 
@@ -104,6 +104,39 @@ Give the official Anthropic SDK your credentials in one of the ways it supports,
 - set the `ANTHROPIC_API_KEY` environment variable in the terminal you start the app from.
 
 The SDK finds the credentials by itself; OpenBookTranslation stores nothing. Then choose **Anthropic API** in **Configure**. Its **Check** button verifies the credentials and the model without spending tokens.
+
+### OpenAI Codex CLI (your ChatGPT plan)
+
+Uses your ChatGPT plan (or an OpenAI API key you gave the Codex CLI) through OpenAI's official Codex CLI.
+
+1. Install the Codex CLI (`npm install -g @openai/codex`; see [the Codex docs](https://developers.openai.com/codex/cli)) and make sure `codex` is on your `PATH`.
+2. In a terminal, run `codex login` and sign in **yourself**.
+3. In **Configure**, choose **OpenAI Codex CLI**. Set the model to `default` to use the model Codex picks, or to a model your sign-in can use. The **Check** button runs `codex login status`; it spends nothing.
+
+Each chunk is one non-interactive `codex exec` run in an empty temporary folder, with a read-only sandbox, no web search and none of your Codex settings, rules or `AGENTS.md` files. Usage counts against your plan's Codex limits; when they are reached, the translation pauses like with Claude.
+
+### Gemini CLI
+
+Uses Google's Gemini models through Google's official Gemini CLI.
+
+Since 18 June 2026 the Gemini CLI **no longer works with Google AI Pro/Ultra or free personal Google sign-ins** (Google moved those users to its Antigravity CLI, which OpenBookTranslation does not support yet). It still works with:
+
+- a **paid Gemini API key**: set `GEMINI_API_KEY` in the terminal you start `obt serve` from, or
+- a **Gemini Code Assist Standard or Enterprise** license: sign in once by running `gemini` yourself.
+
+Install it with `npm install -g @google/gemini-cli` (see [geminicli.com](https://geminicli.com)). In **Configure**, choose **Gemini CLI**; set the model to `auto` (the default), `pro`, `flash` or a full model name. The **Check** button sends one tiny request.
+
+Each chunk is one headless `gemini` run in an empty temporary folder, with no tools, extensions, MCP servers or `GEMINI.md` memory, and OpenBookTranslation's own instructions as the system prompt.
+
+### Ollama (local models)
+
+Translates with a model running on your own computer, through [Ollama](https://ollama.com). Nothing leaves your machine, and there is nothing to pay; the quality depends on the model you pick and the speed on your hardware.
+
+1. Install Ollama and start it (the app, or `ollama serve`).
+2. Download a model, for example `ollama pull gemma3`. Larger models translate better but need more memory.
+3. In **Configure**, choose **Ollama (local models)** and set the model to the model's name (`gemma3`, `qwen3:14b`, …). The **Check** button lists the models you have installed.
+
+OpenBookTranslation talks to `http://127.0.0.1:11434`; set `OLLAMA_HOST` (as for the `ollama` command) if your Ollama listens elsewhere. It asks for a 16k-token context window so that a chunk and its answer fit. Keep *Parallel requests* at 1 unless your Ollama is set up to serve several requests at once.
 
 ### Fake (for trying the interface)
 
@@ -218,6 +251,10 @@ Run `obt doctor`, or click **Check** in **Configure**. Each engine reports `ok`,
 | `claude CLI: not found on PATH` | Install Claude Code, then open a new terminal so `claude` is on your `PATH`, and restart `obt serve` |
 | Claude subscription: `auth_required` | Run `claude`, then `/login`, and sign in yourself. Then resume |
 | Anthropic API: `auth_required` | Run `ant auth login`, or set `ANTHROPIC_API_KEY`, in the terminal you start `obt serve` from; then restart it |
+| Codex CLI: `not_installed` / `auth_required` | Install the Codex CLI so `codex` is on your `PATH`; run `codex login` and sign in yourself |
+| Gemini CLI: `auth_required` | Set `GEMINI_API_KEY` (a paid key) before starting `obt serve`, or sign in with a Code Assist Standard/Enterprise license by running `gemini`. Google AI Pro/Ultra sign-ins no longer work with the Gemini CLI |
+| Ollama: `not_installed` | Start Ollama (the app, or `ollama serve`); set `OLLAMA_HOST` if it listens somewhere else |
+| Ollama: no model installed, or a model is missing | `ollama pull <model>`, then set that name as the engine's model |
 | `error` with a message | Usually a network problem or a vendor outage. Try again later |
 
 ### Usage limits and rate limits
@@ -228,7 +265,7 @@ When your plan's usage limit (or an API rate limit) is reached, the translation 
 - With the command line, `obt translate` exits with code `75` and prints the time; run `obt translate --resume <project>` then.
 - Nothing is lost while paused, and you can change settings (another engine, another model) before you resume.
 
-If the engine says you are signed out, the run pauses with **"the engine needs you to sign in"**. Sign in again yourself (`claude`, then `/login`), then click **Resume**.
+If the engine says you are signed out, the run pauses with **"the engine needs you to sign in"**. Sign in again yourself (`claude`, then `/login`; `codex login`; or a new `GEMINI_API_KEY`), then click **Resume**.
 
 ### Import errors
 
@@ -285,7 +322,8 @@ max_upload_mb: 400
 - The app runs only on your computer. Its server listens on `127.0.0.1`, so other devices on your network cannot reach it.
 - There is no telemetry and no analytics. The interface loads nothing from the internet.
 - The only data that leaves your computer is the text sent to the engine you choose, under that engine's own terms.
-- Your credentials stay with the vendor's tools (`claude`, `ant` or the `ANTHROPIC_API_KEY` variable); OpenBookTranslation never reads or stores them.
+- Your credentials stay with the vendor's tools (`claude`, `ant`, `codex`, `gemini`, or variables such as `ANTHROPIC_API_KEY` and `GEMINI_API_KEY`); OpenBookTranslation never reads or stores them.
+- With Ollama, the text stays on your computer (unless you point `OLLAMA_HOST` at another machine).
 
 ## 10. Please translate responsibly
 
@@ -299,6 +337,5 @@ Planned for later releases (see [the epics](epics/README.md)):
 
 - glossary and style analysis, quality checks, an LLM review pass and bilingual EPUB output
 - PDF and DOCX input
-- more engines: OpenAI Codex CLI, Gemini CLI and local models through Ollama
 
 Found a problem or have an idea? Open an issue on [GitHub](https://github.com/AlvaroVeloso070/openbooktranslation/issues).

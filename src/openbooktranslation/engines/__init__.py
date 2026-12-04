@@ -1,8 +1,9 @@
 """LLM engines: one protocol, pluggable backends (architecture §5, ADR 0002).
 
 Import vendor engines from their modules (``engines.claude_subscription``,
-``engines.anthropic_api``) or build them by id with :func:`create_engine`; this package
-itself does not import any vendor SDK.
+``engines.anthropic_api``, ``engines.codex_cli``, ``engines.gemini_cli``, ``engines.ollama``)
+or build them by id with :func:`create_engine`; this package itself does not import any
+vendor SDK.
 """
 
 from openbooktranslation.engines.base import (

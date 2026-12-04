@@ -16,6 +16,9 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
 - **Engines:**
   - your Claude subscription, through the Claude Agent SDK and your logged-in `claude` CLI
   - Anthropic API key
+  - your ChatGPT plan, through OpenAI's official Codex CLI (`codex exec`)
+  - Gemini, through Google's official Gemini CLI (a paid Gemini API key or a Code Assist Standard/Enterprise license)
+  - local models through Ollama
   - a fake engine for development and tests
 - **Resumable jobs.** Every segment is tracked in SQLite. When you hit a usage limit, the job pauses; resume it later without losing work.
 - **Web UI on localhost:**
@@ -29,7 +32,6 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
 ### Later
 - Glossary and style analysis, QA checks, an LLM review pass, bilingual output
 - PDF (via `docling`) and DOCX input
-- More engines: OpenAI Codex CLI, Gemini CLI, Ollama
 
 ---
 
@@ -44,10 +46,10 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
                                   │                         Engine adapter      │
                                   │   ┌───────────────┬────────┴──────────┐     │
                                   │   ▼               ▼                   ▼     │
-                                  │ claude CLI     Anthropic API     (future:   │
-                                  │ (your login)   (your key)        codex,     │
+                                  │ claude CLI     Anthropic API     codex CLI, │
+                                  │ (your login)   (your key)        gemini CLI,│
                                   │                                  gemini,    │
-                                  │ Project folder + SQLite          ollama)    │
+                                  │ Project folder + SQLite          ollama     │
                                   └─────────────────────────────────────────────┘
 ```
 

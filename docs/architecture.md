@@ -300,7 +300,7 @@ Presets are copied into the project's `pipeline.yaml` and edited there. `Pipelin
   - exit codes: `0` done (failed blocks are listed with a resume hint), `75` (`EX_TEMPFAIL`) paused on a usage/rate limit (the resume time is printed), `77` (`EX_NOPERM`) the engine needs a login, `1` job failed, `2` usage error, `130` interrupted.
   - `obt translate --resume SLUG` continues a project (its paused job, or a new job over the pending and failed blocks).
 - `obt projects list|show SLUG|delete SLUG [--yes]`, `obt export SLUG [--format] [--out]`.
-- `obt doctor [--engine ID]` runs `health()` on every engine (the `claude-subscription` probe sends one tiny request).
+- `obt doctor [--engine ID]` runs `health()` on every engine (the `claude-subscription` and `gemini-cli` probes send one tiny request; `codex-cli` runs `codex login status`; `ollama` lists the installed models).
 - The `fake` engine runs in `prefix` mode with `"[<target>] "` when built by the job manager, so demos show visibly changed text.
 
 ## 5. Engines
@@ -369,12 +369,38 @@ class Engine(Protocol):
   - `fail`: always fails with a given error
 - Used by tests, the e2e suite and UI development.
 
-### Later (E09)
-- `codex-cli` (`codex exec --json`)
-- `gemini-cli` (`gemini -p --output-format stream-json`)
-- `ollama` (local HTTP)
+### CLI engines: the subprocess helper (E09)
+- `engines/subprocess_cli.py`: `run_cli(args, *, stdin, timeout, cwd, env, on_line)` spawns the vendor tool with an argument list (never a shell), writes the prompt to stdin, streams stdout lines (JSONL), keeps the tail of stderr, and kills the whole process group (`start_new_session`) on timeout (`CliTimeout`) or cancellation. A missing executable raises `CliNotFound`. Both are `EngineUnavailable`. Without `cwd`, each run gets a fresh temporary directory.
+- A non-zero exit is returned (`CliResult.returncode`, `stderr`); each engine maps it, using its JSONL error events first.
+- Shared helpers: `json_events()` (JSON lines only) and `retry_after_from_text()` (`try again in 2 hours 5 minutes`, `retry in 30.5s`, `reset after 1h2m3s`, `"retryDelay": "34s"`).
+- **Models:** `pipeline.yaml` defaults to a Claude model id. `vendor_model()` (`engines/base.py`) makes the non-Claude engines treat a `claude-*` id, `default` or `auto` as "the tool's own default" (no `--model` flag; Ollama falls back to its `default_model` option, else fails the chunk with a hint).
 
-All follow the same rules: they invoke the vendor's own tool and never touch credentials.
+### `codex-cli` (E09)
+- Runs `codex exec --json --color never --sandbox read-only --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --cd <empty temp dir> -c web_search="disabled" -c history.persistence="none" -c project_doc_max_bytes=0 -c analytics.enabled=false -c check_for_update_on_startup=false [-c model_reasoning_effort=...] [--model M] [--output-schema <file>] -`.
+  - the prompt (our system prompt in `<instructions>`, then the user message) goes through stdin
+  - `translate` passes `TRANSLATION_OUTPUT_SCHEMA` as `--output-schema` (structured output); `complete_json` does not (OpenAI's strict schemas reject many pydantic schemas) and parses the answer instead
+- Events: the last `item.completed` with an `agent_message` item is the answer; `turn.completed.usage` gives `input_tokens` (minus `cached_input_tokens`, which become cache reads) and `output_tokens`; `turn.failed`/`error` carry failures. A completed turn with an answer wins over transient `error` events (reconnects).
+- **Error mapping:** usage-limit/429/quota text → `RateLimited` (`retry_after` from "try again in …"); 401, "log in again", token refresh failures → `AuthRequired` ("run `codex login`"); unknown CLI arguments → `EngineUnavailable` with an update hint; unsupported model → `EngineError`; 5xx, disconnects, crashes without events → `EngineUnavailable`.
+- `health()`: `codex` on `PATH`, then `codex login status` (exit 0 = signed in). Only the exit status is used; the CLI reads its own credentials, we never open `~/.codex`.
+- Concurrency semaphore (default 1); per-call timeout 900 s.
+
+### `gemini-cli` (E09)
+- Runs `gemini --output-format stream-json --approval-mode default --extensions none --allowed-mcp-server-names obt-no-mcp-servers [--model M] --prompt "Follow the instructions above."` with the user message on stdin (the CLI appends `--prompt` to it), in an empty temporary directory that holds:
+  - `system.md`, our system prompt, selected with `GEMINI_SYSTEM_MD` (a full replacement of the CLI's built-in system prompt)
+  - `.gemini/settings.json` (workspace settings, trusted for the run with `GEMINI_CLI_TRUST_WORKSPACE=true`): `tools.core: []` (no built-in tools) plus `tools.exclude` for shell/write/web tools, no `GEMINI.md` context files, skills off, usage statistics and telemetry off, checkpointing off
+  - `GEMINI_TELEMETRY_ENABLED=false`, `NO_COLOR=1` in the environment
+- Events: assistant `message` deltas are concatenated; `init.model` is the serving model; the final `result` event decides success and carries `stats` (`input` = fresh input tokens, `cached` = cache reads, `output_tokens`). `error` events are non-fatal.
+- **Error mapping:** 429/`RESOURCE_EXHAUSTED`/quota text → `RateLimited` (`retry_after` from "retry in 30s" / "reset after 1h2m3s"); exit status 41 or auth text (no auth method, 401/403, invalid key) → `AuthRequired`; unknown arguments → `EngineUnavailable` with an update hint; unknown model → `EngineError`; 5xx, overloaded, crashes without a `result` → `EngineUnavailable`.
+- `health()`: `gemini` on `PATH`, then a tiny probe (`--model flash-lite`).
+- Since 18 June 2026 the Gemini CLI only serves paid Gemini API keys and Gemini Code Assist Standard/Enterprise licenses (Google AI Pro/Ultra and free personal sign-ins moved to the Antigravity CLI), so the engine is not marked `subscription_based`.
+
+### `ollama` (E09)
+- HTTP to `OLLAMA_HOST` (same parsing as the `ollama` CLI: `host`, `host:port`, `:port` or a URL; default `http://127.0.0.1:11434`; `0.0.0.0` means this machine) with `httpx2.AsyncClient(trust_env=False)`, so local book text never goes through an environment proxy.
+- `POST /api/chat` with `stream: false`, the system and user messages, `format` = the JSON schema of the answer (structured outputs: `TRANSLATION_OUTPUT_SCHEMA`, or the `complete_json` model's schema) and `options.num_ctx` (default 16384; Ollama's own default is too small for a chunk with context). Usage from `prompt_eval_count` / `eval_count`.
+- **Error mapping:** connection errors and timeouts → `EngineUnavailable` (with the install/start hint); 404 (model not pulled) → `EngineError` with `ollama pull <model>`; 401/403 → `AuthRequired` (cloud models need `ollama signin`); 429 → `RateLimited` (`Retry-After`); 5xx → `EngineUnavailable`; `done_reason: "length"` → `InvalidOutput(truncated)`.
+- `health()`: `GET /api/tags`. Unreachable → `not_installed` with a hint; no models → `error` with `ollama pull <model>`; a configured `default_model` that is not installed → `error` with `ollama pull <model>`; otherwise `ok` listing the installed models.
+
+All CLI and local engines follow ADR 0002: they invoke the vendor's own tool or local server and never touch credentials. Contract-suite tests drive `codex-cli` and `gemini-cli` through stub executables and `ollama` through a mocked transport.
 
 ## 6. Storage
 

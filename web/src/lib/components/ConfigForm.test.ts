@@ -181,6 +181,49 @@ describe('ConfigForm', () => {
 		expect(screen.getByLabelText('Effort')).toBeDisabled();
 	});
 
+	it('adapts the engine label, check note and model suggestions to the engine', async () => {
+		const capabilities = {
+			structured_output: true,
+			reports_usage: true,
+			supports_effort: false,
+			subscription_based: false
+		};
+		app.engines = [
+			...app.engines,
+			{
+				id: 'gemini-cli',
+				display_name: 'Gemini CLI',
+				subscription_based: false,
+				setup_hint: 'x',
+				capabilities
+			},
+			{
+				id: 'ollama',
+				display_name: 'Ollama (local models)',
+				subscription_based: false,
+				setup_hint: 'y',
+				capabilities
+			}
+		];
+		const { container } = await setup();
+		const suggestions = () =>
+			[...container.querySelectorAll('#model-options option')].map((o) => o.getAttribute('value'));
+
+		expect(suggestions()).toContain('claude-opus-5-5');
+		expect(screen.getByText('Sends one tiny request with your plan.')).toBeInTheDocument();
+		expect(screen.getByRole('radio', { name: /Ollama \(local models\)/ })).toHaveAccessibleName(
+			/Runs on your computer/
+		);
+
+		await fireEvent.click(screen.getByRole('radio', { name: /Gemini CLI/ }));
+		expect(suggestions()).toEqual(['auto', 'pro', 'flash', 'flash-lite']);
+		expect(screen.getByText('Sends one tiny request.')).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByRole('radio', { name: /Ollama/ }));
+		expect(suggestions()).toEqual([]);
+		expect(screen.queryByText(/Sends one tiny request/)).not.toBeInTheDocument();
+	});
+
 	it('imports a glossary CSV and exports one that round-trips', async () => {
 		await setup();
 		const csv = 'term,translation,note\nHare,Lebre,animal\nFox,Raposa velha,\n';

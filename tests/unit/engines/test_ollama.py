@@ -1,0 +1,344 @@
+"""``ollama``: request shape, response parsing, error mapping and health, against a mocked
+transport (no socket is opened)."""
+
+from __future__ import annotations
+
+import json
+
+import httpx2
+import pytest
+from pydantic import BaseModel
+
+from openbooktranslation.engines.base import (
+    TRANSLATION_OUTPUT_SCHEMA,
+    BlockIn,
+    HealthStatus,
+    TranslationRequest,
+    Usage,
+)
+from openbooktranslation.engines.errors import (
+    AuthRequired,
+    EngineError,
+    EngineUnavailable,
+    InvalidOutput,
+    InvalidOutputReason,
+    RateLimited,
+)
+from openbooktranslation.engines.ollama import (
+    AUTH_HINT,
+    DEFAULT_NUM_CTX,
+    INSTALL_HINT,
+    MODEL_HINT,
+    OllamaEngine,
+    ollama_base_url,
+)
+from tests.helpers.ollama_mock import OllamaMock, chat_response, tags_response
+
+NOW = 1_800_000_000.0
+REQUEST = TranslationRequest(
+    system="Translate from English to Italian.",
+    model="claude-opus-5-5",
+    blocks=[BlockIn(id="b1", text="Good ⟦1⟧morning⟦/1⟧.")],
+)
+GOOD = json.dumps({"translations": [{"id": "b1", "text": "Buon ⟦1⟧giorno⟦/1⟧."}]})
+
+
+def engine_for(mock: OllamaMock, **kwargs: object) -> OllamaEngine:
+    options: dict[str, object] = {"default_model": "gemma3", "env": {}, "clock": lambda: NOW}
+    options.update(kwargs)
+    return OllamaEngine(transport=mock.transport, **options)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------- host
+
+
+@pytest.mark.parametrize(
+    ("value", "url"),
+    [
+        (None, "http://127.0.0.1:11434"),
+        ("", "http://127.0.0.1:11434"),
+        ("127.0.0.1", "http://127.0.0.1:11434"),
+        ("0.0.0.0", "http://127.0.0.1:11434"),  # noqa: S104 - a client address
+        ("0.0.0.0:8080", "http://127.0.0.1:8080"),
+        (":9999", "http://127.0.0.1:9999"),
+        ("gpu-box.lan:11434", "http://gpu-box.lan:11434"),
+        ("http://localhost", "http://localhost:11434"),
+        ("https://ollama.example.com", "https://ollama.example.com:443"),
+        ("https://example.com/ollama/", "https://example.com:443/ollama"),
+        ("[::1]:11434", "http://[::1]:11434"),
+    ],
+)
+def test_base_url_from_ollama_host(value: str | None, url: str) -> None:
+    assert ollama_base_url(value) == url
+
+
+def test_host_comes_from_the_environment_unless_given() -> None:
+    assert OllamaEngine(env={"OLLAMA_HOST": "box:1234"}).base_url == "http://box:1234"
+    assert OllamaEngine(env={"OLLAMA_HOST": "box"}, host="other").base_url == ("http://other:11434")
+    assert OllamaEngine(env={}).base_url == "http://127.0.0.1:11434"
+
+
+def test_client_ignores_proxy_settings() -> None:
+    client = OllamaEngine(env={})._client(5)
+    assert client.trust_env is False
+
+
+# ---------------------------------------------------------------- translate
+
+
+async def test_translate_sends_a_structured_chat_request() -> None:
+    mock = OllamaMock(chat=chat_response(GOOD))
+
+    result = await engine_for(mock).translate(REQUEST)
+
+    assert result.translations == {"b1": "Buon ⟦1⟧giorno⟦/1⟧."}
+    assert result.usage == Usage(input_tokens=812, output_tokens=143)
+    assert result.model == "gemma3:latest"
+    [request] = mock.requests
+    assert request.method == "POST"
+    assert str(request.url) == "http://127.0.0.1:11434/api/chat"
+    body = mock.bodies()[0]
+    assert body["model"] == "gemma3"  # the Claude model id was replaced by the default
+    assert body["stream"] is False
+    assert body["format"] == TRANSLATION_OUTPUT_SCHEMA
+    assert body["options"] == {"num_ctx": DEFAULT_NUM_CTX}
+    system, user = body["messages"]
+    assert system == {"role": "system", "content": REQUEST.system}
+    assert user["role"] == "user"
+    assert '"id": "b1"' in user["content"]
+
+
+async def test_explicit_model_and_no_num_ctx() -> None:
+    mock = OllamaMock(chat=chat_response(GOOD, model="qwen3:8b"))
+    request = REQUEST.model_copy(update={"model": "qwen3:8b"})
+
+    result = await engine_for(mock, num_ctx=None).translate(request)
+
+    body = mock.bodies()[0]
+    assert body["model"] == "qwen3:8b"
+    assert "options" not in body
+    assert result.model == "qwen3:8b"
+
+
+async def test_no_model_selected() -> None:
+    mock = OllamaMock(chat=chat_response(GOOD))
+
+    with pytest.raises(EngineError) as info:
+        await engine_for(mock, default_model=None).translate(REQUEST)
+    assert MODEL_HINT in info.value.message
+    assert mock.requests == []
+
+
+async def test_missing_counts_and_model_fall_back() -> None:
+    response = chat_response(GOOD, prompt_eval_count=None, eval_count=None)
+    data = json.loads(response.content)
+    del data["model"]
+    mock = OllamaMock(chat=httpx2.Response(200, json=data))
+
+    result = await engine_for(mock).translate(REQUEST)
+
+    assert result.usage == Usage()
+    assert result.model == "gemma3"
+
+
+async def test_truncated_answer() -> None:
+    mock = OllamaMock(chat=chat_response(GOOD[:20], done_reason="length"))
+
+    with pytest.raises(InvalidOutput) as info:
+        await engine_for(mock).translate(REQUEST)
+    assert info.value.reason is InvalidOutputReason.TRUNCATED
+
+
+async def test_empty_answer() -> None:
+    mock = OllamaMock(chat=chat_response("   "))
+
+    with pytest.raises(InvalidOutput) as info:
+        await engine_for(mock).translate(REQUEST)
+    assert info.value.reason is InvalidOutputReason.NO_OUTPUT
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx2.Response(200, content=b"not json"),
+        httpx2.Response(200, json={"done": True}),
+        httpx2.Response(200, json=["a"]),
+        httpx2.Response(200, json={"message": {"role": "assistant", "content": 3}}),
+    ],
+)
+async def test_unexpected_response_shape(response: httpx2.Response) -> None:
+    with pytest.raises(InvalidOutput) as info:
+        await engine_for(OllamaMock(chat=response)).translate(REQUEST)
+    assert info.value.reason is InvalidOutputReason.BAD_SHAPE
+
+
+async def test_complete_json_uses_the_schema_as_format() -> None:
+    class Answer(BaseModel):
+        terms: list[str]
+
+    mock = OllamaMock(chat=chat_response('{"terms": ["Frodo"]}'))
+
+    answer = await engine_for(mock).complete_json("SYS", "Terms?", Answer, model="llama3.3")
+
+    assert answer == Answer(terms=["Frodo"])
+    body = mock.bodies()[0]
+    assert body["format"] == Answer.model_json_schema()
+    assert body["model"] == "llama3.3"
+
+
+# ---------------------------------------------------------------- errors
+
+
+async def test_missing_model_tells_how_to_pull_it() -> None:
+    mock = OllamaMock(chat=httpx2.Response(404, json={"error": "model 'gemma3' not found"}))
+
+    with pytest.raises(EngineError) as info:
+        await engine_for(mock).translate(REQUEST)
+    assert type(info.value) is EngineError
+    assert "`ollama pull gemma3`" in info.value.message
+    assert "model 'gemma3' not found" in info.value.message
+
+
+async def test_unauthorized_is_auth_required() -> None:
+    mock = OllamaMock(chat=httpx2.Response(401, json={"error": "unauthorized"}))
+
+    with pytest.raises(AuthRequired) as info:
+        await engine_for(mock).translate(REQUEST)
+    assert info.value.hint == AUTH_HINT
+
+
+@pytest.mark.parametrize(
+    ("headers", "retry_after"),
+    [
+        ({"retry-after": "12"}, 12.0),
+        ({"retry-after": "Fri, 15 Jan 2027 08:00:30 GMT"}, 30.0),
+        ({"retry-after": "soon"}, None),
+        ({}, None),
+    ],
+)
+async def test_rate_limited(headers: dict[str, str], retry_after: float | None) -> None:
+    mock = OllamaMock(chat=httpx2.Response(429, text="slow down", headers=headers))
+    clock = 1_800_000_000.0  # 2027-01-15T08:00:00Z
+
+    with pytest.raises(RateLimited) as info:
+        await engine_for(mock, clock=lambda: clock).translate(REQUEST)
+    assert info.value.retry_after == (pytest.approx(retry_after) if retry_after else None)
+    assert "slow down" in info.value.message
+
+
+async def test_server_error_is_unavailable() -> None:
+    mock = OllamaMock(
+        chat=httpx2.Response(500, json={"error": "llama runner process has terminated"})
+    )
+
+    with pytest.raises(EngineUnavailable, match="llama runner"):
+        await engine_for(mock).translate(REQUEST)
+
+
+async def test_bad_request_is_an_engine_error() -> None:
+    mock = OllamaMock(chat=httpx2.Response(400, json={"error": {"nested": "odd"}}))
+
+    with pytest.raises(EngineError, match=r"Ollama error \(400\)") as info:
+        await engine_for(mock).translate(REQUEST)
+    assert type(info.value) is EngineError
+
+
+async def test_connection_refused_is_unavailable() -> None:
+    mock = OllamaMock(chat=OllamaMock.refused)
+
+    with pytest.raises(EngineUnavailable) as info:
+        await engine_for(mock).translate(REQUEST)
+    assert "Could not reach Ollama at http://127.0.0.1:11434" in info.value.message
+    assert INSTALL_HINT in info.value.message
+
+
+async def test_read_timeout_is_unavailable() -> None:
+    def slow(_: OllamaMock, request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("timed out", request=request)
+
+    with pytest.raises(EngineUnavailable, match="did not answer within 5 s"):
+        await engine_for(OllamaMock(chat=slow), timeout=5).translate(REQUEST)
+
+
+def test_concurrency_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="concurrency"):
+        OllamaEngine(concurrency=0)
+
+
+# ---------------------------------------------------------------- health
+
+
+async def test_health_lists_installed_models() -> None:
+    mock = OllamaMock(tags=tags_response(["gemma3:latest", "qwen3:8b"]))
+
+    health = await engine_for(mock).health()
+
+    assert health.status is HealthStatus.OK
+    assert health.message == "Ollama is running. Installed models: gemma3:latest, qwen3:8b."
+    assert str(mock.requests[0].url) == "http://127.0.0.1:11434/api/tags"
+
+
+async def test_health_shortens_a_long_model_list() -> None:
+    names = [f"model{i}:latest" for i in range(8)]
+    health = await engine_for(OllamaMock(tags=tags_response(names)), default_model=None).health()
+    assert health.message is not None
+    assert health.message.endswith("model4:latest, … (8 models).")
+
+
+async def test_health_missing_default_model_hints_pull() -> None:
+    mock = OllamaMock(tags=tags_response(["qwen3:8b"]))
+
+    health = await engine_for(mock, default_model="gemma3").health()
+
+    assert health.status is HealthStatus.ERROR
+    assert health.hint == "Run `ollama pull gemma3`."
+
+
+async def test_health_tagged_default_model_must_match_exactly() -> None:
+    mock = OllamaMock(tags=tags_response(["gemma3:latest"]))
+    assert (await engine_for(mock, default_model="gemma3:latest").health()).status is (
+        HealthStatus.OK
+    )
+    assert (await engine_for(mock, default_model="gemma3:27b").health()).status is (
+        HealthStatus.ERROR
+    )
+
+
+async def test_health_no_models_installed() -> None:
+    health = await engine_for(OllamaMock(tags=tags_response([]))).health()
+    assert health.status is HealthStatus.ERROR
+    assert health.hint == MODEL_HINT
+
+
+async def test_health_ignores_malformed_entries() -> None:
+    mock = OllamaMock(tags=httpx2.Response(200, json={"models": [{"name": 1}, "x", {"name": "a"}]}))
+    health = await engine_for(mock, default_model=None).health()
+    assert health.message == "Ollama is running. Installed models: a."
+
+
+@pytest.mark.parametrize(
+    "response",
+    [httpx2.Response(200, content=b"<html>"), httpx2.Response(200, json=[1])],
+)
+async def test_health_invalid_answers(response: httpx2.Response) -> None:
+    health = await engine_for(OllamaMock(tags=response)).health()
+    assert health.status is HealthStatus.ERROR
+
+
+async def test_health_server_error() -> None:
+    mock = OllamaMock(tags=httpx2.Response(502, text="Bad Gateway"))
+    health = await engine_for(mock).health()
+    assert health.status is HealthStatus.ERROR
+    assert health.message == "Ollama error (502): Bad Gateway"
+
+
+async def test_health_not_running() -> None:
+    health = await engine_for(OllamaMock(tags=OllamaMock.refused)).health()
+    assert health.status is HealthStatus.NOT_INSTALLED
+    assert health.hint == INSTALL_HINT
+
+
+async def test_health_refused_by_a_proxy() -> None:
+    health = await engine_for(OllamaMock(tags=httpx2.Response(403, text="forbidden"))).health()
+    assert health.status is HealthStatus.AUTH_REQUIRED
+    assert health.hint == AUTH_HINT

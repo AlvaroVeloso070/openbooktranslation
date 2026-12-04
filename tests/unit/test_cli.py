@@ -126,7 +126,14 @@ def test_doctor_shows_the_health_of_every_engine(
     assert "anthropic-api (Anthropic API): error: no credentials" in out
     assert "hint: Run `ant auth login`" in out  # the registry's setup hint
     assert "fake (Fake (testing)): ok" in out
-    assert fake_engines == ["claude-subscription", "anthropic-api", "fake"]
+    assert fake_engines == [
+        "claude-subscription",
+        "anthropic-api",
+        "codex-cli",
+        "gemini-cli",
+        "ollama",
+        "fake",
+    ]
     assert not (data_dir / "logs").exists()
 
 

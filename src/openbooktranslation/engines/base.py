@@ -184,3 +184,24 @@ TRANSLATION_OUTPUT_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 """JSON schema of the expected translate output, for engines with structured output."""
+
+
+CLAUDE_MODEL_PREFIX = "claude-"
+DEFAULT_MODEL_ALIASES = frozenset({"", "default", "auto"})
+
+
+def vendor_model(requested: str | None) -> str | None:
+    """The model to ask a non-Claude engine for, or ``None`` for "the tool's own default".
+
+    ``pipeline.yaml`` defaults to a Claude model id, and switching engines does not change it.
+    Engines of other vendors (Codex, Gemini, Ollama) treat a Claude model id, an empty value,
+    ``default`` or ``auto`` as "no model chosen" instead of sending a model id their vendor
+    cannot serve.
+    """
+    if requested is None:
+        return None
+    model = requested.strip()
+    lowered = model.lower()
+    if lowered in DEFAULT_MODEL_ALIASES or lowered.startswith(CLAUDE_MODEL_PREFIX):
+        return None
+    return model

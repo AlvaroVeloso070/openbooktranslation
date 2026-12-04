@@ -14,8 +14,10 @@ from openbooktranslation.engines.base import (
     HealthStatus,
     TranslationRequest,
     render_user_message,
+    vendor_model,
 )
 from openbooktranslation.engines.claude_subscription import ClaudeSubscriptionEngine
+from openbooktranslation.engines.codex_cli import CodexCliEngine
 from openbooktranslation.engines.errors import (
     AuthRequired,
     ContentRefused,
@@ -25,6 +27,8 @@ from openbooktranslation.engines.errors import (
     RateLimited,
 )
 from openbooktranslation.engines.fake import FakeEngine
+from openbooktranslation.engines.gemini_cli import GeminiCliEngine
+from openbooktranslation.engines.ollama import OllamaEngine
 
 
 def test_request_rejects_duplicate_ids() -> None:
@@ -56,9 +60,38 @@ def test_render_user_message_with_context() -> None:
     assert payload["context"] == [{"source": "Hi", "translation": "Oi"}]
 
 
-@pytest.mark.parametrize("engine", [FakeEngine(), ClaudeSubscriptionEngine(), AnthropicApiEngine()])
+@pytest.mark.parametrize(
+    "engine",
+    [
+        FakeEngine(),
+        ClaudeSubscriptionEngine(),
+        AnthropicApiEngine(),
+        CodexCliEngine(),
+        GeminiCliEngine(),
+        OllamaEngine(env={}),
+    ],
+)
 def test_engines_satisfy_protocol(engine: object) -> None:
     assert isinstance(engine, Engine)
+
+
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [
+        (None, None),
+        ("", None),
+        ("  ", None),
+        ("default", None),
+        ("AUTO", None),
+        ("claude-opus-5-5", None),
+        ("Claude-Sonnet-5-5", None),
+        ("gpt-5.5", "gpt-5.5"),
+        (" gemma3:27b ", "gemma3:27b"),
+        ("flash", "flash"),
+    ],
+)
+def test_vendor_model(requested: str | None, expected: str | None) -> None:
+    assert vendor_model(requested) == expected
 
 
 def test_engine_health_ok() -> None:

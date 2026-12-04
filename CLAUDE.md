@@ -11,7 +11,7 @@ OpenBookTranslation is a local-first, open-source tool that translates whole boo
   - FastAPI backend serving a SvelteKit static frontend on `127.0.0.1`
   - SQLite per project
   - EPUB handled with `zipfile` + `lxml`
-- **Engines** are pluggable adapters. The MVP engines are the user's Claude subscription (through `claude-agent-sdk`) and an Anthropic API key.
+- **Engines** are pluggable adapters. The MVP engines are the user's Claude subscription (through `claude-agent-sdk`) and an Anthropic API key; E09 added the Codex CLI, the Gemini CLI (both driven through `engines/subprocess_cli.py`) and Ollama.
 - **Before writing code, read:**
   - [docs/architecture.md](docs/architecture.md)
   - [docs/testing.md](docs/testing.md)

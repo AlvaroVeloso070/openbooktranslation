@@ -84,6 +84,8 @@ How the markers are enforced (`tests/conftest.py`):
 
 For `claude-subscription` and `anthropic-api`, these states come from a mocked SDK (`tests/engine_mocks.py`: a fake `claude_agent_sdk.query` and a fake `anthropic` client that use the SDKs' real message and exception types). For `fake`, they come from its modes. The factories live in `tests/contract/harnesses.py`.
 
+For `codex-cli` and `gemini-cli`, they come from **stub executables**: `tests/fixtures/bin/fake_cli.py` (stdlib only) behind a generated wrapper named `codex` or `gemini` (`tests/helpers/stub_cli.py`). The stub prints scripted JSONL (event builders in `tests/helpers/cli_events.py`, recorded error runs in `tests/fixtures/engines/{codex,gemini}/*.jsonl`), writes the given stderr, exits with the given status or hangs, and records its argv, stdin, working directory, the files in it and a whitelist of environment variables, so tests check the lockdown flags and the isolated temp directory. The real `codex` or `gemini` is never run. For `ollama`, they come from an `httpx2.MockTransport` (`tests/helpers/ollama_mock.py`); no socket is opened. `run_cli` itself is tested against the same stub (`tests/unit/engines/test_subprocess_cli.py`): streaming, verbatim arguments, temp cwd, non-zero exit with stderr, and the process group (the stub plus a child it spawned) killed on timeout and on cancel.
+
 Every engine must pass these checks:
 - `translate` returns exactly the requested ids, and the texts pass placeholder validation
 - usage is reported, or `None` if the engine lacks `reports_usage`
@@ -95,7 +97,7 @@ Every engine must pass these checks:
 
 New engines (E09) are only accepted once they pass this suite.
 
-The opt-in smoke tests `test_live_claude_subscription_smoke` and `test_live_anthropic_api_smoke` live in `tests/contract/test_live_smoke.py` (`@pytest.mark.live`).
+The opt-in smoke tests `test_live_claude_subscription_smoke` and `test_live_anthropic_api_smoke` live in `tests/contract/test_live_smoke.py` (`@pytest.mark.live`). The E09 engines' smoke tests (`test_live_codex_cli_smoke`, `test_live_gemini_cli_smoke`, `test_live_ollama_smoke`) also need a per-engine flag on top of `OBT_LIVE_TESTS=1`: `OBT_LIVE_CODEX=1`, `OBT_LIVE_GEMINI=1`, `OBT_LIVE_OLLAMA=1` (model: `OBT_LIVE_OLLAMA_MODEL`, default `gemma3`).
 
 ## Coverage
 
