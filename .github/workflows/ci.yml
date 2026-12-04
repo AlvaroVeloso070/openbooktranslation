@@ -1,0 +1,225 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"] # tags run this workflow through release.yml
+  pull_request:
+  workflow_call: # the release workflow runs the full CI first
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: python (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    env:
+      HYPOTHESIS_PROFILE: ci
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: ruff check
+        run: uv run ruff check .
+      - name: ruff format
+        run: uv run ruff format --check .
+      - name: pyright
+        run: uv run pyright
+      - name: pytest
+        run: uv run pytest
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: lint (prettier + eslint)
+        run: pnpm lint
+      - name: svelte-check
+        run: pnpm check
+      - name: vitest
+        run: pnpm test
+      - name: build
+        run: pnpm build
+
+  # Builds the sdist and wheel with the UI, checks their contents and smoke-tests the wheel
+  # in a clean venv (see scripts/check_dist.py and scripts/wheel_smoke.py).
+  package:
+    needs: [python, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # hatch-vcs derives the version from the git tags
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm -C web install --frozen-lockfile
+      - run: pnpm -C web build
+      - name: Build the sdist and wheel
+        run: uv build
+      - name: Check the wheel and sdist contents
+        run: uv run --no-project python scripts/check_dist.py dist/
+      - name: Smoke-test the wheel in a clean venv
+        run: uv run --no-project python scripts/wheel_smoke.py dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7
+
+  # Decides whether the e2e and epubcheck jobs have anything to run yet.
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      e2e: ${{ steps.files.outputs.e2e }}
+      epubcheck: ${{ steps.files.outputs.epubcheck }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: files
+        name: Look for e2e specs and epubcheck tests
+        run: |
+          if compgen -G "web/e2e/*.spec.ts" > /dev/null; then
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "e2e=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -rqs "mark.epubcheck" tests/; then
+            echo "epubcheck=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "epubcheck=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Playwright against `obt serve --engine-override fake` (see web/playwright.config.ts).
+  e2e:
+    needs: [detect, python, web]
+    if: needs.detect.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: uv sync --locked
+      - run: pnpm -C web install --frozen-lockfile
+      - run: pnpm -C web build
+      - run: pnpm -C web exec playwright install --with-deps chromium
+      - run: pnpm -C web test:e2e
+      - name: Upload Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: web/test-results/
+          retention-days: 7
+
+  # Lands with the EPUB writer (E01): validates produced EPUBs with epubcheck.
+  epubcheck:
+    needs: [detect, python]
+    if: needs.detect.outputs.epubcheck == 'true'
+    runs-on: ubuntu-latest
+    env:
+      EPUBCHECK_VERSION: "5.4.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Download epubcheck
+        run: |
+          curl -fsSL -o epubcheck.zip \
+            "https://github.com/w3c/epubcheck/releases/download/v${EPUBCHECK_VERSION}/epubcheck-${EPUBCHECK_VERSION}.zip"
+          unzip -q epubcheck.zip -d "$RUNNER_TEMP"
+          echo "EPUBCHECK_JAR=$RUNNER_TEMP/epubcheck-${EPUBCHECK_VERSION}/epubcheck.jar" >> "$GITHUB_ENV"
+      - run: uv sync --locked
+      - run: uv run pytest -m epubcheck
+
+  # E08: PDF import with the optional `pdf` extra (docling, CPU PyTorch). The default jobs never
+  # install it; this one converts the generated sample PDF with the real docling.
+  pdf:
+    needs: [python]
+    runs-on: ubuntu-latest
+    env:
+      EPUBCHECK_VERSION: "5.4.0"
+      OBT_PDF_TESTS: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Cache docling's models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-docling-${{ hashFiles('uv.lock') }}
+          restore-keys: hf-docling-
+      - name: Download epubcheck
+        run: |
+          curl -fsSL -o epubcheck.zip \
+            "https://github.com/w3c/epubcheck/releases/download/v${EPUBCHECK_VERSION}/epubcheck-${EPUBCHECK_VERSION}.zip"
+          unzip -q epubcheck.zip -d "$RUNNER_TEMP"
+          echo "EPUBCHECK_JAR=$RUNNER_TEMP/epubcheck-${EPUBCHECK_VERSION}/epubcheck.jar" >> "$GITHUB_ENV"
+      - name: Install dependencies with the pdf extra
+        run: uv sync --locked --extra pdf
+      - name: pytest -m pdf
+        run: uv run pytest -m pdf
+      - name: Licenses with the pdf extra
+        run: uv run pytest --no-cov tests/test_licenses.py

@@ -1,0 +1,146 @@
+"""Server-sent events for one job (``GET /api/projects/{slug}/jobs/{id}/events``).
+
+The stream is:
+
+1. a ``snapshot`` message (no ``id``): the job row, its progress counts and whether this server
+   runs it, so a late subscriber catches up at once;
+2. when the request has a ``Last-Event-ID`` from this server run, the job's events after it,
+   replayed from the bus's in-memory ring buffer;
+3. live events (``event:`` is the event type, ``id:`` is ``<run>-<seq>``, ``data:`` the event
+   JSON);
+4. a ``: heartbeat`` comment after every :data:`HEARTBEAT_INTERVAL` seconds without events.
+
+The stream ends after a terminal event (``job.completed``, ``job.failed``,
+``job.cancelled``), or right after the snapshot when the job has already ended. A paused job
+keeps its stream open, since it can be resumed. Event ids carry a per-server-run prefix: after
+a restart the bus counts from 1 again, so an id from an earlier run is ignored (the snapshot
+covers the gap).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
+
+from openbooktranslation.pipeline.events import TERMINAL_EVENTS, Event, EventBus
+from openbooktranslation.pipeline.jobs import JobManager
+from openbooktranslation.pipeline.runner import progress_counts, progress_data
+from openbooktranslation.server.schemas import JobOut, JobProgressCounts, JobSnapshot
+from openbooktranslation.storage.project import Project
+from openbooktranslation.storage.repository import TERMINAL_JOB_STATUSES
+
+HEARTBEAT_INTERVAL = 15.0
+RETRY_MS = 3000
+SleepFn = Callable[[float], Awaitable[None]]
+
+
+def sse_message(data: str, *, event: str | None = None, id: str | None = None) -> str:
+    lines: list[str] = []
+    if id is not None:
+        lines.append(f"id: {id}")
+    if event is not None:
+        lines.append(f"event: {event}")
+    lines.extend(f"data: {line}" for line in data.split("\n"))
+    return "\n".join(lines) + "\n\n"
+
+
+HEARTBEAT = ": heartbeat\n\n"
+
+
+def event_id(run_id: str, event: Event) -> str:
+    return f"{run_id}-{event.seq}"
+
+
+def parse_last_event_id(value: str | None, run_id: str) -> int | None:
+    """The bus sequence number in ``Last-Event-ID``, if it comes from this server run."""
+    if not value:
+        return None
+    run, _, seq = value.strip().rpartition("-")
+    if run != run_id or not seq.isdigit():
+        return None
+    return int(seq)
+
+
+async def job_snapshot(project: Project, job_id: int, manager: JobManager) -> JobSnapshot:
+    job = await project.repo.get_job(job_id)
+    out = JobOut.of(job)
+    scope = None if out.scope is None else set(out.scope)
+    counts = progress_data(await progress_counts(project.repo, scope))
+    handle = manager.handle(project)
+    running = handle is not None and handle.job_id == job_id and handle.running
+    return JobSnapshot(
+        project=project.slug,
+        job=out,
+        progress=JobProgressCounts(**counts),
+        running=running,
+    )
+
+
+async def job_event_stream(
+    *,
+    project: Project,
+    job_id: int,
+    manager: JobManager,
+    bus: EventBus,
+    run_id: str,
+    last_event_id: str | None = None,
+    heartbeat_interval: float = HEARTBEAT_INTERVAL,
+    sleep: SleepFn = asyncio.sleep,
+    stopping: asyncio.Event | None = None,
+) -> AsyncIterator[str]:
+    """The SSE text of one job's stream (see the module docstring).
+
+    ``stopping`` ends the stream when it is set (server shutdown), so open streams do not hold
+    the shutdown up.
+    """
+    subscription = bus.subscribe(project=project.slug)
+    getter: asyncio.Future[Event] | None = None
+    ticker: asyncio.Future[Any] | None = None
+    stop = asyncio.ensure_future((stopping or asyncio.Event()).wait())
+    try:
+        snapshot = await job_snapshot(project, job_id, manager)
+        yield f"retry: {RETRY_MS}\n" + sse_message(snapshot.model_dump_json(), event="snapshot")
+        if snapshot.job.status in TERMINAL_JOB_STATUSES:
+            return
+
+        last_seq = 0
+        after = parse_last_event_id(last_event_id, run_id)
+        if after is not None:
+            replay, _complete = bus.since(after, project=project.slug, job_id=job_id)
+            for event in replay:
+                last_seq = event.seq
+                yield _event_message(run_id, event)
+                if event.type in TERMINAL_EVENTS:
+                    return
+
+        while True:
+            if getter is None:
+                getter = asyncio.ensure_future(subscription.get())
+            ticker = asyncio.ensure_future(sleep(heartbeat_interval))
+            done, _ = await asyncio.wait(
+                {getter, ticker, stop}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if stop in done:
+                return
+            if getter not in done:
+                yield HEARTBEAT
+                continue
+            ticker.cancel()
+            event = getter.result()
+            getter = None
+            if event.job_id != job_id or event.seq <= last_seq:
+                continue
+            last_seq = event.seq
+            yield _event_message(run_id, event)
+            if event.type in TERMINAL_EVENTS:
+                return
+    finally:
+        for future in (getter, ticker, stop):
+            if future is not None:
+                future.cancel()
+        subscription.close()
+
+
+def _event_message(run_id: str, event: Event) -> str:
+    return sse_message(event.model_dump_json(), event=event.type, id=event_id(run_id, event))

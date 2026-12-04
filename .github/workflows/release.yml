@@ -1,0 +1,163 @@
+name: Release
+
+# Pushing a version tag publishes a release:
+#   v0.1.0     -> PyPI       + GitHub release
+#   v0.1.0rc1  -> TestPyPI   + GitHub pre-release (also a1, b1)
+# Tags must be the PEP 440 version with a "v" (v0.1.0rc1, not v0.1.0-rc.1): the build checks
+# that the package version derived by hatch-vcs equals the tag. See CONTRIBUTING.md#releasing.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # 1. The full CI (lint, types, tests, web, e2e, packaging) on the tagged commit.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  # 2-3. Build the UI, then the sdist and wheel; check their contents and version.
+  build:
+    needs: ci
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # hatch-vcs derives the version from the tag
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Version from the tag
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" =~ [0-9](a|b|rc)[0-9]+$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Release notes from CHANGELOG.md
+        run: uv run --no-project python scripts/release_notes.py "${{ steps.version.outputs.version }}" > release-notes.md
+      - run: pnpm -C web install --frozen-lockfile
+      - name: Build the web UI
+        run: pnpm -C web build
+      - name: Build the sdist and wheel
+        run: uv build
+      - name: Check the contents, and that the version equals the tag
+        run: uv run --no-project python scripts/check_dist.py dist/ --version "${{ steps.version.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  # 4. Install the wheel into a clean venv: obt --version (= the tag), obt doctor, obt serve.
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ["3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7 # for scripts/
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+      - name: Smoke-test the wheel in a clean venv
+        run: >-
+          uv run --no-project python scripts/wheel_smoke.py dist/
+          --expect-version "${{ needs.build.outputs.version }}"
+          --python "${{ matrix.python-version }}"
+
+  # 5. Publish with trusted publishing (OIDC): no API token is stored anywhere.
+  publish-testpypi:
+    needs: [build, smoke]
+    if: needs.build.outputs.prerelease == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/openbooktranslation/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    needs: [build, smoke]
+    if: needs.build.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/openbooktranslation/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  # 6. A GitHub release with the changelog section and the artifacts.
+  github-release:
+    needs: [build, publish-testpypi, publish-pypi]
+    if: >-
+      !cancelled() &&
+      (needs.publish-pypi.result == 'success' || needs.publish-testpypi.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          flags=()
+          if [[ "$PRERELEASE" == "true" ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file release-notes.md \
+            --verify-tag \
+            "${flags[@]}"

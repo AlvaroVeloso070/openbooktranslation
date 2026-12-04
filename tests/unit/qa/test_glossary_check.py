@@ -1,0 +1,64 @@
+"""QA check: glossary violations."""
+
+from __future__ import annotations
+
+from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.qa import QAContext, QAInput
+from openbooktranslation.qa.glossary import check_glossary
+
+GLOSSARY = [
+    GlossaryEntry(term="Mr. Fox", translation="Senhor Raposo"),
+    GlossaryEntry(term="Grimwood", translation="Bosque Sombrio", note="a place"),
+    GlossaryEntry(term="ent", translation="ent"),
+    GlossaryEntry(term="Kept", translation=""),
+]
+
+
+def context(glossary: list[GlossaryEntry] = GLOSSARY) -> QAContext:
+    return QAContext(target_language="pt-BR", source_language="en", glossary=glossary)
+
+
+def item(source: str, translation: str) -> QAInput:
+    return QAInput(block_id="0000-00007", source=source, translation=translation)
+
+
+def test_rendering_present_passes() -> None:
+    text = item("Mr. Fox walked into Grimwood.", "O Senhor Raposo entrou no Bosque Sombrio.")
+
+    assert check_glossary(text, context()) == []
+
+
+def test_missing_rendering_is_a_warning_per_term() -> None:
+    text = item("Mr. Fox walked into Grimwood.", "O Sr. Raposa entrou no bosque.")
+
+    findings = check_glossary(text, context())
+
+    assert [f.check for f in findings] == ["glossary", "glossary"]
+    assert {f.severity for f in findings} == {"warning"}
+    assert findings[0].message == "glossary: 'Mr. Fox' should be translated as 'Senhor Raposo'"
+    assert "'Grimwood'" in findings[1].message
+
+
+def test_matching_is_case_insensitive_and_ignores_placeholders() -> None:
+    text = item("⟦1⟧GRIMWOOD⟦/1⟧ was dark.", "O ⟦1⟧bosque sombrio⟦/1⟧ era escuro.")
+
+    assert check_glossary(text, context()) == []
+
+
+def test_terms_match_whole_words_in_the_source() -> None:
+    # "ent" occurs inside "went" and "entered", but not as a word.
+    text = item("He went in and entered the hall.", "Ele foi e entrou no salão.")
+
+    assert check_glossary(text, context()) == []
+
+
+def test_terms_absent_from_the_source_are_not_checked() -> None:
+    assert check_glossary(item("A quiet morning.", "Uma manhã tranquila."), context()) == []
+
+
+def test_entries_without_a_rendering_are_ignored() -> None:
+    assert check_glossary(item("Kept it.", "Guardou."), context()) == []
+
+
+def test_empty_glossary() -> None:
+    assert check_glossary(item("Mr. Fox", "Sr. Raposa"), context([])) == []

@@ -19,7 +19,9 @@ It must ship inside the Python package and work offline.
 - **SvelteKit** with `adapter-static`, in TypeScript and managed with `pnpm`, lives in `web/`.
   - The build output goes to `src/openbooktranslation/server/static/`.
   - FastAPI serves it with a SPA fallback.
-- **[foliate-js](https://github.com/johnfactotum/foliate-js)** (MIT) renders EPUBs in the browser for the Preview screen. It is vendored or pinned.
+- **[foliate-js](https://github.com/johnfactotum/foliate-js)** (MIT) renders EPUBs in the browser for the Preview screen. It is pinned as a pnpm git dependency to one upstream commit (`web/package.json`) and bundled at build time, so nothing is fetched at runtime.
+  - Only `paginator.js`, `epub.js` and `vendor/zip.js` (BSD-3-Clause) are imported; the PDF.js vendor files are not bundled.
+  - `web/patches/foliate-js@0.0.0.patch` (applied by `pnpm install`) guards against teardown races: a view or paginator destroyed while a section is still loading no longer throws. It should be offered upstream; drop the patch when upstream has an equivalent fix.
 - The UI talks to the backend over REST, and over **SSE** for job events.
 
 ## Consequences

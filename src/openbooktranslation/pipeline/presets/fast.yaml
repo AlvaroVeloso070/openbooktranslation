@@ -1,0 +1,25 @@
+# Preset "fast": one translation pass at low effort; analyze and review are off.
+# Copied into a project's pipeline.yaml at import (target_language is set then).
+version: 1
+source_language: auto
+engine:
+  id: claude-subscription
+  model: claude-opus-5-5
+  effort: low
+  concurrency: 1
+stages:
+  analyze:
+    enabled: false
+  translate:
+    chunk_tokens: 2000
+    max_retries: 2
+    context:
+      previous_blocks: 3
+    style_prompt: ""
+  review:
+    enabled: false
+    llm_pass: false
+output:
+  format: epub
+segmentation:
+  skip_selectors: []

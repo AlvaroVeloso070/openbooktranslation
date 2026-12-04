@@ -1,0 +1,341 @@
+"""``ollama``: local models served by the user's own Ollama, over its REST API.
+
+Requests go to ``OLLAMA_HOST`` (default ``http://127.0.0.1:11434``), the same variable the
+``ollama`` command uses. Nothing leaves the machine unless the user points ``OLLAMA_HOST``
+elsewhere. Environment proxy settings are ignored (``trust_env=False``), so book text sent to a
+local Ollama never goes through an HTTP proxy. There are no credentials to handle.
+
+- ``POST /api/chat`` with ``stream: false`` and ``format`` set to the JSON schema of the
+  expected answer (structured outputs), plus ``options.num_ctx`` so a chunk, its context and
+  the answer fit in the model's context window.
+- ``GET /api/tags`` lists the installed models (``health()``).
+
+Docs: https://docs.ollama.com/api/chat and https://docs.ollama.com/api/tags, checked
+2026-12-04.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import email.utils
+import logging
+import os
+import time
+from collections.abc import Callable, Mapping
+from typing import Any, ClassVar, cast
+from urllib.parse import urlsplit
+
+import httpx2
+from pydantic import BaseModel
+
+from openbooktranslation.engines.base import (
+    TRANSLATION_OUTPUT_SCHEMA,
+    Effort,
+    EngineCapabilities,
+    EngineHealth,
+    HealthStatus,
+    TranslationRequest,
+    TranslationResult,
+    Usage,
+    render_user_message,
+    vendor_model,
+)
+from openbooktranslation.engines.errors import (
+    AuthRequired,
+    EngineError,
+    EngineUnavailable,
+    InvalidOutput,
+    InvalidOutputReason,
+    RateLimited,
+)
+from openbooktranslation.engines.output import parse_json_output, parse_translation_output
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_HOST = "http://127.0.0.1:11434"
+DEFAULT_PORT = 11434
+EXAMPLE_MODEL = "gemma3"
+INSTALL_HINT = (
+    "Install Ollama (https://ollama.com), start it (the app, or `ollama serve`) and pull a "
+    f"model, e.g. `ollama pull {EXAMPLE_MODEL}`. Set OLLAMA_HOST if it does not listen on "
+    f"{DEFAULT_HOST}."
+)
+MODEL_HINT = (
+    "Set the engine's model to one of your installed Ollama models (see `ollama list`), "
+    f"or install one with `ollama pull <model>` (e.g. `ollama pull {EXAMPLE_MODEL}`)."
+)
+AUTH_HINT = (
+    "Ollama refused the request. For Ollama cloud models run `ollama signin`; if Ollama sits "
+    "behind a proxy that needs a login, use a local Ollama instead."
+)
+DEFAULT_NUM_CTX = 16384
+DEFAULT_TIMEOUT_SECONDS = 1800.0
+CONNECT_TIMEOUT_SECONDS = 10.0
+HEALTH_TIMEOUT_SECONDS = 15.0
+_SHOWN_MODELS = 5
+
+
+def ollama_base_url(value: str | None) -> str:
+    """The base URL for an ``OLLAMA_HOST`` value (``host``, ``host:port``, ``:port`` or a URL).
+
+    No scheme means ``http``; no port means 11434 (443 for ``https``); the bind-all addresses
+    ``0.0.0.0`` and ``::`` mean this machine.
+    """
+    text = (value or "").strip()
+    if not text:
+        return DEFAULT_HOST
+    if "://" not in text:
+        text = f"http://{text}"
+    parts = urlsplit(text)
+    scheme = parts.scheme.lower() or "http"
+    host = parts.hostname or "127.0.0.1"
+    if host in ("0.0.0.0", "::"):  # noqa: S104 - a client address, not a bind address
+        host = "127.0.0.1"
+    port = parts.port or (443 if scheme == "https" else DEFAULT_PORT)
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{scheme}://{host}:{port}{parts.path.rstrip('/')}"
+
+
+def _int(value: Any) -> int:
+    return value if isinstance(value, int) else 0
+
+
+def _error_text(response: httpx2.Response) -> str:
+    try:
+        data = response.json()
+    except ValueError:
+        return response.text[:300] or response.reason_phrase
+    if isinstance(data, dict):
+        error = cast(dict[str, Any], data).get("error")
+        if isinstance(error, str):
+            return error[:300]
+    return response.text[:300]
+
+
+def _model_names(data: Any) -> list[str]:
+    models = cast(dict[str, Any], data).get("models") if isinstance(data, dict) else None
+    names: list[str] = []
+    for entry in cast(list[Any], models) if isinstance(models, list) else []:
+        name = cast(dict[str, Any], entry).get("name") if isinstance(entry, dict) else None
+        if isinstance(name, str):
+            names.append(name)
+    return names
+
+
+def _same_model(wanted: str, installed: str) -> bool:
+    if wanted == installed:
+        return True
+    return ":" not in wanted and installed == f"{wanted}:latest"
+
+
+class OllamaEngine:
+    """Translate with a local model served by Ollama."""
+
+    id: ClassVar[str] = "ollama"
+    capabilities: ClassVar[EngineCapabilities] = EngineCapabilities(
+        structured_output=True,
+        reports_usage=True,
+        supports_effort=False,
+        subscription_based=False,
+    )
+
+    def __init__(
+        self,
+        *,
+        concurrency: int = 1,
+        default_model: str | None = None,
+        host: str | None = None,
+        num_ctx: int | None = DEFAULT_NUM_CTX,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        transport: httpx2.AsyncBaseTransport | None = None,
+        env: Mapping[str, str] | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        if concurrency < 1:
+            raise ValueError("concurrency must be >= 1")
+        self.concurrency = concurrency
+        self.default_model = default_model
+        """Used when the pipeline's model is a Claude id or empty; ``None``: no default."""
+        environ = os.environ if env is None else env
+        self.base_url = ollama_base_url(host if host is not None else environ.get("OLLAMA_HOST"))
+        self.num_ctx = num_ctx
+        """Context window asked of Ollama (its own default is small for whole chunks)."""
+        self.timeout = timeout
+        self._transport = transport
+        self._clock = clock
+        self._semaphore = asyncio.Semaphore(concurrency)
+
+    # ---------------------------------------------------------------- protocol
+
+    async def health(self) -> EngineHealth:
+        try:
+            async with self._client(HEALTH_TIMEOUT_SECONDS) as client:
+                response = await client.get("/api/tags")
+        except httpx2.TransportError:
+            return EngineHealth(
+                status=HealthStatus.NOT_INSTALLED,
+                message=f"Ollama is not reachable at {self.base_url}.",
+                hint=INSTALL_HINT,
+            )
+        if response.status_code in (401, 403):
+            return EngineHealth(
+                status=HealthStatus.AUTH_REQUIRED,
+                message=f"Ollama refused the request ({response.status_code}).",
+                hint=AUTH_HINT,
+            )
+        if response.status_code != 200:
+            return EngineHealth(
+                status=HealthStatus.ERROR,
+                message=f"Ollama error ({response.status_code}): {_error_text(response)}",
+            )
+        try:
+            names = _model_names(response.json())
+        except ValueError:
+            return EngineHealth(status=HealthStatus.ERROR, message="Ollama sent invalid JSON.")
+        if not names:
+            return EngineHealth(
+                status=HealthStatus.ERROR,
+                message="Ollama is running, but no model is installed.",
+                hint=MODEL_HINT,
+            )
+        wanted = self.default_model
+        if wanted is not None and not any(_same_model(wanted, name) for name in names):
+            return EngineHealth(
+                status=HealthStatus.ERROR,
+                message=f"The model {wanted!r} is not installed in Ollama.",
+                hint=f"Run `ollama pull {wanted}`.",
+            )
+        shown = ", ".join(names[:_SHOWN_MODELS])
+        if len(names) > _SHOWN_MODELS:
+            shown += f", … ({len(names)} models)"
+        return EngineHealth.ok(f"Ollama is running. Installed models: {shown}.")
+
+    async def translate(self, req: TranslationRequest) -> TranslationResult:
+        model = self._model(req.model)
+        content, usage, served_by = await self._chat(
+            model=model,
+            system=req.system,
+            user=render_user_message(req),
+            schema=TRANSLATION_OUTPUT_SCHEMA,
+        )
+        translations = parse_translation_output(content, req)
+        return TranslationResult(translations=translations, usage=usage, model=served_by)
+
+    async def complete_json[M: BaseModel](
+        self,
+        system: str,
+        user: str,
+        schema: type[M],
+        *,
+        model: str | None = None,
+        effort: Effort | None = None,
+    ) -> M:
+        content, _, _ = await self._chat(
+            model=self._model(model),
+            system=system,
+            user=user,
+            schema=schema.model_json_schema(),
+        )
+        return parse_json_output(content, schema)
+
+    # ---------------------------------------------------------------- internals
+
+    def _model(self, requested: str | None) -> str:
+        model = vendor_model(requested) or self.default_model
+        if model is None:
+            raise EngineError(f"No Ollama model is selected. {MODEL_HINT}")
+        return model
+
+    def _client(self, timeout: float) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
+            base_url=self.base_url,
+            transport=self._transport,
+            timeout=httpx2.Timeout(timeout, connect=CONNECT_TIMEOUT_SECONDS),
+            trust_env=False,
+        )
+
+    async def _chat(
+        self, *, model: str, system: str, user: str, schema: Mapping[str, Any]
+    ) -> tuple[str, Usage, str]:
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "format": dict(schema),
+            "stream": False,
+        }
+        if self.num_ctx is not None:
+            body["options"] = {"num_ctx": self.num_ctx}
+        async with self._semaphore:
+            try:
+                async with self._client(self.timeout) as client:
+                    response = await client.post("/api/chat", json=body)
+            except httpx2.TimeoutException as exc:
+                raise EngineUnavailable(
+                    f"Ollama did not answer within {self.timeout:g} s ({type(exc).__name__})."
+                ) from exc
+            except httpx2.TransportError as exc:
+                raise EngineUnavailable(
+                    f"Could not reach Ollama at {self.base_url} ({type(exc).__name__}). "
+                    + INSTALL_HINT
+                ) from exc
+        if response.status_code != 200:
+            raise self._map_status(response, model)
+        try:
+            data = cast(dict[str, Any], response.json())
+            message = cast(dict[str, Any], data["message"])
+            content = message["content"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise InvalidOutput(
+                InvalidOutputReason.BAD_SHAPE, "Ollama sent an unexpected response"
+            ) from exc
+        if not isinstance(content, str):
+            raise InvalidOutput(InvalidOutputReason.BAD_SHAPE, "Ollama sent no message content")
+        if data.get("done_reason") == "length":
+            raise InvalidOutput(
+                InvalidOutputReason.TRUNCATED,
+                "the answer hit the length limit (try a smaller chunk or a larger num_ctx)",
+            )
+        if not content.strip():
+            raise InvalidOutput(InvalidOutputReason.NO_OUTPUT, "the model returned no text")
+        usage = Usage(
+            input_tokens=_int(data.get("prompt_eval_count")),
+            output_tokens=_int(data.get("eval_count")),
+        )
+        served_by = data.get("model")
+        return content, usage, served_by if isinstance(served_by, str) else model
+
+    def _map_status(self, response: httpx2.Response, model: str) -> EngineError:
+        status = response.status_code
+        detail = _error_text(response)
+        if status == 404:
+            return EngineError(
+                f"Ollama has no model {model!r} ({detail}). Run `ollama pull {model}`, "
+                "or pick an installed model (`ollama list`)."
+            )
+        if status in (401, 403):
+            return AuthRequired(f"Ollama refused the request ({status}): {detail}", hint=AUTH_HINT)
+        if status == 429:
+            return RateLimited(
+                f"Ollama rate limit reached: {detail}",
+                retry_after=self._retry_after(response.headers.get("retry-after")),
+            )
+        if status >= 500:
+            return EngineUnavailable(f"Ollama error ({status}): {detail}")
+        return EngineError(f"Ollama error ({status}): {detail}")
+
+    def _retry_after(self, header: str | None) -> float | None:
+        if not header:
+            return None
+        try:
+            return max(0.0, float(header))
+        except ValueError:
+            pass
+        try:
+            when = email.utils.parsedate_to_datetime(header)
+        except (TypeError, ValueError):
+            return None
+        return max(0.0, when.timestamp() - self._clock())

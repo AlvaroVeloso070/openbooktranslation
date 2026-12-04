@@ -4,7 +4,7 @@
 
 OpenBookTranslation runs on your own machine. You pick a book, preview it, tune a translation pipeline in a web interface, and get back a translated (or bilingual) EPUB. It keeps the original layout, styles, images and footnotes. The LLM work goes through engines you already have access to. The first one is **your own Claude subscription**, through the official Claude Agent SDK. An Anthropic API key works too.
 
-**Status:** pre-alpha, docs-first. The architecture and the implementation plan are written; the code is being built epic by epic. See [the epics](docs/epics/README.md).
+**Status:** pre-alpha. It works: EPUB, text, Markdown, Word and PDF books, the Claude subscription, API key, Codex CLI, Gemini CLI and Ollama engines, quality stages, resumable jobs and the web interface. More is planned; see [the epics](docs/epics/README.md).
 
 ---
 
@@ -12,10 +12,15 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
 
 ### MVP
 - **EPUB in, EPUB out.** The original XHTML is rewritten in place, so CSS, fonts, images and links survive. TXT and Markdown are also supported.
+- **Word and PDF.** DOCX books are translated in place (you get a DOCX back, or an EPUB). PDFs are converted to EPUB with [docling](https://github.com/docling-project/docling) when you import them; this needs the optional extra: `uv tool install 'openbooktranslation[pdf]'`.
 - **Configurable pipelines** with presets (`fast`, `quality`), editable in the UI or as YAML.
+- **Quality stages:** a glossary and style analysis before translating, QA checks and an optional LLM review pass after, and a bilingual EPUB output.
 - **Engines:**
   - your Claude subscription, through the Claude Agent SDK and your logged-in `claude` CLI
   - Anthropic API key
+  - your ChatGPT plan, through OpenAI's official Codex CLI (`codex exec`)
+  - Gemini, through Google's official Gemini CLI (a paid Gemini API key or a Code Assist Standard/Enterprise license)
+  - local models through Ollama
   - a fake engine for development and tests
 - **Resumable jobs.** Every segment is tracked in SQLite. When you hit a usage limit, the job pauses; resume it later without losing work.
 - **Web UI on localhost:**
@@ -27,9 +32,7 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
   - export
 
 ### Later
-- Glossary and style analysis, QA checks, an LLM review pass, bilingual output
-- PDF (via `docling`) and DOCX input
-- More engines: OpenAI Codex CLI, Gemini CLI, Ollama
+- A translated user interface (i18n)
 
 ---
 
@@ -44,10 +47,10 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
                                   │                         Engine adapter      │
                                   │   ┌───────────────┬────────┴──────────┐     │
                                   │   ▼               ▼                   ▼     │
-                                  │ claude CLI     Anthropic API     (future:   │
-                                  │ (your login)   (your key)        codex,     │
+                                  │ claude CLI     Anthropic API     codex CLI, │
+                                  │ (your login)   (your key)        gemini CLI,│
                                   │                                  gemini,    │
-                                  │ Project folder + SQLite          ollama)    │
+                                  │ Project folder + SQLite          ollama     │
                                   └─────────────────────────────────────────────┘
 ```
 
@@ -69,13 +72,21 @@ OpenBookTranslation is an independent project. It is not affiliated with or endo
 
 ---
 
-## Quick start (planned)
+## Quick start
+
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) (it installs Python for you; no Node.js needed):
 
 ```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh     # Linux and macOS; see the uv docs for Windows
+
 uvx openbooktranslation serve      # opens http://127.0.0.1:<port> in your browser
 # or, headless:
 uvx openbooktranslation translate my-book.epub --to pt-BR --engine claude-subscription
+# try the interface without any account (the fake engine):
+uvx openbooktranslation serve --engine-override fake
 ```
+
+`uvx openbooktranslation doctor` checks your setup. The [user guide](docs/user-guide.md) covers choosing an engine, the whole translation flow, troubleshooting and where your data lives.
 
 Development setup: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -85,6 +96,8 @@ Development setup: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Document | What it covers |
 |---|---|
+| [docs/user-guide.md](docs/user-guide.md) | Installing, choosing an engine, translating a book, troubleshooting, backups |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
 | [docs/case-study.md](docs/case-study.md) | Why Python, which libraries, and how the subscription engine is allowed to work |
 | [docs/architecture.md](docs/architecture.md) | Components, domain model, pipeline, engines, storage, API, UI |
 | [docs/testing.md](docs/testing.md) | Test strategy and the mandatory test policy |

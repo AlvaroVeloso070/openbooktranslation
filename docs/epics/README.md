@@ -6,17 +6,17 @@ The implementation is split into epics. Each one is sized for one or a few focus
 
 | Epic | Title | Depends on | MVP | Status |
 |---|---|---|---|---|
-| [E00](E00-foundation.md) | Foundation: tooling, CI, CLI skeleton | none | ✅ | Not started |
-| [E01](E01-document-model-and-formats.md) | Document model and formats (EPUB, TXT, MD) | E00 | ✅ | Not started |
-| [E02](E02-project-storage.md) | Project storage (folder + SQLite) | E01 | ✅ | Not started |
-| [E03](E03-engines.md) | Engine abstraction, fake and Claude engines | E00 | ✅ | Not started |
-| [E04](E04-pipeline-core-and-cli.md) | Pipeline core, jobs and CLI | E02, E03 | ✅ | Not started |
-| [E05](E05-web-api.md) | Web API (FastAPI + SSE) | E04 | ✅ | Not started |
-| [E06](E06-web-ui.md) | Web UI (SvelteKit + foliate-js) | E05 | ✅ | Not started |
-| [E07](E07-quality-stages.md) | Quality stages: analyze, QA, review, bilingual | E04 (UI parts: E06) | | Not started |
-| [E08](E08-more-input-formats.md) | More input formats: PDF, DOCX | E01, E04 | | Not started |
-| [E09](E09-more-engines.md) | More engines: Codex CLI, Gemini CLI, Ollama | E03 | | Not started |
-| [E10](E10-packaging-and-release.md) | Packaging, release, user guide | E06 | ✅ (last) | Not started |
+| [E00](E00-foundation.md) | Foundation: tooling, CI, CLI skeleton | none | ✅ | Done |
+| [E01](E01-document-model-and-formats.md) | Document model and formats (EPUB, TXT, MD) | E00 | ✅ | Done |
+| [E02](E02-project-storage.md) | Project storage (folder + SQLite) | E01 | ✅ | Done |
+| [E03](E03-engines.md) | Engine abstraction, fake and Claude engines | E00 | ✅ | Done |
+| [E04](E04-pipeline-core-and-cli.md) | Pipeline core, jobs and CLI | E02, E03 | ✅ | Done |
+| [E05](E05-web-api.md) | Web API (FastAPI + SSE) | E04 | ✅ | Done |
+| [E06](E06-web-ui.md) | Web UI (SvelteKit + foliate-js) | E05 | ✅ | Done |
+| [E07](E07-quality-stages.md) | Quality stages: analyze, QA, review, bilingual | E04 (UI parts: E06) | | Done |
+| [E08](E08-more-input-formats.md) | More input formats: PDF, DOCX | E01, E04 | | Done |
+| [E09](E09-more-engines.md) | More engines: Codex CLI, Gemini CLI, Ollama | E03 | | Done |
+| [E10](E10-packaging-and-release.md) | Packaging, release, user guide | E06 | ✅ (last) | Done |
 
 Status values: `Not started`, `In progress`, `Done`. Update this table when an epic changes status.
 

@@ -1,0 +1,742 @@
+[
+ {
+  "body": {
+   "children": [
+    {
+     "$ref": "#/texts/0"
+    },
+    {
+     "$ref": "#/texts/1"
+    },
+    {
+     "$ref": "#/texts/2"
+    },
+    {
+     "$ref": "#/texts/3"
+    },
+    {
+     "$ref": "#/texts/4"
+    },
+    {
+     "$ref": "#/texts/5"
+    },
+    {
+     "$ref": "#/texts/6"
+    },
+    {
+     "$ref": "#/texts/7"
+    },
+    {
+     "$ref": "#/texts/8"
+    },
+    {
+     "$ref": "#/pictures/0"
+    },
+    {
+     "$ref": "#/texts/9"
+    },
+    {
+     "$ref": "#/texts/10"
+    },
+    {
+     "$ref": "#/texts/11"
+    }
+   ],
+   "content_layer": "body",
+   "label": "unspecified",
+   "name": "_root_",
+   "self_ref": "#/body"
+  },
+  "form_items": [],
+  "furniture": {
+   "children": [],
+   "content_layer": "furniture",
+   "label": "unspecified",
+   "name": "_root_",
+   "self_ref": "#/furniture"
+  },
+  "groups": [],
+  "key_value_items": [],
+  "name": "sample",
+  "origin": {
+   "binary_hash": 8042075792587363880,
+   "filename": "sample.pdf",
+   "mimetype": "application/pdf"
+  },
+  "pages": {
+   "1": {
+    "page_no": 1,
+    "size": {
+     "height": 792.0,
+     "width": 612.0
+    }
+   },
+   "2": {
+    "page_no": 2,
+    "size": {
+     "height": 792.0,
+     "width": 612.0
+    }
+   }
+  },
+  "pictures": [
+   {
+    "annotations": [],
+    "captions": [],
+    "children": [],
+    "content_layer": "body",
+    "footnotes": [],
+    "image": {
+     "dpi": 144,
+     "mimetype": "image/png",
+     "size": {
+      "height": 361.0,
+      "width": 479.0
+     },
+     "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAd8AAAFpCAIAAABS8bVnAAAFaklEQVR4nO3YsQmAQBBFwT2x/xrs9EzEDoSHzARidOHjs2vvPQDErJnr/fviuz572fve9773f/z+MQD0qDNA0flsaABKbGeAItsZoEidAYrUGaDI3RmgyHYGKFJngCJ1BihydwYosp0BimxngCLbGaBInQGK1BmgyN0ZoMh2BihSZ4AidQYocncGKLKdAYrUGaBInQGK3J0BimxngCLbGaDIdgYoUmeAInUGKHJ3BiiynQGK1BmgSJ0BitydAYpsZ4Ai2xmgyHYGKFJngCJ1BihydwYosp0BitQZoEidAYrcnQGKbGeAInUGKFJngCJ3Z4Ai2xmgyHYGKLKdAYrUGaBInQGK3J0BimxngCJ1BihSZ4Aid2eAItsZoMh2BiiynQGK1BmgSJ0BitydAYpsZ4AidQYoUmeAIndngCLbGaBInQGK1BmgyN0ZoMh2BiiynQGKbGeAInUGKFJngCJ3Z4Ai2xmgSJ0BitQZoMjdGaDIdgYosp0BimxngCJ1BihSZ4Aid2eAItsZoEidAYrUGaDI3RmgyHYGKFJngCJ1BihydwYosp0BimxngCLbGaBInQGK1BmgyN0ZoMh2BihSZ4AidQYocncGKLKdAYpsZ4Ai2xmgSJ0BitQZoMjdGaDIdgYoUmeAInUGKHJ3BiiynQGK1BmgSJ0BitydAYpsZ4Ai2xmgyHYGKFJngCJ1BihydwYosp0BitQZoEidAYrcnQGKbGeAItsZoMh2BihSZ4AidQYocncGKLKdAYrUGaBInQGK3J0BimxngCJ1BihSZ4Aid2eAItsZoMh2BiiynQGK1BmgSJ0BitydAYpsZ4AidQYoUmeAIndngCLbGaDIdgYosp0BitQZoEidAYrcnQGKbGeAInUGKFJngCJ3Z4Ai2xmgSJ0BitQZoMjdGaDIdgYosp0BimxngCJ1BihSZ4Aid2eAItsZoEidAYrUGaDI3RmgyHYGKLKdAYpsZ4AidQYoUmeAIndngCLbGaBInQGK1BmgyN0ZoMh2BihSZ4AidQYocncGKLKdAYpsZ4Ai2xmgSJ0BitQZoMjdGaDIdgYoUmeAInUGKHJ3BiiynQGKbGeAItsZoEidAYrUGaDI3RmgyHYGKFJngCJ1BihydwYosp0BitQZoEidAYrcnQGKbGeAItsZoMh2BihSZ4AidQYocncGKLKdAYrUGaBInQGK3J0BimxngCLbGaDIdgYoUmeAInUGKHJ3BiiynQGK1BmgSJ0BitydAYpsZ4AidQYoUmeAIndngCLbGaDIdgYosp0BitQZoEidAYrcnQGKbGeAInUGKFJngCJ3Z4Ai2xmgyHYGKLKdAYrUGaBInQGK3J0BimxngCJ1BihSZ4Aid2eAItsZoEidAYrUGaDI3RmgyHYGKLKdAYpsZ4AidQYoUmeAIndngCLbGaBInQGK1BmgyN0ZoMh2BiiynQGKbGeAInUGKFJngCJ3Z4Ai2xmgSJ0BitQZoMjdGaDIdgYoUmeAInUGKHJ3BiiynQGKbGeAItsZoEidAYrUGaDI3RmgyHYGKFJngCJ1BihydwYosp0BimxngCLbGaBInQGK1BmgyN0ZoMh2BihSZ4AidQYocncGKLKdAYrUGaBInQGK3J0BimxngCLbGaDIdgYoUmeAInUGKHJ3BiiynQGK1BmgSJ0BitydAYpsZ4Ai2xmgyHYGKFJngCJ1BihydwYosp0BitQZoEidAYrcnQGKbGeAInUGKFJngCJ3Z4Ai2xmgyHYGKLKdAYrUGaBInQGK3J0BimxngCJ1BihSZ4Aid2eAItsZoMh2BiiynQGK1BmgSJ0BitydAYpsZ4AidQYoUmeAIndngCLbGaDoBlAQCmEzK9sxAAAAAElFTkSuQmCC"
+    },
+    "label": "picture",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 379.9939270019531,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 171.82357788085938,
+       "r": 411.59686279296875,
+       "t": 560.2855072021484
+      },
+      "charspan": [
+       0,
+       0
+      ],
+      "page_no": 2
+     }
+    ],
+    "references": [],
+    "self_ref": "#/pictures/0"
+   }
+  ],
+  "schema_name": "DoclingDocument",
+  "tables": [],
+  "texts": [
+   {
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_header",
+    "orig": "The Lighthouse Keeper - A Sample Book",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 750.137,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 235.58399999999995,
+       "t": 758.462
+      },
+      "charspan": [
+       0,
+       37
+      ],
+      "page_no": 1
+     }
+    ],
+    "self_ref": "#/texts/0",
+    "text": "The Lighthouse Keeper - A Sample Book"
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "section_header",
+    "level": 1,
+    "orig": "Chapter One",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 675.032,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 216.02399999999997,
+       "t": 697.232
+      },
+      "charspan": [
+       0,
+       11
+      ],
+      "page_no": 1
+     }
+    ],
+    "self_ref": "#/texts/1",
+    "text": "Chapter One"
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "orig": "The keeper climbed the spiral stairs every evening at dusk. He carried a can of oil, a clean rag and a small notebook in which he wrote down the colour of the sea and the names of the ships that passed the rock.",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 594.723,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 430.51599999999996,
+       "t": 637.898
+      },
+      "charspan": [
+       0,
+       211
+      ],
+      "page_no": 1
+     }
+    ],
+    "self_ref": "#/texts/2",
+    "text": "The keeper climbed the spiral stairs every evening at dusk. He carried a can of oil, a clean rag and a small notebook in which he wrote down the colour of the sea and the names of the ships that passed the rock."
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "orig": "Nobody on the island remembered when the light had first been lit.1 The old fishermen said it had always been there, like the wind.",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 534.223,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 419.5489999999999,
+       "t": 560.898
+      },
+      "charspan": [
+       0,
+       131
+      ],
+      "page_no": 1
+     }
+    ],
+    "self_ref": "#/texts/3",
+    "text": "Nobody on the island remembered when the light had first been lit.1 The old fishermen said it had always been there, like the wind."
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "orig": "In winter the storms came from the north and shook the windows of the lamp room until the glass sang. The keeper did not mind the noise.",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 473.723,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 435.4329999999998,
+       "t": 500.398
+      },
+      "charspan": [
+       0,
+       136
+      ],
+      "page_no": 1
+     }
+    ],
+    "self_ref": "#/texts/4",
+    "text": "In winter the storms came from the north and shook the windows of the lamp room until the glass sang. The keeper did not mind the noise."
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "orig": "1 The first keeper's logbook was lost in a fire long ago.",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 78.34400000000005,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 264.72800000000007,
+       "t": 85.74400000000003
+      },
+      "charspan": [
+       0,
+       57
+      ],
+      "page_no": 1
+     }
+    ],
+    "self_ref": "#/texts/5",
+    "text": "1 The first keeper's logbook was lost in a fire long ago."
+   },
+   {
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_footer",
+    "orig": "1",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 34.136999999999944,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 306.0,
+       "r": 311.004,
+       "t": 42.46199999999999
+      },
+      "charspan": [
+       0,
+       1
+      ],
+      "page_no": 1
+     }
+    ],
+    "self_ref": "#/texts/6",
+    "text": "1"
+   },
+   {
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_header",
+    "orig": "The Lighthouse Keeper - A Sample Book",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 750.137,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 235.58399999999995,
+       "t": 758.462
+      },
+      "charspan": [
+       0,
+       37
+      ],
+      "page_no": 2
+     }
+    ],
+    "self_ref": "#/texts/7",
+    "text": "The Lighthouse Keeper - A Sample Book"
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "orig": "Each morning he trimmed the wick and polished the great lens until it shone. Then he slept until noon, when the gulls woke him with their quarrels over the scraps he left on the gallery rail.",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 664.723,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 425.6429999999999,
+       "t": 707.898
+      },
+      "charspan": [
+       0,
+       191
+      ],
+      "page_no": 2
+     }
+    ],
+    "self_ref": "#/texts/8",
+    "text": "Each morning he trimmed the wick and polished the great lens until it shone. Then he slept until noon, when the gulls woke him with their quarrels over the scraps he left on the gallery rail."
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "orig": "Figure 1. The lamp at dusk.",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 357.93,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 172.0,
+       "r": 293.71999999999997,
+       "t": 367.18
+      },
+      "charspan": [
+       0,
+       27
+      ],
+      "page_no": 2
+     }
+    ],
+    "self_ref": "#/texts/9",
+    "text": "Figure 1. The lamp at dusk."
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "orig": "The lamp turned all night, and its beam swept over the dark water like a slow and patient hand that searched for something it had lost.",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 301.223,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 428.70099999999996,
+       "t": 327.898
+      },
+      "charspan": [
+       0,
+       135
+      ],
+      "page_no": 2
+     }
+    ],
+    "self_ref": "#/texts/10",
+    "text": "The lamp turned all night, and its beam swept over the dark water like a slow and patient hand that searched for something it had lost."
+   },
+   {
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_footer",
+    "orig": "2",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 34.136999999999944,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 306.0,
+       "r": 311.004,
+       "t": 42.46199999999999
+      },
+      "charspan": [
+       0,
+       1
+      ],
+      "page_no": 2
+     }
+    ],
+    "self_ref": "#/texts/11",
+    "text": "2"
+   }
+  ],
+  "version": "1.12.0"
+ },
+ {
+  "body": {
+   "children": [
+    {
+     "$ref": "#/texts/0"
+    },
+    {
+     "$ref": "#/texts/1"
+    },
+    {
+     "$ref": "#/texts/2"
+    },
+    {
+     "$ref": "#/texts/3"
+    },
+    {
+     "$ref": "#/texts/4"
+    },
+    {
+     "$ref": "#/texts/5"
+    },
+    {
+     "$ref": "#/texts/6"
+    },
+    {
+     "$ref": "#/texts/7"
+    }
+   ],
+   "content_layer": "body",
+   "label": "unspecified",
+   "name": "_root_",
+   "self_ref": "#/body"
+  },
+  "form_items": [],
+  "furniture": {
+   "children": [],
+   "content_layer": "furniture",
+   "label": "unspecified",
+   "name": "_root_",
+   "self_ref": "#/furniture"
+  },
+  "groups": [],
+  "key_value_items": [],
+  "name": "sample",
+  "origin": {
+   "binary_hash": 8042075792587363880,
+   "filename": "sample.pdf",
+   "mimetype": "application/pdf"
+  },
+  "pages": {
+   "3": {
+    "page_no": 3,
+    "size": {
+     "height": 792.0,
+     "width": 612.0
+    }
+   },
+   "4": {
+    "page_no": 4,
+    "size": {
+     "height": 792.0,
+     "width": 612.0
+    }
+   }
+  },
+  "pictures": [],
+  "schema_name": "DoclingDocument",
+  "tables": [],
+  "texts": [
+   {
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_header",
+    "orig": "The Lighthouse Keeper - A Sample Book",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 750.137,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 235.58399999999995,
+       "t": 758.462
+      },
+      "charspan": [
+       0,
+       37
+      ],
+      "page_no": 3
+     }
+    ],
+    "self_ref": "#/texts/0",
+    "text": "The Lighthouse Keeper - A Sample Book"
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "section_header",
+    "level": 1,
+    "orig": "Chapter Two",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 675.032,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 217.34399999999997,
+       "t": 697.232
+      },
+      "charspan": [
+       0,
+       11
+      ],
+      "page_no": 3
+     }
+    ],
+    "self_ref": "#/texts/1",
+    "text": "Chapter Two"
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "orig": "One spring a girl rowed out from the harbour with a basket of bread and a letter. She said the letter was for the keeper, and that it had waited in the post office for more than forty years.",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 594.723,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 417.0959999999999,
+       "t": 637.898
+      },
+      "charspan": [
+       0,
+       190
+      ],
+      "page_no": 3
+     }
+    ],
+    "self_ref": "#/texts/2",
+    "text": "One spring a girl rowed out from the harbour with a basket of bread and a letter. She said the letter was for the keeper, and that it had waited in the post office for more than forty years."
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "orig": "The keeper read it twice, folded it carefully and put it in his notebook. He did not say what it said, and the girl did not ask.",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 534.223,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 373.07399999999996,
+       "t": 560.898
+      },
+      "charspan": [
+       0,
+       128
+      ],
+      "page_no": 3
+     }
+    ],
+    "self_ref": "#/texts/3",
+    "text": "The keeper read it twice, folded it carefully and put it in his notebook. He did not say what it said, and the girl did not ask."
+   },
+   {
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_footer",
+    "orig": "3",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 34.136999999999944,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 306.0,
+       "r": 311.004,
+       "t": 42.46199999999999
+      },
+      "charspan": [
+       0,
+       1
+      ],
+      "page_no": 3
+     }
+    ],
+    "self_ref": "#/texts/4",
+    "text": "3"
+   },
+   {
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_header",
+    "orig": "The Lighthouse Keeper - A Sample Book",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 750.137,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 235.58399999999995,
+       "t": 758.462
+      },
+      "charspan": [
+       0,
+       37
+      ],
+      "page_no": 4
+     }
+    ],
+    "self_ref": "#/texts/5",
+    "text": "The Lighthouse Keeper - A Sample Book"
+   },
+   {
+    "children": [],
+    "content_layer": "body",
+    "label": "text",
+    "orig": "That night the beam seemed brighter than before. The fishermen saw it from far out at sea and steered for home, and none of them was lost.",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 681.223,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 72.0,
+       "r": 436.66499999999996,
+       "t": 707.898
+      },
+      "charspan": [
+       0,
+       138
+      ],
+      "page_no": 4
+     }
+    ],
+    "self_ref": "#/texts/6",
+    "text": "That night the beam seemed brighter than before. The fishermen saw it from far out at sea and steered for home, and none of them was lost."
+   },
+   {
+    "children": [],
+    "content_layer": "furniture",
+    "label": "page_footer",
+    "orig": "4",
+    "parent": {
+     "$ref": "#/body"
+    },
+    "prov": [
+     {
+      "bbox": {
+       "b": 34.136999999999944,
+       "coord_origin": "BOTTOMLEFT",
+       "l": 306.0,
+       "r": 311.004,
+       "t": 42.46199999999999
+      },
+      "charspan": [
+       0,
+       1
+      ],
+      "page_no": 4
+     }
+    ],
+    "self_ref": "#/texts/7",
+    "text": "4"
+   }
+  ],
+  "version": "1.12.0"
+ }
+]

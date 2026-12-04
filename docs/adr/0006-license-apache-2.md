@@ -17,3 +17,5 @@ This is a personal open-source project that others may reuse or embed. Some conv
 
 - EPUB is handled with `zipfile` + `lxml` ([ADR 0003](0003-epub-in-place-xhtml-rewrite-zip-lxml.md)); PDF with `docling` (MIT).
 - CI checks dependency licenses (e.g. `pip-licenses` with an allowlist) starting in E00.
+- The web UI bundles two fonts under the **SIL Open Font License 1.1** (`@fontsource-variable/atkinson-hyperlegible-next`, `@fontsource-variable/literata`). OFL allows bundling fonts with software under any license; it only forbids selling the fonts on their own. Fonts under OFL-1.1 are accepted for the UI (added with E06).
+- Dev-only web tooling may be MPL-2.0 too (`@axe-core/playwright` for accessibility tests); it is never shipped.

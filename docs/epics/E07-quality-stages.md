@@ -1,6 +1,6 @@
 # E07: Quality stages (analyze, QA, review, bilingual output)
 
-**Status:** Not started · **Depends on:** E04 (UI parts: E06) · **MVP:** no
+**Status:** Done · **Depends on:** E04 (UI parts: E06) · **MVP:** no
 
 ## Goal
 
@@ -49,7 +49,7 @@ As a reviewer, I want automatic flags on suspicious translations, so that I know
   - untranslated or same-as-source detection (language detection via `lingua-py` plus an identical-text check)
   - glossary violations (the source contains a term but the translation lacks the required rendering)
   - leftover JSON or markup artifacts
-- Findings are stored in a new table `qa_findings(block_id, check, severity, message)`, added by migration `0002`.
+- Findings are stored in a new table `qa_findings(block_id, check, severity, message)`, added by migration `0002` (shipped as `0003`: `0002` was taken by E04's source checksum).
 - Exposed through the API, and shown as badges and filters in Review.
 
 ### E07-3 LLM review pass
@@ -77,13 +77,13 @@ As a user, I want these features in the interface.
 - Export: the bilingual option.
 
 ## Required tests
-- [ ] **Analyze:** sampling is deterministic; merging keeps user entries; schema-invalid engine output → `InvalidOutput` handled; style notes reach the rendered translate prompt (snapshot).
-- [ ] **QA (one test module per check):** positive and negative cases; length-ratio bounds per pair; language detection on short strings is skipped below a minimum length.
-- [ ] **Migration `0002`:** applies to a project created by E02 (fixture database at schema v1).
-- [ ] **Review pass (FakeEngine scripted):** only chunks with findings are sent; invalid corrections are discarded; edited blocks are never changed; revisions are recorded.
-- [ ] **Bilingual writer:** structure (each original followed by an `obt-translation` clone); CSS added to the manifest; `lang` attributes set; `@pytest.mark.epubcheck` validity.
-- [ ] **API:** analyze endpoint; findings listing and filters.
-- [ ] **UI:** Vitest for the findings filter and diff view; a Playwright flow covering analyze → translate (`quality` preset, fake engine) → findings visible → bilingual export.
+- [x] **Analyze:** sampling is deterministic; merging keeps user entries; schema-invalid engine output → `InvalidOutput` handled; style notes reach the rendered translate prompt (snapshot).
+- [x] **QA (one test module per check):** positive and negative cases; length-ratio bounds per pair; language detection on short strings is skipped below a minimum length.
+- [x] **Migration `0002`** (shipped as `0003_quality.sql`): applies to a project created by E02 (fixture database at schema v1).
+- [x] **Review pass (FakeEngine scripted):** only chunks with findings are sent; invalid corrections are discarded; edited blocks are never changed; revisions are recorded.
+- [x] **Bilingual writer:** structure (each original followed by an `obt-translation` clone); CSS added to the manifest; `lang` attributes set; `@pytest.mark.epubcheck` validity.
+- [x] **API:** analyze endpoint; findings listing and filters.
+- [x] **UI:** Vitest for the findings filter and diff view; a Playwright flow covering analyze → translate (`quality` preset, fake engine) → findings visible → bilingual export.
 
 ## Deliverables
 
@@ -94,11 +94,33 @@ As a user, I want these features in the interface.
 - `lingua-py` as a dependency
 
 ## Definition of Done
-- [ ] Global [Definition of Done](README.md#definition-of-done)
-- [ ] The `quality` preset enables analyze and review, and the docs say so.
+- [x] Global [Definition of Done](README.md#definition-of-done)
+- [x] The `quality` preset enables analyze and review, and the docs say so.
 
 ## Kick-off prompt
 > Implement epic E07 described in `docs/epics/E07-quality-stages.md`. Read `docs/architecture.md` §4–5 first. Implement the deterministic QA checks first (pure functions, heavily tested), then the analyze stage, the review pass, the bilingual writer, and finally the API and UI integration.
 
 ## Notes / follow-ups
--
+
+**Done in E07:**
+- `qa/` package: one pure function per check (`placeholders`, `length_ratio`, `untranslated`, `glossary`, `artifacts`), a `run_checks` runner and a `QAContext` (languages, glossary, ratio bounds, detection threshold). Built-in length bounds for Chinese, Japanese and Korean; per-pair bounds in `stages.review.length_ratio.pairs` (`"en:ja"`).
+- `stages/analyze.py` + `prompts/analyze.j2`; `stages/review.py` + `prompts/review.j2`. The analysis runs before a job's first translation (once per project: `project.analyzed_at`), the checks and the LLM pass after a completed translation. New job events: `stage.started`, `stage.completed`, `stage.failed`, `chunk.revised`.
+- Migration `0003_quality.sql`: `qa_findings`, `revisions`, `project.analyzed_at`.
+- `formats/epub/bilingual.py` (reuses `segmenter.Target` and the writer's `apply_fragment`, `find_target`, `rewrite_xml`, `write_archive`, now public). `bilingual-epub` is valid for EPUB books in `valid_output_formats`, the CLI and rebuild; `output.bilingual` holds the heading mode and an optional CSS override. epubcheck: no errors on every fixture tree in both heading modes.
+- API: `POST /analyze`, `POST /qa`, `GET /findings`; `BlockOut.findings` and `BlockOut.revision`; `check`/`revised` filters on the block listing; `ProjectOut.analyzed_at` and `ProjectOut.findings`. A manual edit or a retranslation checks the block again when the review stage is on.
+- CLI: `obt analyze SLUG` and `obt qa SLUG` (the latter was not in the plan; it is the headless way to see findings).
+- UI: Configure (quality toggles, LLM scope, style notes, bilingual headings, "Run analysis now", analysis entries marked in the glossary), Run (a Quality panel fed by the stage events), Review (quality filter with per-chapter counts, finding badges, word diff of the review's correction), Export (bilingual option).
+- The test-only fake script (`OBT_FAKE_ENGINE_SCRIPT`) gained `analysis` and `review_suffix`; the e2e main server uses it for `quality.spec.ts`.
+
+**Decisions**
+- **`lingua-language-detector` is an optional extra (`qa`), not a core dependency.** It is Apache-2.0, but the wheel with its language models installs about 290 MB. Without it, the untranslated check still flags text identical to the source; with it (`openbooktranslation[qa]`), it also detects the source language. It is in the dev group, so tests and e2e use it. Detectors are built per language pair, lazily, and cached.
+- **Glossary entries keep `kind` and `source`** (`source: user | analyze`). Entries written by hand serialize as before (defaults are left out of `glossary.yaml`).
+- **Style notes survive a preset change** in the UI (like the glossary and the languages), because they describe the book.
+- **The LLM review only revises `done` blocks** whose text has not changed since the pass started; it never touches `edited` ones. Its chunks are half of `chunk_tokens` (source + translation per block).
+- **QA findings are not part of export reports**; they live in Review and `obt qa`.
+
+**Follow-ups**
+- Chapter summaries in the translate context (planned in architecture §4 as "optionally a chapter summary") were not built; the style notes cover the book-wide part.
+- QA is not exposed per job (`GET /jobs/{id}` has no findings counts); the Run screen uses the stage events and the project's totals.
+- Revisions can only be seen, not reverted with one click (the user can edit the block back; Undo works for edits and retranslations).
+- The bilingual writer does not split very long blocks or pair sentences; it works per block element.

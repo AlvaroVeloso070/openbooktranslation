@@ -1,0 +1,73 @@
+"""Types shared by the QA checks."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Literal, get_args
+
+from pydantic import BaseModel, ConfigDict
+
+from openbooktranslation.model import InlineSpan
+from openbooktranslation.pipeline.config import AUTO_LANGUAGE, LengthRatioConfig
+from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.placeholders import strip_placeholders
+
+Severity = Literal["info", "warning", "error"]
+CheckName = Literal["placeholders", "length_ratio", "untranslated", "glossary", "artifacts"]
+CHECK_NAMES: tuple[CheckName, ...] = get_args(CheckName)
+
+_SPACES = re.compile(r"\s+")
+
+
+class Finding(BaseModel):
+    """One problem a check found in one block's translation."""
+
+    model_config = ConfigDict(frozen=True)
+
+    block_id: str
+    check: CheckName
+    severity: Severity
+    message: str
+
+
+@dataclass(frozen=True)
+class QAInput:
+    """One translated block."""
+
+    block_id: str
+    source: str
+    """Source text with placeholders."""
+    translation: str
+    """Translation with placeholders."""
+    spans: Sequence[InlineSpan] = ()
+
+
+@dataclass(frozen=True)
+class QAContext:
+    """What the checks need to know about the project."""
+
+    target_language: str
+    source_language: str | None = None
+    """BCP 47 tag; ``None`` (or ``auto``) when unknown: language-dependent checks are lenient."""
+    glossary: Sequence[GlossaryEntry] = ()
+    length_ratio: LengthRatioConfig = field(default_factory=LengthRatioConfig)
+    min_detect_chars: int = 40
+    """Language detection is skipped for translations shorter than this."""
+
+    @property
+    def known_source(self) -> str | None:
+        if self.source_language is None or self.source_language == AUTO_LANGUAGE:
+            return None
+        return self.source_language
+
+
+def plain_text(text: str) -> str:
+    """``text`` without placeholders, with runs of whitespace collapsed and ends stripped."""
+    return _SPACES.sub(" ", strip_placeholders(text)).strip()
+
+
+def primary_subtag(tag: str) -> str:
+    """``pt`` for ``pt-BR``."""
+    return tag.split("-", 1)[0].lower()

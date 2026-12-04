@@ -1,0 +1,68 @@
+"""QA check: leftover JSON, code fences and markup."""
+
+from __future__ import annotations
+
+import pytest
+
+from openbooktranslation.qa import QAContext, QAInput
+from openbooktranslation.qa.artifacts import check_artifacts
+
+CONTEXT = QAContext(target_language="pt-BR", source_language="en")
+
+
+def item(translation: str, source: str = "He opened the door and looked outside.") -> QAInput:
+    return QAInput(block_id="0003-00001", source=source, translation=translation)
+
+
+def test_clean_translation_passes() -> None:
+    assert check_artifacts(item("Ele abriu a porta e olhou para fora."), CONTEXT) == []
+
+
+@pytest.mark.parametrize(
+    ("translation", "label"),
+    [
+        ('{"id": "0003-00001", "text": "Ele abriu a porta."}', "JSON"),
+        ('"text": "Ele abriu a porta."', "JSON"),
+        ('{"translations": []}', "JSON"),
+        ("```\nEle abriu a porta.\n```", "a code fence"),
+        ("~~~ Ele abriu a porta.", "a code fence"),
+        ("Ele <em>abriu</em> a porta.", "markup tags"),
+        ("Ele abriu a porta.<br/>", "markup tags"),
+        ('Ele abriu a <span class="x">porta</span>.', "markup tags"),
+        ("0003-00001: Ele abriu a porta.", "a block id"),
+    ],
+)
+def test_artifacts_are_errors(translation: str, label: str) -> None:
+    [finding] = check_artifacts(item(translation), CONTEXT)
+
+    assert finding.check == "artifacts"
+    assert finding.severity == "error"
+    assert label in finding.message
+
+
+def test_several_artifacts_are_listed_in_one_finding() -> None:
+    [finding] = check_artifacts(item('```json\n{"id": "x"}\n```'), CONTEXT)
+
+    assert finding.message == (
+        "the translation contains JSON, a code fence that the original does not"
+    )
+
+
+def test_artifacts_also_in_the_source_are_fine() -> None:
+    source = 'The config line reads {"id": 3} and the tag <br/> breaks lines.'
+    translation = 'A linha diz {"id": 3} e a tag <br/> quebra linhas.'
+
+    assert check_artifacts(item(translation, source=source), CONTEXT) == []
+
+
+@pytest.mark.parametrize(
+    "translation",
+    [
+        "Ele disse: 2 < 3 e 5 > 4.",
+        "Ele abriu a porta (1914-1918).",
+        "« Ele abriu a porta », disse.",
+        "Ele abriu a ⟦1⟧porta⟦/1⟧.",
+    ],
+)
+def test_ordinary_punctuation_is_not_an_artifact(translation: str) -> None:
+    assert check_artifacts(item(translation), CONTEXT) == []

@@ -16,23 +16,28 @@
 |---|---|
 | Python unit and integration | `pytest`, `pytest-asyncio` (auto mode), `pytest-cov` (branch), `hypothesis`, `pytest-socket` |
 | HTTP API | `httpx.AsyncClient` with ASGI transport against the FastAPI app factory |
-| Frontend unit | Vitest + `@testing-library/svelte` |
-| End-to-end | Playwright, against `obt serve --engine fake --data-dir <tmp>` |
+| Frontend unit | Vitest + `@testing-library/svelte`, in `jsdom` (no browser download needed) |
+| End-to-end | Playwright, against `obt serve --engine-override fake --data-dir <tmp>` |
 | EPUB validity | [epubcheck](https://github.com/w3c/epubcheck) (opt-in marker; runs in CI where Java is available) |
-| Static checks | `ruff` (lint and format), `pyright` (strict on `src/`), `svelte-check` |
+| Static checks | `ruff` (lint and format), `pyright` (strict on `src/`), `svelte-check`, Prettier + ESLint for `web/` (`pnpm -C web lint`) |
+| Accessibility | `@axe-core/playwright` in the e2e suite |
 
 ## Test layout
 
 ```
 tests/
-  conftest.py                 # tmp data dir, network guard, fake clock, factories
+  conftest.py                 # tmp data dir, network guard, factories
+  helpers/                    # books.py (build_epub), engines.py (HookEngine, JsonEngine), docx.py,
+                              # pdf.py, fake_docling.py, epubcheck.py, stub_cli.py, cli_events.py,
+                              # ollama_mock.py
   fixtures/
     books/
       minimal-epub3/          # unpacked sources; zipped by a fixture at test time
       minimal-epub2-ncx/
       inline-heavy/           # nested em/strong/a/sup, footnotes, br, img
-      gutenberg-short.epub    # one small public-domain book, checked in
+      public-domain-short/    # small public-domain book shaped like a Gutenberg EPUB (nav + NCX)
     text/                     # .txt and .md samples
+    pdf/sample.docling.json   # docling's export of the generated sample PDF (for the fake docling)
   unit/                       # mirrors src/openbooktranslation/...
   integration/                # storage + pipeline + formats together
   contract/                   # engine contract suite, parametrized over engines
@@ -41,8 +46,23 @@ web/src/**/*.test.ts          # Vitest
 web/e2e/*.spec.ts             # Playwright
 ```
 
-- Build EPUB fixtures **programmatically** from small unpacked trees, so the inputs are readable and easy to change.
-- Keep binary fixtures to a minimum: one small Gutenberg book, with its license notice kept.
+- Build EPUB fixtures **programmatically** from small unpacked trees, so the inputs are readable and easy to change. `tests/helpers/books.py` (`build_epub`) zips a tree and can replace, add or remove entries to derive quirky variants (encrypted, zip-slip, HTML doctype, missing nav).
+- **Pipeline tests** (`tests/integration/pipeline/`) drive the real `JobManager`, repository and formats with fake engines. `tests/helpers/engines.py` (`HookEngine`) is a `FakeEngine` in `prefix` mode that logs every request (including those that raised) and runs an async hook before answering: the hook raises `RateLimited`/`AuthRequired`/other errors on a given call, holds a call in flight on an `asyncio.Event` (crash and concurrency tests) or acts on the manager (pause, cancel). Assertions about "never resent" use that call log. `FakeEngine("scripted")` covers retry sequences. Timing goes through the manager's injectable `clock` and `sleep` (auto-resume is tested with a sleep that records the delay and returns at once).
+- **Quality stages** (E07): each QA check has its own module in `tests/unit/qa/` (positive and negative cases; the length bounds per language pair; detection skipped on short text). `test_untranslated_check.py` uses the real lingua detector for a few sentences and a stub detector for the rules around it (clear the `_detector` cache when patching). The analyze stage and the LLM review run with `FakeEngine("scripted")` (a `scripted(*items)` helper in `tests/integration/pipeline/test_quality_stages.py` casts dict payloads) or `JsonEngine` (`tests/helpers/engines.py`: a `HookEngine` whose `complete_json` answers through a `respond(system, user, schema)` callable and logs every call). Migration `0003` is tested on a database built at schema v1 (`tests/unit/storage/test_db.py`). The bilingual writer has structure tests and `epubcheck` tests over every fixture tree and both heading modes.
+- **Crash recovery** is simulated by cancelling the job task mid-call (nothing is cleaned up, as in a real crash) and starting a fresh `JobManager` on the same project.
+- **Prompt snapshots** live in `tests/unit/pipeline/snapshots/`. After an intentional template change, regenerate them with `OBT_UPDATE_SNAPSHOTS=1 uv run pytest tests/unit/pipeline/test_prompts.py` and review the diff.
+- **CLI tests** use Typer's `CliRunner` with `--data-dir <tmp>`. `translate` runs the real fake engine (`--engine fake`), or a `HookEngine` by monkeypatching `cli.JobManager`. `doctor` tests replace `cli.create_engine`, so no real engine is ever probed.
+- **API tests** (`tests/api/`) call the real app from `create_app()` in-process through `httpx.AsyncClient` with `ASGITransport` and base URL `http://127.0.0.1:8000` (so the Host and Origin checks see a loopback origin). The engine registry and the `JobManager` are injected with fake or `HookEngine` engines. `ASGITransport` buffers whole responses, so SSE tests read the stream in a task while the test drives the job (e.g. a `HookEngine` hook held on an `asyncio.Event`). Heartbeats use the app's injectable `sleep` (`FakeSleep` in `tests/api/conftest.py`), never real time.
+- **`obt serve`** is tested in-process with a fake runner (bind checks, URL, browser, shutdown), plus one `slow` subprocess test on an ephemeral loopback port (`enable_socket` + `allow_hosts(["127.0.0.1"])`) that imports a book, keeps an SSE stream open and stops the server with SIGINT. `--engine-override fake` reads `OBT_FAKE_ENGINE_SCRIPT`, a JSON file: `{"mode": "prefix", "prefix": "...", "latency": 0.5, "failures": [{"call": 3, "error": "rate_limited", "retry_after": 60}], "analysis": {"terms": [...], "style_notes": "..."}, "review_suffix": " (revisto)"}` (`mode`: `prefix` or `identity`; `error`: `rate_limited`, `auth_required`, `unavailable`, `refused`, `invalid_output`; `analysis` answers the analyze stage, `review_suffix` makes the LLM review append it to every block it is sent; calls are counted over translations and JSON requests); the Playwright suite uses it.
+- **OpenAPI:** after changing a route or schema, run `uv run python -m openbooktranslation.server.openapi` to refresh `web/src/lib/api/openapi.json`; a test fails while the file is stale.
+- **Web unit tests** (`web/src/**/*.test.ts`) run in jsdom. `vitest-setup.ts` adds jest-dom matchers and a `<dialog>` polyfill. Components that call the API mock `#lib/api/client.ts` (`vi.mock` keeping `ApiError`, replacing `api`). The job stream uses `MockEventSource` (`src/lib/testing/mockEventSource.ts`: `open()`, `emit(type, data, id)`, `fail()`), passed in through the components' `EventSourceImpl` prop. Countdowns use Vitest fake timers (`setTimeout`, `setInterval`, `Date`). The chip editor is tested on its DOM helpers (`chipEditor.test.ts`) and as a component, with hand-made clipboard events (jsdom has no `DataTransfer`). `schema.test.ts` fails when `schema.d.ts` no longer matches `openapi.json`.
+- **E2E** (`web/e2e/`, `pnpm -C web test:e2e`, after `pnpm -C web build`): `playwright.config.ts` starts two `obt serve --engine-override fake --no-browser` servers on fixed loopback ports (41731 and 41732, or `OBT_E2E_PORT` and the next one) with temporary data dirs. The first one gets an `OBT_FAKE_ENGINE_SCRIPT` that answers the quality stages (two glossary names and a review suffix; `quality.spec.ts` runs analyze → translate with the `quality` preset → findings and corrections in Review → bilingual export). The second one gets an `OBT_FAKE_ENGINE_SCRIPT` with scripted `rate_limited` failures and runs only `rate-limit.spec.ts`. `global-setup.ts` builds the fixture EPUB with `tests/helpers/books.py`. The `problems` fixture in `e2e/helpers.ts` fails a test on any CSP violation or uncaught page error. `a11y.spec.ts` runs axe (WCAG 2 A/AA) on every screen in light and dark and fails on serious or critical violations.
+- **Screenshots:** `OBT_E2E_SCREENSHOTS=<dir> pnpm -C web exec playwright test --project=main screenshots` saves every screen in light and dark at 1280×800 (skipped otherwise).
+- **Packaging** (`tests/packaging/`): the build and release helpers in `scripts/` (importable in tests through `pythonpath = ["scripts"]`) are tested offline. `check_dist.py` runs on small hand-made wheels and sdists (leaked files, missing UI, wrong version); `wheel_smoke.py` runs against a fake `obt` script that serves on loopback (broken UI, wrong version, early exit, ignoring Ctrl-C); `hatch_build.py` with a fake `pnpm`; `release_notes.py` on a sample changelog; `test_workflows.py` pins the release workflow's shape (tag trigger, CI first, trusted publishing). The real artifacts are checked in CI (`package` job).
+- **Docs links** (`tests/test_docs_links.py`): every relative link (and `#anchor`) in `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `CLAUDE.md` and `docs/**` must resolve. External links are not fetched.
+- **DOCX and PDF books** are generated in code: `tests/helpers/docx.py` (`build_sample_docx`, with python-docx: headings, formatted runs, a hyperlink, a bookmark, a PAGE field, lists, a table, an image and a caption) and `tests/helpers/pdf.py` (`build_sample_pdf`: a hand-written PDF 1.4 with two chapters over four pages, a running header, page numbers, a footnote and an image with its caption; no PDF library).
+- **PDF without docling:** the default run never imports docling. `tests/helpers/fake_docling.py` patches `formats/pdf.py` (`install(monkeypatch)`) to "convert" any PDF into the recorded docling export of the sample PDF (`tests/fixtures/pdf/sample.docling.json`, two batches of two pages), and `remove(monkeypatch)` makes the `pdf` extra look uninstalled. The mapping, the import, the API, the CLI and the end-to-end flow run on it. The `pdf` tests run the real docling and also check that the recorded export still matches what docling produces; after a docling upgrade that changes it, re-record the fixture from `build_sample_pdf` (one `export_to_dict()` per batch of two pages).
+- Keep binary fixtures to a minimum. A real Gutenberg EPUB (with its license notice kept) may be added later; for now `public-domain-short/` stands in for it.
 
 ## Markers
 
@@ -51,9 +71,18 @@ web/e2e/*.spec.ts             # Playwright
 | *(none)* | Default offline suite | `uv run pytest` |
 | `live` | Calls a real engine (Claude subscription or API) | `OBT_LIVE_TESTS=1 uv run pytest -m live` |
 | `epubcheck` | Validates produced EPUBs with epubcheck | `uv run pytest -m epubcheck` (needs `EPUBCHECK_JAR` or `epubcheck` on PATH) |
+| `pdf` | Converts PDFs with the real docling (`pdf` extra) | `uv sync --extra pdf`, then `OBT_PDF_TESTS=1 uv run pytest -m pdf` (the first run downloads docling's models) |
 | `slow` | Takes longer than 2 s; still offline | included by default; `-m "not slow"` for quick loops |
 
 Live tests are **smoke tests only**: one tiny chunk, asserting structure, not wording. They must not burn meaningful quota.
+
+How the markers are enforced (`tests/conftest.py`):
+- `live` tests are skipped unless `OBT_LIVE_TESTS=1`. When enabled, they are also allowed to open sockets.
+- `epubcheck` tests are skipped unless `EPUBCHECK_JAR` is set or `epubcheck` is on PATH.
+- `pdf` tests are skipped unless `OBT_PDF_TESTS=1` and docling is installed. When enabled, they may open sockets (the model download from Hugging Face) and ignore `DeprecationWarning`s, which docling raises from its own code.
+- A marker-selected run (`-m ...`) drops the coverage gate, since it only exercises a slice of the code, and an opt-in marker suite with no tests yet exits 0.
+- Every test starts with the `OBT_*` environment variables cleared, and logging handlers installed by `configure_logging` are removed afterwards.
+- Hypothesis profiles: `dev` (default) and `ci` (`derandomize=True`), selected with `HYPOTHESIS_PROFILE`. CI sets `HYPOTHESIS_PROFILE=ci`.
 
 ## The engine contract suite
 
@@ -61,18 +90,22 @@ Live tests are **smoke tests only**: one tiny chunk, asserting structure, not wo
 - a successful engine
 - an engine forced into rate-limit, auth-required, invalid-output and unavailable states
 
-For `claude-subscription` and `anthropic-api`, these states come from a mocked SDK. For `fake`, they come from its modes.
+For `claude-subscription` and `anthropic-api`, these states come from a mocked SDK (`tests/engine_mocks.py`: a fake `claude_agent_sdk.query` and a fake `anthropic` client that use the SDKs' real message and exception types). For `fake`, they come from its modes. The factories live in `tests/contract/harnesses.py`.
+
+For `codex-cli` and `gemini-cli`, they come from **stub executables**: `tests/fixtures/bin/fake_cli.py` (stdlib only) behind a generated wrapper named `codex` or `gemini` (`tests/helpers/stub_cli.py`). The stub prints scripted JSONL (event builders in `tests/helpers/cli_events.py`, recorded error runs in `tests/fixtures/engines/{codex,gemini}/*.jsonl`), writes the given stderr, exits with the given status or hangs, and records its argv, stdin, working directory, the files in it and a whitelist of environment variables, so tests check the lockdown flags and the isolated temp directory. The real `codex` or `gemini` is never run. For `ollama`, they come from an `httpx2.MockTransport` (`tests/helpers/ollama_mock.py`); no socket is opened. `run_cli` itself is tested against the same stub (`tests/unit/engines/test_subprocess_cli.py`): streaming, verbatim arguments, temp cwd, non-zero exit with stderr, and the process group (the stub plus a child it spawned) killed on timeout and on cancel.
 
 Every engine must pass these checks:
 - `translate` returns exactly the requested ids, and the texts pass placeholder validation
 - usage is reported, or `None` if the engine lacks `reports_usage`
 - vendor errors map to `RateLimited` (with `retry_after` when the vendor provides one), `AuthRequired`, `EngineUnavailable` and `InvalidOutput`
 - malformed JSON, missing ids or broken placeholders raise `InvalidOutput`, never a partial result
-- `health()` returns the right state for: not installed, not logged in, ok
-- no credential files are read; a fixture asserts nothing opens paths under `~/.claude`, `~/.codex` or `~/.gemini`
+- `health()` returns the right state for: not installed (skipped for `anthropic-api`, which has nothing to install separately), not logged in, ok
+- no credential files are read; an autouse fixture (`tests/credential_guard.py`, also active in `tests/unit/engines/`) patches `open`, `io.open`, `os.open` and `Path.open` and fails before any path under `~/.claude`, `~/.codex` or `~/.gemini` is opened
 - cancellation (`asyncio.CancelledError`) propagates and leaves no orphan subprocess
 
 New engines (E09) are only accepted once they pass this suite.
+
+The opt-in smoke tests `test_live_claude_subscription_smoke` and `test_live_anthropic_api_smoke` live in `tests/contract/test_live_smoke.py` (`@pytest.mark.live`). The E09 engines' smoke tests (`test_live_codex_cli_smoke`, `test_live_gemini_cli_smoke`, `test_live_ollama_smoke`) also need a per-engine flag on top of `OBT_LIVE_TESTS=1`: `OBT_LIVE_CODEX=1`, `OBT_LIVE_GEMINI=1`, `OBT_LIVE_OLLAMA=1` (model: `OBT_LIVE_OLLAMA_MODEL`, default `gemma3`).
 
 ## Coverage
 
@@ -85,8 +118,16 @@ New engines (E09) are only accepted once they pass this suite.
 | Job | Steps |
 |---|---|
 | `python` | `uv sync` → `ruff check` → `ruff format --check` → `pyright` → `pytest` (coverage gate) on Ubuntu, with Python 3.12 and 3.13 |
-| `web` | `pnpm install` → `svelte-check` → `vitest run` → `build` |
-| `e2e` | needs `python` and `web`; builds the UI, then runs `playwright test` against `obt serve --engine fake` |
+| `web` | `pnpm install` → `pnpm lint` (Prettier + ESLint) → `svelte-check` → `vitest run` → `build` |
+| `e2e` | needs `python` and `web`; builds the UI, installs Chromium, then runs `playwright test` against `obt serve --engine-override fake`; uploads `web/test-results/` when it fails |
 | `epubcheck` | Java + epubcheck; `pytest -m epubcheck` |
+| `pdf` | `uv sync --extra pdf` (CPU PyTorch); `OBT_PDF_TESTS=1 pytest -m pdf` (with epubcheck); the license test with the extra installed; caches the Hugging Face models |
+| `package` | needs `python` and `web`; builds the UI, `uv build`, then `scripts/check_dist.py dist/` (the wheel has `server/static/index.html`, the scripts, styles and fonts it references, the console scripts; no `web/`, `node_modules`, tests or fixtures; the sdist has the `web/` sources and the built UI, and no local folders) and `scripts/wheel_smoke.py dist/` (clean venv: `obt --version`, `obt doctor --engine fake`, `obt serve --engine-override fake`, `GET /api/health` = 200 with the version, `GET /` = the UI's HTML, one of its scripts loads, Ctrl-C exits 0) |
 
 `live` tests never run in CI.
+
+The release workflow (`.github/workflows/release.yml`, on `v*` tags) calls this CI workflow first, then repeats the packaging checks with `--version <tag>` and runs the smoke test on Linux and macOS with Python 3.12 and 3.13, with `--expect-version <tag>`, before publishing.
+
+A `detect` job looks for `web/e2e/*.spec.ts` and for `mark.epubcheck` in `tests/`, and skips the `e2e` and `epubcheck` jobs when there is nothing to run (both run since E06 and E01).
+
+A license test (`tests/test_licenses.py`) runs `pip-licenses` over the transitive runtime dependencies and fails on GPL/AGPL/LGPL, or on any license outside the ADR 0006 allowlist. With the `pdf` extra installed, it also checks what the extra adds, against the licenses reviewed in [ADR 0007](adr/0007-pdf-import-via-docling-converted-to-epub.md).

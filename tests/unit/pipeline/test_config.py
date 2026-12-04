@@ -1,0 +1,252 @@
+"""The pipeline configuration (E02 minimal model, typed in E04) and the glossary files."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from openbooktranslation.formats.base import FormatOptions
+from openbooktranslation.pipeline.config import (
+    ConfigError,
+    PipelineConfig,
+    SegmentationConfig,
+    UnknownPresetError,
+    available_presets,
+    format_options_for,
+    format_validation_error,
+    is_language_tag,
+    load_config,
+    load_preset,
+    pipeline_json_schema,
+    save_config,
+    valid_output_formats,
+)
+from openbooktranslation.pipeline.glossary import GlossaryEntry, load_glossary, save_glossary
+
+
+def test_presets_are_available() -> None:
+    assert available_presets() == ["fast", "quality"]
+
+
+@pytest.mark.parametrize(("name", "effort"), [("fast", "low"), ("quality", "high")])
+def test_presets_load(name: str, effort: str) -> None:
+    config = load_preset(name, target_language="pt-BR")
+    assert config.version == 1
+    assert (config.source_language, config.target_language) == ("auto", "pt-BR")
+    assert config.engine.effort == effort
+    assert config.engine.id == "claude-subscription"
+    assert config.engine.concurrency == 1
+    assert config.stages.translate.chunk_tokens == 2000
+    assert config.stages.translate.max_retries == 2
+    assert config.stages.translate.context.previous_blocks == 3
+    assert config.output.format == "epub"
+    assert config.segmentation.skip_selectors == []
+
+
+def test_presets_differ_in_quality_stages() -> None:
+    fast = load_preset("fast", target_language="de")
+    quality = load_preset("quality", target_language="de", source_language="en")
+    assert fast.stages.analyze.enabled is False
+    assert (fast.stages.review.enabled, fast.stages.review.llm_pass) == (False, False)
+    assert quality.stages.analyze.enabled is True
+    assert (quality.stages.review.enabled, quality.stages.review.llm_pass) == (True, True)
+
+
+def test_presets_match_the_model_defaults_except_effort_and_stages() -> None:
+    fast = load_preset("fast", target_language="de")
+    default = PipelineConfig(target_language="de")
+    assert fast.engine.model_copy(update={"effort": "medium"}) == default.engine
+    assert fast.stages.translate == default.stages.translate
+    assert fast.output == default.output
+
+
+def test_unknown_preset() -> None:
+    with pytest.raises(UnknownPresetError, match="turbo"):
+        load_preset("turbo", target_language="de")
+    with pytest.raises(UnknownPresetError):
+        load_preset("../fast", target_language="de")
+
+
+@pytest.mark.parametrize("tag", ["en", "pt-BR", "zh-Hant-TW", "sr-Latn", "gsw", "es-419"])
+def test_language_tags_accepted(tag: str) -> None:
+    assert is_language_tag(tag)
+    assert PipelineConfig(target_language=tag).target_language == tag
+
+
+@pytest.mark.parametrize("tag", ["", "e", "english language", "pt_BR", "../x", "pt-", "auto"])
+def test_bad_target_languages_rejected(tag: str) -> None:
+    with pytest.raises(ValidationError):
+        PipelineConfig(target_language=tag)
+
+
+def test_source_language_may_be_auto() -> None:
+    assert PipelineConfig(target_language="de").source_language == "auto"
+    with pytest.raises(ValidationError):
+        PipelineConfig(target_language="de", source_language="??")
+
+
+def test_round_trip(tmp_path: Path) -> None:
+    path = tmp_path / "pipeline.yaml"
+    config = load_preset("quality", target_language="ja")
+    config = config.model_copy(
+        update={
+            "stages": config.stages.model_copy(
+                update={
+                    "translate": config.stages.translate.model_copy(
+                        update={"style_prompt": "Keep the archaic tone.", "chunk_tokens": 900}
+                    )
+                }
+            ),
+            "segmentation": SegmentationConfig(skip_selectors=["span.latin"]),
+        }
+    )
+    save_config(path, config)
+    assert load_config(path) == config
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# ")
+    assert text.index("version") < text.index("target_language") < text.index("engine")
+
+
+def test_save_keeps_the_leading_comment_block(tmp_path: Path) -> None:
+    path = tmp_path / "pipeline.yaml"
+    path.write_text("# my notes\n# second line\nversion: 1\ntarget_language: de\n", "utf-8")
+    config = load_config(path)
+    save_config(path, config.model_copy(update={"target_language": "fr"}))
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# my notes\n# second line\n")
+    assert load_config(path).target_language == "fr"
+
+
+def test_minimal_file_gets_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "pipeline.yaml"
+    path.write_text("version: 1\ntarget_language: de\n", encoding="utf-8")
+    assert load_config(path) == PipelineConfig(target_language="de")
+
+
+@pytest.mark.parametrize(
+    ("yaml_text", "expected"),
+    [
+        ("colour: red\n", ["colour", "allowed keys here: version, source_language"]),
+        (
+            "stages:\n  translate:\n    chunk_token: 10\n",
+            ["stages.translate.chunk_token", "did you mean 'chunk_tokens'?"],
+        ),
+        ("engine:\n  modle: x\n", ["engine.modle", "did you mean 'model'?"]),
+        ("output:\n  format: pdf\n", ["output.format"]),
+        ("engine:\n  id: gpt-cli\n", ["engine.id", "Unknown engine 'gpt-cli'"]),
+        ("engine:\n  concurrency: 0\n", ["engine.concurrency"]),
+        ("segmentation:\n  skip_selectors: ['  ']\n", ["skip_selectors", "empty"]),
+        ("stages:\n  translate:\n    context: {previous_blocks: -1}\n", ["previous_blocks"]),
+    ],
+)
+def test_invalid_config_messages(tmp_path: Path, yaml_text: str, expected: list[str]) -> None:
+    path = tmp_path / "pipeline.yaml"
+    path.write_text("version: 1\ntarget_language: de\n" + yaml_text, encoding="utf-8")
+    with pytest.raises(ConfigError) as info:
+        load_config(path)
+    for fragment in expected:
+        assert fragment in str(info.value)
+
+
+def test_unknown_key_below_a_scalar_is_reported_plainly() -> None:
+    with pytest.raises(ValidationError) as info:
+        PipelineConfig.model_validate({"target_language": "de", "version": {"x": 1}})
+    assert "version" in format_validation_error(info.value, PipelineConfig)
+
+
+def test_json_schema_is_exported() -> None:
+    schema = pipeline_json_schema()
+    assert schema["title"] == "PipelineConfig"
+    assert schema["additionalProperties"] is False
+    assert set(schema["properties"]) == {
+        "version",
+        "source_language",
+        "target_language",
+        "engine",
+        "stages",
+        "output",
+        "segmentation",
+    }
+    assert schema["required"] == ["target_language"]
+    defs = schema["$defs"]
+    assert defs["TranslateStage"]["properties"]["chunk_tokens"]["minimum"] == 1
+    assert defs["OutputConfig"]["properties"]["format"]["enum"] == [
+        "epub",
+        "bilingual-epub",
+        "md",
+        "txt",
+        "docx",
+    ]
+    json.dumps(schema)  # serializable as-is
+
+
+def test_format_options_for_applies_skip_selectors() -> None:
+    config = PipelineConfig(
+        target_language="de", segmentation=SegmentationConfig(skip_selectors=["div.poem"])
+    )
+    base = FormatOptions(chapter_patterns=("^part",))
+    options = format_options_for(config, base)
+    assert options.segmentation.skip_selectors == ("div.poem",)
+    assert options.chapter_patterns == ("^part",)
+    assert format_options_for(PipelineConfig(target_language="de")) == FormatOptions()
+
+
+def test_valid_output_formats() -> None:
+    assert valid_output_formats("epub") == ("epub", "bilingual-epub")
+    assert valid_output_formats("md") == ("md",)
+    assert valid_output_formats("txt") == ("txt",)
+    assert valid_output_formats("docx") == ("docx", "epub")
+    assert valid_output_formats("pdf") == ()
+
+
+def test_load_config_errors(tmp_path: Path) -> None:
+    path = tmp_path / "pipeline.yaml"
+    with pytest.raises(ConfigError, match="not found"):
+        load_config(path)
+    path.write_text("version: [unclosed", encoding="utf-8")
+    with pytest.raises(ConfigError, match="YAML"):
+        load_config(path)
+    path.write_text("- a list\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="mapping"):
+        load_config(path)
+    path.write_text("version: 2\ntarget_language: de\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="version"):
+        load_config(path)
+
+
+def test_glossary_round_trip(tmp_path: Path) -> None:
+    path = tmp_path / "glossary.yaml"
+    save_glossary(path, [])
+    assert load_glossary(path) == []
+    entries = [
+        GlossaryEntry(term="Hogwarts", translation="Hogwarts", note="never translate"),
+        GlossaryEntry(term="wand", translation="varinha"),
+    ]
+    save_glossary(path, entries)
+    assert load_glossary(path) == entries
+
+
+def test_glossary_missing_or_empty_file_is_empty(tmp_path: Path) -> None:
+    path = tmp_path / "glossary.yaml"
+    assert load_glossary(path) == []
+    path.write_text("", encoding="utf-8")
+    assert load_glossary(path) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("[unclosed", "YAML"),
+        ("term: x\n", "list"),
+        ("- {term: '', translation: x}\n", "term"),
+        ("- {term: x, translation: y, colour: red}\n", "colour"),
+    ],
+)
+def test_glossary_errors(tmp_path: Path, text: str, match: str) -> None:
+    path = tmp_path / "glossary.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match=match):
+        load_glossary(path)

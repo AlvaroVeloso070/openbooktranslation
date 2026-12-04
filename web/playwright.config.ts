@@ -1,0 +1,98 @@
+import { defineConfig, devices } from '@playwright/test';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+// End-to-end specs (web/e2e/) run against the real server, `obt serve --engine-override fake`,
+// with a throwaway data directory: two servers, one whose fake engine answers the quality
+// stages and one whose fake engine is scripted to hit a rate limit (OBT_FAKE_ENGINE_SCRIPT). The UI must be built first (`pnpm build`).
+//
+// The config is evaluated by the runner and by every worker; the temp directory is created once
+// and handed down through the environment.
+const ROOT = resolve(import.meta.dirname, '..');
+const PORT = Number(process.env.OBT_E2E_PORT ?? 41731);
+const LIMIT_PORT = PORT + 1;
+
+if (!process.env.OBT_E2E_TMP) {
+	const tmp = mkdtempSync(join(tmpdir(), 'obt-e2e-'));
+	for (const dir of ['data-main', 'data-limit', 'books']) mkdirSync(join(tmp, dir));
+	// Rate limits on engine calls 3 and 10 of the process (calls are counted across jobs); the
+	// rate-limit spec runs two imports of the six-chunk fixture book in order.
+	writeFileSync(
+		join(tmp, 'fake-script.json'),
+		JSON.stringify({
+			mode: 'prefix',
+			latency: 0.15,
+			failures: [
+				{ call: 3, error: 'rate_limited', retry_after: 30 },
+				{ call: 10, error: 'rate_limited', retry_after: 3 }
+			]
+		})
+	);
+	// The main server's fake engine answers the quality stages (E07): the analysis proposes two
+	// names and the LLM review appends " (revisto)" to every block it is sent.
+	writeFileSync(
+		join(tmp, 'quality-script.json'),
+		JSON.stringify({
+			mode: 'prefix',
+			analysis: {
+				terms: [
+					{ term: 'Fox', translation: 'Raposa', kind: 'name', note: '' },
+					{ term: 'Crow', translation: 'Corvo', kind: 'name', note: '' }
+				],
+				style_notes: 'Plain, lively fable prose for young readers.'
+			},
+			review_suffix: ' (revisto)'
+		})
+	);
+	process.env.OBT_E2E_TMP = tmp;
+}
+const TMP = process.env.OBT_E2E_TMP;
+
+function server(port: number, dataDir: string, env: Record<string, string> = {}) {
+	return {
+		command: `uv run obt --data-dir "${join(TMP, dataDir)}" serve --no-browser --port ${port} --engine-override fake`,
+		cwd: ROOT,
+		url: `http://127.0.0.1:${port}/api/health`,
+		reuseExistingServer: false,
+		timeout: 120_000,
+		stdout: 'ignore' as const,
+		stderr: 'pipe' as const,
+		env: { ...env, OBT_LOG_LEVEL: 'WARNING' }
+	};
+}
+
+export default defineConfig({
+	testDir: 'e2e',
+	testMatch: '**/*.spec.ts',
+	globalSetup: './e2e/global-setup.ts',
+	forbidOnly: !!process.env.CI,
+	fullyParallel: false,
+	workers: 1,
+	retries: process.env.CI ? 1 : 0,
+	timeout: 60_000,
+	expect: { timeout: 15_000 },
+	reporter: process.env.CI ? [['github'], ['list']] : 'list',
+	use: {
+		...devices['Desktop Chrome'],
+		viewport: { width: 1280, height: 800 },
+		trace: 'retain-on-failure',
+		acceptDownloads: true
+	},
+	projects: [
+		{
+			name: 'main',
+			testIgnore: '**/rate-limit.spec.ts',
+			use: { baseURL: `http://127.0.0.1:${PORT}` }
+		},
+		{
+			name: 'rate-limit',
+			testMatch: '**/rate-limit.spec.ts',
+			use: { baseURL: `http://127.0.0.1:${LIMIT_PORT}` }
+		}
+	],
+	webServer: [
+		server(PORT, 'data-main', { OBT_FAKE_ENGINE_SCRIPT: join(TMP, 'quality-script.json') }),
+		server(LIMIT_PORT, 'data-limit', { OBT_FAKE_ENGINE_SCRIPT: join(TMP, 'fake-script.json') })
+	]
+});

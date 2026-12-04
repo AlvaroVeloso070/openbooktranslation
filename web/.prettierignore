@@ -1,0 +1,7 @@
+.svelte-kit/
+build/
+test-results/
+pnpm-lock.yaml
+src/lib/api/schema.d.ts
+src/lib/api/openapi.json
+patches/

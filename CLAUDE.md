@@ -11,7 +11,7 @@ OpenBookTranslation is a local-first, open-source tool that translates whole boo
   - FastAPI backend serving a SvelteKit static frontend on `127.0.0.1`
   - SQLite per project
   - EPUB handled with `zipfile` + `lxml`
-- **Engines** are pluggable adapters. The MVP engines are the user's Claude subscription (through `claude-agent-sdk`) and an Anthropic API key.
+- **Engines** are pluggable adapters. The MVP engines are the user's Claude subscription (through `claude-agent-sdk`) and an Anthropic API key; E09 added the Codex CLI, the Gemini CLI (both driven through `engines/subprocess_cli.py`) and Ollama.
 - **Before writing code, read:**
   - [docs/architecture.md](docs/architecture.md)
   - [docs/testing.md](docs/testing.md)
@@ -39,23 +39,31 @@ Everything in this repository is written in **English**: code, identifiers, comm
 
 ## Commands
 
-The commands become valid once epic E00 lands.
+These work since epic E00. `obt serve` and the Playwright specs become functional with E05/E06.
 
 ```bash
 uv sync                              # install deps (incl. dev group)
 uv run pytest                        # unit + integration tests, coverage gate
 uv run pytest -m live                # opt-in real-engine smoke tests (needs OBT_LIVE_TESTS=1)
 uv run pytest -m epubcheck           # opt-in EPUB validation (needs Java + epubcheck)
+uv sync --extra pdf                  # optional PDF support (docling, CPU PyTorch; ~1 GB)
+OBT_PDF_TESTS=1 uv run pytest -m pdf # opt-in real docling conversions (needs the pdf extra)
 uv run ruff check . && uv run ruff format --check .
 uv run pyright
+uv run pre-commit install            # once per clone: ruff + hygiene hooks on commit
 uv run obt --help                    # CLI
 uv run obt serve                     # web UI (after E05/E06)
 
 pnpm -C web install
+pnpm -C web check                    # svelte-check (types)
 pnpm -C web test                     # Vitest
-pnpm -C web test:e2e                 # Playwright (starts `obt serve` with the fake engine)
+pnpm -C web test:e2e                 # Playwright (starts `obt serve` with the fake engine, from E06)
 pnpm -C web build                    # builds into src/openbooktranslation/server/static
+uv build                             # sdist + wheel with the built UI (see CONTRIBUTING.md#building-the-package)
+uv run python scripts/check_dist.py dist/ && uv run python scripts/wheel_smoke.py dist/
 ```
+
+Running a subset of tests by path (e.g. `uv run pytest tests/unit/test_cli.py`) trips the coverage gate; add `--no-cov` for quick loops. Marker-selected runs (`-m ...`) drop the gate automatically.
 
 ## Code conventions
 

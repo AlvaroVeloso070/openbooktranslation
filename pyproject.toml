@@ -1,0 +1,229 @@
+[project]
+name = "openbooktranslation"
+# The version comes from the git tag (hatch-vcs); see [tool.hatch.version].
+dynamic = ["version"]
+description = "Local-first, open-source pipelines for translating whole books with LLMs you already have access to."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Veloso" }]
+requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Text Processing :: Linguistic",
+]
+dependencies = [
+    "anthropic>=2.17.0",
+    "claude-agent-sdk>=0.2.189",
+    "cssselect>=1.6.0",
+    "fastapi>=0.165.1",
+    "httpx2>=2.18.0",
+    "jinja2>=3.1.6",
+    "lxml>=6.2.1",
+    "markdown-it-py>=4.3.0",
+    "platformdirs>=4.14.9",
+    "pydantic>=2.14.4",
+    "python-docx>=1.2.0",
+    "python-multipart>=0.0.34",
+    "pyyaml>=6.0.4",
+    "rich>=15.0.0",
+    "typer>=0.26.0", # docling-core (pdf extra) needs typer<0.28
+    "uvicorn[standard]>=0.55.0",
+]
+
+[project.optional-dependencies]
+# PDF import (E08): docling (MIT) analyses the pages with layout models that run on PyTorch.
+# OCR of scanned pages uses RapidOCR on onnxruntime (both Apache-2.0 / MIT). Heavy (about 1 GB
+# with the CPU build of PyTorch), so it is optional. torch and torchvision
+# are listed only so uv can take their CPU builds (see [tool.uv.sources]); docling needs them.
+pdf = [
+    "docling-slim[format-pdf,models-local,convert-core,feat-ocr-rapidocr-onnx]>=2.156.0",
+    "torch>=2.2.2",
+    "torchvision>=0.17.0",
+]
+qa = [
+    "lingua-language-detector>=2.2.0",
+]
+
+[project.scripts]
+obt = "openbooktranslation.cli:app"
+openbooktranslation = "openbooktranslation.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/AlvaroVeloso070/openbooktranslation"
+Documentation = "https://github.com/AlvaroVeloso070/openbooktranslation/blob/main/docs/user-guide.md"
+Changelog = "https://github.com/AlvaroVeloso070/openbooktranslation/blob/main/CHANGELOG.md"
+Issues = "https://github.com/AlvaroVeloso070/openbooktranslation/issues"
+
+[build-system]
+requires = ["hatchling>=1.33", "hatch-vcs>=0.5"]
+build-backend = "hatchling.build"
+
+# ---------------------------------------------------------------- build
+
+[tool.hatch.version]
+# Single version source: the git tag (v0.1.0 -> 0.1.0). Untagged commits get a dev version
+# such as 0.1.dev42+g1234abc. An sdist carries its version in PKG-INFO. Building from a source
+# tree needs its git history (a clone, not a ZIP download).
+source = "vcs"
+
+[tool.hatch.build.hooks.custom]
+# Fails the sdist/wheel build when the web UI is not built (and builds it when pnpm is there).
+path = "scripts/hatch_build.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/openbooktranslation"]
+# The built UI is git-ignored; artifacts are included anyway.
+artifacts = ["src/openbooktranslation/server/static/**"]
+
+[tool.hatch.build.targets.sdist]
+# A whitelist, so local folders (.claude/, .venv/, caches) never end up in the sdist. The sdist
+# carries the web sources *and* the built UI, so installing from it needs no Node.
+only-include = [
+    "src",
+    "tests",
+    "web",
+    "docs",
+    "scripts",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    "LICENSE",
+    "uv.lock",
+]
+artifacts = ["src/openbooktranslation/server/static/**"]
+exclude = [
+    "web/node_modules",
+    "web/.svelte-kit",
+    "web/build",
+    "web/test-results",
+    "web/playwright-report",
+    "docs/images", # screenshots for the user guide; they only make the sdist bigger
+]
+
+[tool.uv]
+# The version is derived from git: refresh the editable install when tags or commits change.
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+
+[tool.uv.sources]
+# CPU builds of PyTorch for the pdf extra (the default Linux wheels pull ~3 GB of CUDA
+# libraries under NVIDIA's proprietary license). macOS wheels on PyPI are CPU-only already.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[dependency-groups]
+dev = [
+    "hatchling>=1.33.0",
+    "httpx>=0.29.0",
+    "hypothesis>=6.170.28",
+    "lingua-language-detector>=2.2.0",
+    "pip-licenses>=6.0.1",
+    "pre-commit>=4.7.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pytest-socket>=0.8.1",
+    "ruff>=0.17.6",
+    "types-lxml>=2026.2.16",
+    "types-pyyaml>=6.0.12.20261122",
+]
+
+# ---------------------------------------------------------------- ruff
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+extend-exclude = ["web", "src/openbooktranslation/server/static"]
+
+[tool.ruff.lint]
+select = [
+    "E",     # pycodestyle errors
+    "W",     # pycodestyle warnings
+    "F",     # pyflakes
+    "I",     # isort
+    "UP",    # pyupgrade
+    "B",     # flake8-bugbear
+    "SIM",   # flake8-simplify
+    "ASYNC", # flake8-async
+    "S",     # flake8-bandit
+    "PT",    # flake8-pytest-style
+    "RUF",   # ruff-specific
+]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is the point of a test; subprocess use in tests is controlled.
+# Async tests may block on small file checks (ASYNC240).
+"tests/**" = ["S101", "S603", "S607", "ASYNC240"]
+
+[tool.ruff.format]
+docstring-code-format = true
+# Code blocks in the docs are illustrative sketches; do not reformat them.
+exclude = ["*.md"]
+
+# ---------------------------------------------------------------- pyright
+
+[tool.pyright]
+include = ["src", "tests", "scripts"]
+extraPaths = ["src", "scripts"]
+exclude = ["**/node_modules", "**/__pycache__", ".venv", "web"]
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
+# basic everywhere (tests), strict for the package itself
+typeCheckingMode = "basic"
+strict = ["src"]
+
+# ---------------------------------------------------------------- pytest
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+# Build and release helpers (scripts/) are imported by their tests.
+pythonpath = ["scripts"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--disable-socket",
+    "--allow-unix-socket",
+    "--cov=openbooktranslation",
+    "--cov-branch",
+    "--cov-report=term-missing:skip-covered",
+    "--cov-fail-under=85",
+]
+markers = [
+    "live: calls a real LLM engine; skipped unless OBT_LIVE_TESTS=1",
+    "epubcheck: validates produced EPUBs with epubcheck (needs Java + epubcheck)",
+    "slow: takes longer than 2 s; still offline",
+    "pdf: converts PDFs with docling (pdf extra); skipped unless installed and OBT_PDF_TESTS=1",
+]
+filterwarnings = ["error"]
+
+# ---------------------------------------------------------------- coverage
+
+[tool.coverage.run]
+source = ["openbooktranslation"]
+branch = true
+
+[tool.coverage.report]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+]

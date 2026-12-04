@@ -28,52 +28,72 @@ This document is the technical reference for OpenBookTranslation. The epics in [
 
 ```
 src/openbooktranslation/
-  __init__.py
-  cli.py                  # typer app: translate, projects, doctor, serve
-  settings.py             # app settings (platformdirs paths, defaults)
-  logging.py
-  model.py                # Book, Document, Block, InlineSpan (pydantic)
+  __init__.py             # __version__ (from package metadata)
+  __main__.py             # python -m openbooktranslation
+  cli.py                  # typer app: version, doctor, translate, projects, export, analyze, qa, serve
+  settings.py             # app settings (platformdirs paths, env overrides, settings.yaml)
+  logging.py              # configure_logging: stderr + rotating <data_dir>/logs/obt.log
+  model.py                # Book, Document, Block, InlineSpan (pydantic), estimate_tokens
+  xmlutil.py              # safe lxml parsing (+ lxml.html fallback), prolog-preserving serialization
   formats/
-    base.py               # Reader / Writer protocols, format registry
+    base.py               # Reader / Writer protocols, options, format registry
+    errors.py             # InvalidBook, UnsupportedBook("encrypted"), UnsafeBook, BookTooLarge, BookMismatch
     epub/
       reader.py           # container.xml → OPF → spine → XHTML docs
       segmenter.py        # XHTML → Blocks (+ inline placeholders)
       writer.py           # Blocks + translations → new EPUB (in-place rewrite)
+      bilingual.py        # (E07) bilingual-epub: each original block followed by its translation
       ncx.py              # toc.ncx labels (EPUB 2)
+      builder.py          # (E08) a new EPUB 3 from any Book (DOCX → EPUB, PDF import)
     text.py               # TXT / Markdown reader & writer
-    pdf.py                # (E08, optional extra) docling-based reader
-    docx.py               # (E08)
+    pdf.py                # (E08, `pdf` extra) docling → Book → EPUB, at import
+    docx.py               # (E08) python-docx reader & in-place writer
   placeholders.py         # encode / decode / validate inline placeholders
   storage/
-    paths.py              # data dir, project folder layout
+    paths.py              # data dir, project folder layout, slugs
     db.py                 # SQLite connection, migrations (PRAGMA user_version)
-    migrations/           # 0001_init.sql, ...
-    repository.py         # typed queries: blocks, translations, jobs, usage
-    project.py            # create/import/open/delete projects
+    migrations/           # 0001_init.sql, 0002_source_checksum.sql, 0003_quality.sql (E07)
+    errors.py             # InvalidTransition, UnknownBlockError, UnknownJobError, ProjectNotFoundError, ProjectLockedError
+    lock.py               # ProjectLock: per-project lock file (one writer process per project)
+    repository.py         # typed async queries + state transitions: blocks, translations, jobs, usage
+    project.py            # ProjectStore: create (import) / open / list / delete; Project
   engines/
     base.py               # Engine protocol, request/result models
     errors.py             # RateLimited, AuthRequired, EngineUnavailable, InvalidOutput, EngineError
     registry.py           # engine id → factory, capability metadata
-    fake.py               # FakeEngine (identity / scripted / failing)
+    fake.py               # FakeEngine (identity / prefix / scripted / failing)
     claude_subscription.py# claude-agent-sdk based
     anthropic_api.py      # anthropic SDK based
   pipeline/
-    config.py             # PipelineConfig (pydantic) + YAML load/save
+    config.py             # PipelineConfig (pydantic, typed sections) + YAML load/save, presets, JSON schema
+    glossary.py           # GlossaryEntry + glossary.yaml load/save
     presets/              # fast.yaml, quality.yaml
-    chunker.py            # token-budget chunking with context
-    prompts/              # jinja2 templates: translate.j2, analyze.j2, review.j2
-    stages/               # ingest, analyze, translate, review, rebuild
-    runner.py             # PipelineRunner: orchestrates stages, emits events
+    chunker.py            # token-budget chunking + continuity context
+    prompts/              # jinja2 templates + render functions: translate.j2, analyze.j2, review.j2
+    stages/               # translate.py, rebuild.py (export), analyze.py, review.py (E07)
+    runner.py             # PipelineRunner: plans chunks, runs the translate stage with N workers, emits events
     events.py             # event models + in-process EventBus
-    jobs.py               # JobManager: start/pause/resume/cancel, concurrency
-  qa/                     # (E07) deterministic checks
+    jobs.py               # JobManager: start/pause/resume/cancel, auto-resume, crash recovery
+  qa/                     # (E07) deterministic checks: placeholders, length, untranslated, glossary, artifacts
   server/
-    app.py                # FastAPI factory, security middleware, static mount
-    routers/              # projects.py, pipeline.py, jobs.py, blocks.py, exports.py, engines.py
-    static/               # built frontend (generated; git-ignored)
+    app.py                # create_app: FastAPI factory, error handlers, static mount with SPA fallback
+    security.py           # LocalSecurityMiddleware: Host/Origin checks, body limit, security headers
+    errors.py             # uniform error body + domain exception → HTTP status mapping
+    schemas.py            # request/response models (the OpenAPI contract for web/)
+    state.py              # AppState (settings, ProjectStore, JobManager, EngineRegistry) + dependencies
+    sse.py                # job event stream: snapshot, Last-Event-ID replay, heartbeats
+    health.py             # engine health cache (30 s)
+    fake_script.py        # test-only scripted fake engine (OBT_FAKE_ENGINE_SCRIPT)
+    serve.py              # `obt serve`: bind checks, uvicorn, browser
+    openapi.py            # exports the schema to web/src/lib/api/openapi.json
+    routers/              # system.py, projects.py, blocks.py, config.py, jobs.py, exports.py, quality.py
+    static/               # built frontend (generated; git-ignored; shipped in the wheel)
 web/                      # SvelteKit source
-tests/                    # mirrors src/ ; fixtures/ ; contract/ ; e2e lives in web/
+scripts/                  # build and release helpers: hatch_build.py, check_dist.py, wheel_smoke.py, release_notes.py
+tests/                    # mirrors src/ ; fixtures/ ; contract/ ; packaging/ ; e2e lives in web/
 ```
+
+**Packaging** (E10): the build backend is hatchling, with the version taken from the git tag by `hatch-vcs` (`v0.1.0` → `0.1.0`; `__version__` reads the installed metadata). `server/static/` is declared as a build *artifact*, so the git-ignored UI build goes into both the wheel and the sdist; the sdist also carries the `web/` sources. A build hook (`scripts/hatch_build.py`) fails the sdist/wheel build when `static/index.html` is missing, after trying `pnpm -C web install --frozen-lockfile && pnpm -C web build` when pnpm is available; editable installs skip it. The result runs with `uvx openbooktranslation serve`, without Node.js. Releases: see [CONTRIBUTING.md](../CONTRIBUTING.md#releasing).
 
 ## 3. Domain model
 
@@ -83,12 +103,14 @@ class InlineSpan(BaseModel):          # an inline element replaced by a placehol
     tag: str                          # qualified tag name, e.g. "{http://www.w3.org/1999/xhtml}em"
     attrs: dict[str, str]
     void: bool                        # <br/>, <img/> → ⟦n/⟧ ; otherwise ⟦n⟧…⟦/n⟧
+    nsmap: dict[str, str]             # namespace declarations made on the element itself
+    raw: str | None                   # opaque content restored verbatim (skipped <code>, comments)
 
 class Block(BaseModel):
     id: str                           # stable: f"{doc_index:04d}-{seq:05d}"
-    document_href: str                # path inside the EPUB (or "main" for TXT/MD)
+    document_href: str                # path inside the EPUB ("main" for TXT/MD, "main-NNNN" for DOCX)
     seq: int                          # order within the document
-    locator: str                      # xpath (EPUB) or line range (TXT/MD)
+    locator: str                      # element path (EPUB) or line range "12-15" (TXT/MD)
     kind: Literal["heading", "paragraph", "list_item", "table_cell", "caption", "toc_label", "other"]
     source: str                       # text with placeholders, whitespace-normalized
     spans: list[InlineSpan]
@@ -123,15 +145,32 @@ encoded: He said ⟦1⟧never⟦/1⟧ to ⟦2⟧⟦3⟧1⟦/3⟧⟦/2⟧…
   - proper nesting
   - no unknown numbers
 
-  A failure raises `InvalidOutput`, which triggers a retry.
+  `validate()` returns typed problems (`missing`, `duplicated`, `unknown`, `bad_nesting`, `stray_bracket`);
+  `decode()` raises `PlaceholderError`, which the engine layer turns into `InvalidOutput` to trigger a retry.
+- Empty elements and opaque content (skipped inline elements such as `<code>`, comments) use void
+  placeholders; opaque content is restored verbatim.
+- Literal `⟦` and `⟧` in the source are escaped by doubling them (`⟦⟦`, `⟧⟧`).
 - `encode(decode(x)) == x` is a property-tested invariant.
 
 ### Segmentation rules (EPUB)
 - **Block-level tags:** `p, h1–h6, li, dt, dd, blockquote, figcaption, caption, td, th, div, section, aside`.
+  Structural containers (`body`, `ul`, `ol`, `table`, `tr`, `figure`, `nav`, `pre`, ...) and inline elements
+  that contain block-level elements also separate blocks, but are not blocks themselves.
 - **A block** is the deepest block-level element that directly contains non-whitespace text. When a block element mixes direct text with nested block elements, each contiguous text run becomes its own block (`kind="other"`).
-- **Skipped:** `script, style, pre, code, math, svg`, any element with `translate="no"`, and `epub:type="pagebreak"`. The skip list is configurable.
-- **Navigation:** `nav.xhtml` (EPUB 3) is segmented like any document. `toc.ncx` `navLabel/text` entries (EPUB 2) become `toc_label` blocks.
-- Whitespace is normalized for the LLM. The writer restores leading and trailing whitespace from the original.
+- **Skipped:** `script, style, pre, code, math, svg`, any element with `translate="no"`, and `epub:type="pagebreak"`. The skip list is configurable (`skip_tags`, plus CSS `skip_selectors`, where a bare type selector matches any namespace). A skipped element *inside* a block becomes an opaque `⟦n/⟧` placeholder.
+- **Navigation:** `nav.xhtml` (EPUB 3) is segmented like any document, except that inside a `nav` the `a`/`span` label of each `li` is its own `toc_label` block (EPUB allows nothing else in a navigation `li`, so text cannot drift outside the link). `toc.ncx` `navLabel/text` entries (EPUB 2) become `toc_label` blocks; `pageList` labels are not translated.
+- **Locators** are element paths of local names, e.g. `/html[1]/body[1]/section[1]/p[3]`; a text run of a mixed-content element gets a `#k` suffix (the run after its k-th block-level child).
+- **Documents** of an EPUB: the XHTML spine items in reading order, then the nav document if it is not in the spine, then `toc.ncx`.
+- Whitespace (XML whitespace only; NBSP is kept) is normalized for the LLM. The writer restores leading and trailing whitespace from the original.
+- The writer re-segments each document it rewrites (with the same options) and only touches blocks whose translation differs from the source; documents without such blocks are copied byte for byte. It also updates `xml:lang`/`lang` on the root of rewritten documents.
+- When strict XML parsing fails (HTML doctype, tag soup), the reader falls back to `lxml.html` and logs a warning; such documents are written back with the HTML serializer.
+
+### Other formats (E08)
+
+- **Registry:** a `BookFormatHandler` may declare `exporters` (other output formats it can be written as, e.g. DOCX → EPUB through the builder), a `converter` and `import_as` (PDF: converted to EPUB at import).
+- **EPUB builder** (`formats/epub/builder.py`): writes a new EPUB 3 from a `Book` and its translations: `mimetype`, `container.xml`, `EPUB/package.opf` (a stable `urn:uuid` identifier, title, authors, language, `dcterms:modified`), `nav.xhtml` (one entry per document, named by its first heading), `style.css`, one `EPUB/text/chapter-NNNN.xhtml` per document and `EPUB/images/`. The structure comes from the block locators (element paths: lists, tables, figures, blockquotes, asides); line-range locators (TXT/MD) fall back to the block kind. Spans become XHTML (`em`, `strong`, `a` with `http(s)`/`mailto` links only, `img`, `br`, ...). An invalid translation falls back to the source and is reported.
+- **DOCX** (`formats/docx.py`, python-docx): paragraphs of the body, tables (`table[t]/tr[r]/td[c]/p[i]`), content controls and quotes become blocks; a level-1 heading (or the Title style) starts a document (`main-NNNN`). Headings come from the styles (`Title`, `Heading N`, outline levels), lists from the numbering. In each paragraph the most common run formatting is the base; other runs become spans that carry their `w:rPr`, hyperlinks become `a` spans, and tabs, breaks, images, fields and bookmarks become void placeholders. The writer rebuilds the runs of changed paragraphs in place (same `w:rPr`), and sets the language on the document defaults and core properties. Headers, footers, footnotes, comments and text boxes are not translated.
+- **PDF** (`formats/pdf.py`, `pdf` extra, [ADR 0007](adr/0007-pdf-import-via-docling-converted-to-epub.md)): docling converts the pages in batches of 8 (progress after each batch) in a worker thread; the export is mapped to a `Book`: running headers and footers (same text on three or more pages) and page numbers are dropped, chapters start at the title or at the top-level section headers, footnotes move to an `aside` at the end of their chapter, and pictures are kept as images with their captions. The builder writes it as `source.epub`, and the project is an EPUB project from then on (`source_sha256` is the PDF's checksum, so re-importing the PDF finds the project). Without the extra, `MissingExtraError` (an `UnsupportedBookError("install openbooktranslation[pdf]")`) is raised: API `415 missing_extra`, CLI exit code 1.
 
 ### Translation state
 
@@ -140,26 +179,48 @@ pending ──► in_progress ──► done
    ▲             │             │
    │             ▼             ▼ (user edit)
    └──────── failed          edited   (never overwritten by the pipeline)
+
+done / failed / edited ──(requeue: user asks to retranslate)──► pending
 ```
+
+The repository (`storage/repository.py`) enforces it. Batch operations are atomic: an illegal
+transition raises `InvalidTransition` (listing the offending blocks) and writes nothing.
+
+| from \ operation | `mark_in_progress` | `save_translations` | `mark_failed` | `edit_translation` | `reset_stale_in_progress` | `requeue` |
+|---|---|---|---|---|---|---|
+| `pending` | `in_progress` | illegal | illegal | `edited` | unchanged | unchanged |
+| `in_progress` | illegal | `done` | `failed` | `edited` | `pending` | illegal |
+| `done` | illegal | illegal | illegal | `edited` | unchanged | `pending` |
+| `failed` | `in_progress` | illegal | illegal | `edited` | unchanged | `pending` |
+| `edited` | illegal | skipped | skipped | `edited` | unchanged | `pending` |
+
+- A job translates `pending` and `failed` blocks, so `failed → in_progress` is direct (the
+  `failed → pending` arrow above is the same thing seen from the job's side).
+- A manual edit is allowed from every state. *Skipped* means a pipeline result for a block the
+  user edited while its chunk was in flight is dropped: the edit wins.
+- `mark_in_progress` counts an attempt (`attempts + 1`); `save_translations` clears `error`.
+- `requeue` is the user-driven way back (retranslating a block). It keeps the old `text` and
+  `attempts` until the new translation lands and clears `error`; an `in_progress` block cannot be
+  requeued (a job owns it).
 
 ## 4. Pipeline
 
 | Stage | Optional | Input → Output | Notes |
 |---|---|---|---|
-| **ingest** | no | file → `Book` | Format detected by extension and magic. DRM-protected EPUBs are rejected with a clear error. |
+| **ingest** | no | file → `Book` | Format detected by extension and magic. DRM-protected EPUBs are rejected with a clear error. A PDF is converted to EPUB first (see [Other formats](#other-formats-e08)). |
 | **normalize** | no | `Book` → blocks in SQLite | Runs once, at project import. Idempotent. |
-| **analyze** | yes (E07) | sample of blocks → `glossary.yaml`, style notes | The user can edit the result before translating. |
+| **analyze** | yes (E07) | sample of blocks → `glossary.yaml`, style notes | Runs before a job's first translation, or on demand. The user can edit the result before translating. |
 | **chunk** | no | pending blocks → `Chunk[]` | Deterministic. Packs blocks up to `chunk_tokens` without splitting a block (a single oversized block is its own chunk) and never crosses a document boundary. |
 | **translate** | no | `Chunk` → translations | Uses the engine. Validates JSON and placeholders, retries up to `max_retries`, then marks blocks `failed`. |
-| **review** | yes (E07) | translations → QA findings, optional LLM revision | Deterministic checks first (placeholders, length ratio, untranslated text). |
-| **rebuild** | no | blocks + translations → output file | `epub`, `bilingual-epub` (E07), `md`, `txt`. Untranslated blocks keep the source text and are reported. |
+| **review** | yes (E07) | translations → QA findings, optional LLM revision | Deterministic checks first (placeholders, length ratio, untranslated text, glossary, artifacts), then the optional LLM pass. |
+| **rebuild** | no | blocks + translations → output file | `epub`, `bilingual-epub` (E07), `md`, `txt`, `docx`. Untranslated blocks keep the source text and are reported. |
 
 ### Chunk context
 
 Each translate request carries:
 - the system prompt: role, source and target language, style prompt, glossary entries relevant to the chunk
 - the previous `context.previous_blocks` source/translation pairs, for continuity
-- optionally a chapter summary (E07)
+- the style notes of the analyze stage (E07), when there are any
 - the chunk itself, as JSON
 
 ### Translate request and response contract
@@ -189,15 +250,25 @@ engine:
   effort: medium               # low | medium | high (mapped per engine; ignored if unsupported)
   concurrency: 1               # parallel chunk requests; keep 1–2 for subscriptions
 stages:
-  analyze:  { enabled: false }
+  analyze:
+    enabled: false
+    sample_tokens: 600         # opening of each chapter sent to the analysis
+    max_total_tokens: 24000    # cap over the whole book
+    style_notes: ""            # written by the analysis (editable); sent with every translate request
   translate:
     chunk_tokens: 2000
     max_retries: 2
     context: { previous_blocks: 3 }
     style_prompt: ""           # free text, e.g. "keep archaic tone; translate idioms naturally"
-  review:   { enabled: false, llm_pass: false }
+  review:
+    enabled: false             # deterministic QA checks after each job
+    llm_pass: false            # then ask the engine to correct flagged blocks
+    llm_scope: findings        # findings | all
+    length_ratio: { min: 0.5, max: 2.0, pairs: {} }   # pairs: {"en:ja": {min, max}}
+    min_detect_chars: 40       # no language detection below this length
 output:
-  format: epub                 # epub | bilingual-epub | md | txt
+  format: epub                 # epub | bilingual-epub | md | txt | docx
+  bilingual: { headings: both, css: null }  # headings: both | translation; css replaces the default
 segmentation:
   skip_selectors: []           # extra CSS selectors to skip
 ```
@@ -206,7 +277,25 @@ segmentation:
 - `fast`: effort `low`; analyze and review off.
 - `quality`: effort `high`; analyze on, review on with the LLM pass.
 
-Presets are copied into the project's `pipeline.yaml` and edited there.
+Presets are copied into the project's `pipeline.yaml` and edited there. `PipelineConfig` (`pipeline/config.py`) types every section and rejects unknown keys, naming the allowed keys and the closest match (`stages.translate.chunk_token: unknown key; ... (did you mean 'chunk_tokens'?)`). Other checks: `version` is 1; languages have a BCP 47 shape (`source_language` may be `auto`); `engine.id` is a registered engine; `engine.concurrency` is 1–16; `chunk_tokens` is 1–200 000; `max_retries` is 0–10; `context.previous_blocks` is 0–50; `style_prompt` is at most 10 000 characters. `pipeline_json_schema()` exports the JSON schema for the UI. `save_config` rewrites the file from the model and keeps only its leading comment block.
+
+- **Output format** must match the source (`epub` → `epub` or `bilingual-epub`, `md` → `md`, `txt` → `txt`), except that a DOCX book can also be written as EPUB (`docx` → `docx`, `epub`). A PDF is stored as EPUB, so its outputs are the EPUB ones, `bilingual-epub` included. At import, a preset's `epub` is switched to the source's own format for TXT, Markdown and DOCX books.
+- **`segmentation.skip_selectors`** are applied when the book is imported (segmentation happens once; the stored `FormatOptions` are reused at export). Changing them later has no effect until a re-import; export logs a warning when they differ.
+
+### Chunking, prompts and the translate stage
+- `make_chunks(blocks, chunk_tokens)` packs the pending and failed blocks greedily, in reading order, using the estimated `Block.tokens`.
+- `build_context()` takes the last `previous_blocks` `done` or `edited` blocks of the same document before the chunk (`Repository.translated_before`).
+- `prompts/translate.j2` renders the system prompt: role; source and target language; the style prompt; the glossary entries whose term occurs in the chunk (case-insensitive, whole words for spaced scripts, placeholders ignored); the placeholder rules; the output contract. Rendered prompts stay under 64 KiB (the `claude` CLI receives the system prompt as one command-line argument, capped at 128 KiB on Linux); glossary entries that do not fit are dropped from the end, with a warning.
+- **Per chunk:** `mark_in_progress` (blocks edited since the chunk was planned are skipped) → `engine.translate` → every translation is checked against the block's stored spans (`placeholders.parse`; a `PlaceholderError` becomes `InvalidOutput(placeholders)`) → `save_translations` + `record_usage`.
+- **`InvalidOutput`:** the chunk is retried up to `max_retries` times; then it is split in half once and each half gets one attempt; what still fails is marked `failed`. A single-block chunk is not split.
+- **Other `EngineError`s** (`EngineUnavailable`, `ContentRefused`, ...) mark the chunk's blocks `failed` at once and the job goes on. `RateLimited` and `AuthRequired` stop the dispatch of new chunks; the in-flight chunks finish, then the job pauses.
+- `engine.concurrency` workers pull chunks in reading order. A failed block is retried by the next job (or resume).
+
+### Quality stages (E07)
+- **Analyze** (`stages/analyze.py`, `prompts/analyze.j2`): `sample_blocks` takes every heading plus the opening blocks of each chapter, up to `min(sample_tokens, max_total_tokens / chapters)` tokens per chapter (the first block always). One `engine.complete_json` call returns `{terms: [{term, translation, note, kind: name|place|term}], style_notes}` (at most 150 terms; the known glossary terms are sent so they are not proposed again). `merge_glossary` appends new terms (case-insensitive) with `source: analyze` and never overwrites an entry; the style notes go to `stages.analyze.style_notes` and into the translate prompt. `project.analyzed_at` records the run. A job runs the analysis first when `analyze.enabled` and the project was never analyzed; a failed analysis (`stage.failed`) does not stop the job, except `RateLimited`/`AuthRequired`, which pause it as usual. `obt analyze` and `POST .../analyze` run it on demand.
+- **QA checks** (`qa/`, pure functions over `QAInput` + `QAContext`): `placeholders` (re-validation, error), `length_ratio` (plain-text length ratio outside the bounds for the language pair: `length_ratio.pairs["src:tgt"]`, then primary subtags, then built-in bounds for Chinese, Japanese and Korean, then the default; sources under 20 characters are skipped; warning), `untranslated` (text identical to the source, or detected as the source language with ≥ 0.75 confidence by lingua; detection is skipped below `min_detect_chars`, when the source language is `auto` and unknown, when both languages share a primary subtag, or when the optional `qa` extra is missing; warning), `glossary` (a relevant term's rendering is missing from the translation; warning), `artifacts` (JSON, code fences, markup tags or block ids that are not in the source; error). Findings replace the earlier findings of the blocks checked (`qa_findings`). A manual edit or a retranslation deletes the block's findings and, with `review.enabled`, checks the block again.
+- **LLM review** (`stages/review.py`, `prompts/review.j2`): after the checks, with `llm_pass`, the `done` blocks with findings (or all `done` blocks with `llm_scope: all`) are sent in chunks of `chunk_tokens / 2` with their source, translation and finding messages. The answer uses the translate output contract; a correction is applied only when its placeholders validate, the block is still `done` and its text has not changed meanwhile (`revise_translations`), so `edited` blocks are never touched. Applied corrections are stored in `revisions` (old and new text, job, engine, model) and emitted as `chunk.revised`; the revised blocks are checked again. `InvalidOutput` discards the chunk; other engine errors skip it; `RateLimited`/`AuthRequired` pause the job, and the resumed job skips the blocks it already revised.
+- **Bilingual EPUB** (`formats/epub/bilingual.py`): each translated block element (`p`, `div`, `blockquote`, ...) is followed by a clone holding the translation (`class="obt-translation"`, `lang`/`xml:lang` for the target, ids removed); list items, table cells and mixed runs get an inline `<span class="obt-translation obt-block">` instead. Headings, nav labels and NCX labels become "Original / Translation" (`headings: both`) or the translation only. A stylesheet (`obt-bilingual.css`, or `output.bilingual.css`) is added to the manifest and linked from every modified document, and the target language is added as a second `dc:language`. Untranslated blocks are left alone.
 
 ### Jobs, events and resilience
 - A **job** runs the pipeline over every block that is `pending` or `failed`. Blocks that are `done` or `edited` are never resent.
@@ -217,9 +306,30 @@ Presets are copied into the project's `pipeline.yaml` and edited there.
   3. auto-resume is optional
 - **On `AuthRequired`:** the job pauses and the UI tells the user to run `claude` and `/login`. We never automate login.
 - **Cancel:** finish the in-flight request, then stop. Completed work is kept.
+- **One running job per project** (`JobAlreadyRunning`). The job row's `config` column holds a `JobSpec`: the pipeline configuration the job started with and its `scope` (document indexes, or `null` for the whole book). Resume keeps the scope and uses the current `pipeline.yaml`, so a fix (another engine, a new model) applies.
+- **Pause reasons:** `user`, `rate_limited` (with `resume_after = now + retry_after` when the engine reports it; auto-resume is a `JobManager(auto_resume=True)` option), `auth_required`. On pause, the blocks of the interrupted chunk go back to `pending`.
+- **Retranslate** (`JobManager.retranslate(project, block_ids, force=, timeout=)`): a one-chunk job over the given blocks (the job's `config` holds `blocks`). It requeues them, runs the translate stage once and returns a `RetranslateOutcome` (job row, done/failed ids, engine error). Edited blocks need `force` (`BlockEditedError` otherwise). It never pauses: `RateLimited`/`AuthRequired` fail the job, put the blocks back to `pending` and are re-raised; a timeout fails the job the same way (`RetranslateTimeout`).
+- **Project lock:** while a job runs (and during recovery, retranslation and cancelling a paused job) the `JobManager` holds `<project>/.lock` (`fcntl.flock`; `msvcrt` on Windows). Another process (e.g. `obt translate` next to `obt serve`) gets `ProjectLockedError` instead of treating the live job as stale; read-only callers skip recovery (`ensure_recovered()` returns `False`). Deleting a project also takes the lock.
+- **Recovery** runs the first time a `JobManager` touches a project: `reset_stale_in_progress()`, then `interrupt_running_jobs()` marks jobs left `running` as `interrupted`. A cancelled job task (process shutdown) cleans up nothing, so shutdown and crash take the same recovery path.
+- **Quality stages in a job:** `analyze` (above) runs before the first chunk; `review` runs after a job whose translation completed (not after a pause or cancel), when `review.enabled`.
+- **Completed with failures:** a job whose chunks all ran is `completed` even if some blocks `failed`; the counts are in the `job.completed` event. `failed` is for unexpected errors (a bug, a storage error); the error is stored in `jobs.reason`.
 - **Events** go on an in-process `EventBus`, and SSE streams them to the UI:
   - `job.started`, `job.progress {done, total}`, `chunk.completed {block_ids, usage}`, `chunk.failed {block_ids, error}`
   - `job.paused {reason, resume_after}`, `job.resumed`, `job.completed`, `job.failed`, `job.cancelled`
+  - E07: `stage.started {stage, llm_pass?}`, `stage.completed {stage, ...}` (analyze: `added`, `proposed`; review: `checked`, `findings`, `flagged`, `sent`, `revised`, `discarded`), `stage.failed {stage, error, kind}`, `chunk.revised {block_ids}` (a progress event)
+  - every event has `seq` (bus-wide order), `type`, `project` (slug), `job_id`, `at` and `data`. `job.started`, `job.progress`, `job.paused` and the terminal events carry `{done, failed, pending, total}` for the job's scope (`done` counts edited blocks); `chunk.failed` also carries `kind` (the error class); `job.paused` carries `message`/`hint` when the engine gave them.
+  - each subscriber has a bounded queue (default 256). A slow subscriber loses the oldest *progress* events (`job.progress`, `chunk.completed`, `chunk.failed`) first; lifecycle events (`job.started`, `job.paused`, `job.resumed`, `job.completed`, `job.failed`, `job.cancelled`) are never dropped.
+
+### CLI (headless use)
+- `obt translate FILE --to LANG [--engine ID] [--model M] [--preset fast|quality] [--format epub|bilingual-epub|md|txt] [--out PATH]`
+  - reuses the most recent project with the same source contents (SHA-256) and target language; otherwise imports a new one. `--engine`/`--model` are saved into `pipeline.yaml`; `--preset` only applies to new projects. New projects take `settings.yaml` `default_engine` when there is no `--engine`.
+  - runs the job (resuming a paused one) with a progress bar on stderr, then exports.
+  - exit codes: `0` done (failed blocks are listed with a resume hint), `75` (`EX_TEMPFAIL`) paused on a usage/rate limit (the resume time is printed), `77` (`EX_NOPERM`) the engine needs a login, `1` job failed, `2` usage error, `130` interrupted.
+  - `obt translate --resume SLUG` continues a project (its paused job, or a new job over the pending and failed blocks).
+- `obt projects list|show SLUG|delete SLUG [--yes]`, `obt export SLUG [--format] [--out]`.
+- `obt analyze SLUG` runs the analyze stage and lists the new glossary entries and the style notes; `obt qa SLUG [--limit N]` runs the QA checks and lists the findings (exit codes as for `translate`: 75, 77, 1).
+- `obt doctor [--engine ID]` runs `health()` on every engine (the `claude-subscription` and `gemini-cli` probes send one tiny request; `codex-cli` runs `codex login status`; `ollama` lists the installed models).
+- The `fake` engine runs in `prefix` mode with `"[<target>] "` when built by the job manager, so demos show visibly changed text.
 
 ## 5. Engines
 
@@ -227,40 +337,57 @@ Presets are copied into the project's `pipeline.yaml` and edited there.
 class TranslationRequest(BaseModel):
     system: str                      # rendered system prompt
     context: list[tuple[str, str]]   # previous (source, translation) pairs
-    blocks: list[BlockIn]            # id + text
+    blocks: list[BlockIn]            # id + text; ids unique, at least one block
     model: str
     effort: Literal["low", "medium", "high"] | None
 
 class TranslationResult(BaseModel):
     translations: dict[str, str]     # block id → text (already validated)
-    usage: Usage                     # input/output/cache tokens when the engine reports them
+    usage: Usage | None              # input/output/cache-read/cache-write tokens (+ cost when reported); None if not reported
+    model: str | None                # the model that actually served the call, when known
 
 class Engine(Protocol):
     id: ClassVar[str]
     capabilities: ClassVar[EngineCapabilities]   # structured_output, reports_usage, supports_effort, subscription_based
-    async def health(self) -> EngineHealth: ...  # ok | not_installed | auth_required | error(+message)
+    async def health(self) -> EngineHealth: ...  # status ok | not_installed | auth_required | error, + message, hint
     async def translate(self, req: TranslationRequest) -> TranslationResult: ...
-    async def complete_json(self, system: str, user: str, schema: type[BaseModel]) -> BaseModel: ...  # analyze/review stages
+    async def complete_json[M: BaseModel](self, system: str, user: str, schema: type[M], *,
+                                          model: str | None = None, effort: Effort | None = None) -> M: ...  # analyze/review stages
 ```
 
-- Errors: `RateLimited(retry_after: float | None)`, `AuthRequired`, `EngineUnavailable`, `InvalidOutput`, `EngineError`.
+- Errors (`engines/errors.py`): `RateLimited(retry_after: float | None)`, `AuthRequired(hint)`, `EngineUnavailable`, `InvalidOutput(reason, details)`, `ContentRefused(category)` (a `refusal` stop reason) and the base `EngineError`.
+- **Output contract.** `render_user_message()` (`engines/base.py`) sends a fixed output instruction plus the chunk as JSON (`{"context": [...], "blocks": [...]}`). `parse_translation_output()` (`engines/output.py`) decodes the answer (a fenced code block is tolerated), checks the id set (duplicate, missing, extra) and placeholders, and raises `InvalidOutput` with a precise reason; it never returns a partial result. Placeholder checks delegate to E01's `placeholders.validate` (the expected placeholders are read from the source text); the pipeline re-checks each translation against the block's stored spans before saving it.
+- **Registry** (`engines/registry.py`): engine id → factory, display name, `subscription_based`, a setup hint for the UI, capabilities. Factories import their SDK lazily. An unknown id raises `UnknownEngineError`.
 - Every engine must pass the shared **contract test suite** (`tests/contract/`).
 
 ### `claude-subscription` (MVP)
-- Uses the official **`claude-agent-sdk`** for Python. The SDK runs the user's installed `claude` binary under the user's own login.
-- **Configured as a pure text-completion call:**
-  - no tools allowed and a single turn
-  - our own system prompt
-  - an isolated working directory, and no loading of user or project settings, memory, skills or plugins, so the user's personal Claude configuration doesn't leak into translations
-
-  Check the exact option names against the SDK docs when implementing.
-- `health()` checks that `claude` is on `PATH` and that a minimal request succeeds (or uses an official status command if one exists). It **must not read credential files**.
-- Maps SDK errors and result messages to our error types; usage-limit messages become `RateLimited`.
+- Uses the official **`claude-agent-sdk`** for Python (`query()`). The SDK runs the user's installed `claude` binary under the user's own login. We pass `cli_path` = the `claude` found on `PATH`, rather than the CLI copy bundled in the SDK wheel.
+- **Configured as a pure text-completion call** (`ClaudeAgentOptions`, claude-agent-sdk 0.2.x):
+  - `tools=[]` (no built-in tools), `allowed_tools=[]`, `permission_mode="dontAsk"`, `max_turns=1`
+  - `system_prompt=<our prompt>`, `model`, `effort`
+  - `cwd=<fresh temporary directory>`, removed after the call
+  - `setting_sources=[]` (no user, project or local settings), `skills=[]`, `plugins=[]`, `mcp_servers={}` + `strict_mcp_config=True`
+  - `verbatim_prompts=True` (no `@path` expansion of book text)
+  - `env`: `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (these only switch features off)
+  - `extra_args`: `--no-session-persistence` (no transcripts of book text on disk), `--disable-slash-commands`
+  - `client_app="openbooktranslation/<version>"`
+- No structured output: the answer is parsed and validated with `parse_translation_output()`.
+- `health()`: `claude` missing from `PATH` → `not_installed` with a setup hint; otherwise a minimal probe (`claude-haiku-5-5`, effort `low`). An auth failure → `auth_required` with the hint "run `claude`, then `/login`". It **never reads credential files** or token environment variables.
+- **Error mapping:** a `RateLimitEvent` with status `rejected`, `AssistantMessage.error == "rate_limit"`, `api_error_status == 429` or usage-limit text → `RateLimited` (`retry_after` from `resets_at`, or from `usage limit reached|<epoch>`); `authentication_failed`, 401/403 or login text → `AuthRequired`; `server_error`, 5xx, `ProcessError`, `CLINotFoundError`, `CLIConnectionError` → `EngineUnavailable`; bad output → `InvalidOutput`.
+- Usage comes from `ResultMessage.usage` and `total_cost_usd`.
+- Concurrency is bounded by a semaphore (default 1). Cancellation closes the SDK's message stream, which terminates the CLI process.
 - Legal constraints: [ADR 0002](adr/0002-llm-engines-via-user-owned-cli-no-credentials.md).
 
 ### `anthropic-api` (MVP)
-- Uses the official `anthropic` SDK with the standard credential resolution (`ANTHROPIC_API_KEY` or an `ant auth login` profile); we store nothing.
-- Streams responses and uses prompt caching on the system prompt and glossary. Structured output comes from JSON-schema output config. Model default: `claude-opus-5-5`.
+- Uses the official `anthropic` SDK. `anthropic.AsyncAnthropic()` is built with **zero arguments**, lazily, so the standard credential resolution applies (`ANTHROPIC_API_KEY`, an `ant auth login` profile, ...); we store nothing.
+- Requests go through `client.beta.messages.stream(...)` + `get_final_message()`:
+  - `system=[{"type": "text", "text": ..., "cache_control": {"type": "ephemeral"}}]` (the system prompt carries the glossary)
+  - `output_config={"format": {"type": "json_schema", "schema": ...}, "effort": ...}`; `complete_json` passes its schema through `anthropic.transform_schema`
+  - `max_tokens=64000`; model default `claude-opus-5-5`; thinking is left at the model default (adaptive)
+  - for models that support it, the server-side refusal fallback: `betas=["server-side-fallback-2026-07-01"]`, `fallbacks="default"` (can be turned off with `refusal_fallback=False`). `TranslationResult.model` reports the model that served the call.
+- **Error mapping:** `RateLimitError` → `RateLimited` (`retry-after` header, seconds or HTTP date); `AuthenticationError`, `PermissionDeniedError`, `CredentialsError` → `AuthRequired`; `InternalServerError` (5xx, 529) and `APIConnectionError` → `EngineUnavailable`; other API errors → `EngineError`. `stop_reason == "refusal"` → `ContentRefused` with `stop_details.category`; `max_tokens` → `InvalidOutput(truncated)`.
+- `health()` uses `client.models.retrieve(default_model)`, which checks credentials and the model without spending tokens.
+- Usage includes cache reads and cache writes.
 
 ### `fake`
 - **Modes:**
@@ -270,80 +397,137 @@ class Engine(Protocol):
   - `fail`: always fails with a given error
 - Used by tests, the e2e suite and UI development.
 
-### Later (E09)
-- `codex-cli` (`codex exec --json`)
-- `gemini-cli` (`gemini -p --output-format stream-json`)
-- `ollama` (local HTTP)
+### CLI engines: the subprocess helper (E09)
+- `engines/subprocess_cli.py`: `run_cli(args, *, stdin, timeout, cwd, env, on_line)` spawns the vendor tool with an argument list (never a shell), writes the prompt to stdin, streams stdout lines (JSONL), keeps the tail of stderr, and kills the whole process group (`start_new_session`) on timeout (`CliTimeout`) or cancellation. A missing executable raises `CliNotFound`. Both are `EngineUnavailable`. Without `cwd`, each run gets a fresh temporary directory.
+- A non-zero exit is returned (`CliResult.returncode`, `stderr`); each engine maps it, using its JSONL error events first.
+- Shared helpers: `json_events()` (JSON lines only) and `retry_after_from_text()` (`try again in 2 hours 5 minutes`, `retry in 30.5s`, `reset after 1h2m3s`, `"retryDelay": "34s"`).
+- **Models:** `pipeline.yaml` defaults to a Claude model id. `vendor_model()` (`engines/base.py`) makes the non-Claude engines treat a `claude-*` id, `default` or `auto` as "the tool's own default" (no `--model` flag; Ollama falls back to its `default_model` option, else fails the chunk with a hint).
 
-All follow the same rules: they invoke the vendor's own tool and never touch credentials.
+### `codex-cli` (E09)
+- Runs `codex exec --json --color never --sandbox read-only --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules --cd <empty temp dir> -c web_search="disabled" -c history.persistence="none" -c project_doc_max_bytes=0 -c analytics.enabled=false -c check_for_update_on_startup=false [-c model_reasoning_effort=...] [--model M] [--output-schema <file>] -`.
+  - the prompt (our system prompt in `<instructions>`, then the user message) goes through stdin
+  - `translate` passes `TRANSLATION_OUTPUT_SCHEMA` as `--output-schema` (structured output); `complete_json` does not (OpenAI's strict schemas reject many pydantic schemas) and parses the answer instead
+- Events: the last `item.completed` with an `agent_message` item is the answer; `turn.completed.usage` gives `input_tokens` (minus `cached_input_tokens`, which become cache reads) and `output_tokens`; `turn.failed`/`error` carry failures. A completed turn with an answer wins over transient `error` events (reconnects).
+- **Error mapping:** usage-limit/429/quota text → `RateLimited` (`retry_after` from "try again in …"); 401, "log in again", token refresh failures → `AuthRequired` ("run `codex login`"); unknown CLI arguments → `EngineUnavailable` with an update hint; unsupported model → `EngineError`; 5xx, disconnects, crashes without events → `EngineUnavailable`.
+- `health()`: `codex` on `PATH`, then `codex login status` (exit 0 = signed in). Only the exit status is used; the CLI reads its own credentials, we never open `~/.codex`.
+- Concurrency semaphore (default 1); per-call timeout 900 s.
+
+### `gemini-cli` (E09)
+- Runs `gemini --output-format stream-json --approval-mode default --extensions none --allowed-mcp-server-names obt-no-mcp-servers [--model M] --prompt "Follow the instructions above."` with the user message on stdin (the CLI appends `--prompt` to it), in an empty temporary directory that holds:
+  - `system.md`, our system prompt, selected with `GEMINI_SYSTEM_MD` (a full replacement of the CLI's built-in system prompt)
+  - `.gemini/settings.json` (workspace settings, trusted for the run with `GEMINI_CLI_TRUST_WORKSPACE=true`): `tools.core: []` (no built-in tools) plus `tools.exclude` for shell/write/web tools, no `GEMINI.md` context files, skills off, usage statistics and telemetry off, checkpointing off
+  - `GEMINI_TELEMETRY_ENABLED=false`, `NO_COLOR=1` in the environment
+- Events: assistant `message` deltas are concatenated; `init.model` is the serving model; the final `result` event decides success and carries `stats` (`input` = fresh input tokens, `cached` = cache reads, `output_tokens`). `error` events are non-fatal.
+- **Error mapping:** 429/`RESOURCE_EXHAUSTED`/quota text → `RateLimited` (`retry_after` from "retry in 30s" / "reset after 1h2m3s"); exit status 41 or auth text (no auth method, 401/403, invalid key) → `AuthRequired`; unknown arguments → `EngineUnavailable` with an update hint; unknown model → `EngineError`; 5xx, overloaded, crashes without a `result` → `EngineUnavailable`.
+- `health()`: `gemini` on `PATH`, then a tiny probe (`--model flash-lite`).
+- Since 18 June 2026 the Gemini CLI only serves paid Gemini API keys and Gemini Code Assist Standard/Enterprise licenses (Google AI Pro/Ultra and free personal sign-ins moved to the Antigravity CLI), so the engine is not marked `subscription_based`.
+
+### `ollama` (E09)
+- HTTP to `OLLAMA_HOST` (same parsing as the `ollama` CLI: `host`, `host:port`, `:port` or a URL; default `http://127.0.0.1:11434`; `0.0.0.0` means this machine) with `httpx2.AsyncClient(trust_env=False)`, so local book text never goes through an environment proxy.
+- `POST /api/chat` with `stream: false`, the system and user messages, `format` = the JSON schema of the answer (structured outputs: `TRANSLATION_OUTPUT_SCHEMA`, or the `complete_json` model's schema) and `options.num_ctx` (default 16384; Ollama's own default is too small for a chunk with context). Usage from `prompt_eval_count` / `eval_count`.
+- **Error mapping:** connection errors and timeouts → `EngineUnavailable` (with the install/start hint); 404 (model not pulled) → `EngineError` with `ollama pull <model>`; 401/403 → `AuthRequired` (cloud models need `ollama signin`); 429 → `RateLimited` (`Retry-After`); 5xx → `EngineUnavailable`; `done_reason: "length"` → `InvalidOutput(truncated)`.
+- `health()`: `GET /api/tags`. Unreachable → `not_installed` with a hint; no models → `error` with `ollama pull <model>`; a configured `default_model` that is not installed → `error` with `ollama pull <model>`; otherwise `ok` listing the installed models.
+
+All CLI and local engines follow ADR 0002: they invoke the vendor's own tool or local server and never touch credentials. Contract-suite tests drive `codex-cli` and `gemini-cli` through stub executables and `ollama` through a mocked transport.
 
 ## 6. Storage
 
 ```
-<data_dir>/                                  # platformdirs.user_data_dir("openbooktranslation")
-  settings.yaml                              # app-level defaults (default engine, target language, port)
-  projects/<slug>/
-    source.epub                              # original, never modified
+<data_dir>/                                  # --data-dir > $OBT_DATA_DIR > platformdirs.user_data_dir("openbooktranslation")
+  settings.yaml                              # optional app-level defaults: log_level, host, port, default_engine, max_upload_mb
+  tmp/                                       # uploads in progress (obt serve)
+  logs/obt.log                               # rotating log file
+  projects/<slug>/                           # slug: ASCII, lowercase, hyphenated; -2, -3, ... on collision
+    source.<ext>                             # original (source.epub / .txt / .md), never modified
     project.sqlite
     pipeline.yaml
-    glossary.yaml                            # [{term, translation, note}]
+    glossary.yaml                            # [{term, translation, note, kind?, source?}] (kind/source: E07)
+    .lock                                    # held by the process running a job on the project
     output/<slug>.<target>.<format>          # exports
 ```
 
-**SQLite schema** (`migrations/0001_init.sql`, versioned with `PRAGMA user_version`):
+**SQLite schema** (`storage/migrations/0001_init.sql` + `0002_source_checksum.sql` + `0003_quality.sql`, versioned with `PRAGMA user_version`; abridged, see the file for `NOT NULL` constraints and comments):
 
 ```sql
-CREATE TABLE project   (id INTEGER PRIMARY KEY CHECK (id = 1), slug TEXT, title TEXT, authors TEXT,
-                        source_format TEXT, source_language TEXT, target_language TEXT,
-                        created_at TEXT, updated_at TEXT);
+CREATE TABLE project   (id INTEGER PRIMARY KEY CHECK (id = 1), slug TEXT, title TEXT, authors TEXT /* JSON */,
+                        source_format TEXT, source_file TEXT /* source.epub */, original_filename TEXT,
+                        book_language TEXT /* from the metadata */, source_language TEXT, target_language TEXT,
+                        format_options TEXT /* JSON FormatOptions used at import */,
+                        created_at TEXT, updated_at TEXT,
+                        source_sha256 TEXT /* 0002: hex SHA-256 of the source; NULL before E04 */);
 CREATE TABLE documents (idx INTEGER PRIMARY KEY, href TEXT UNIQUE, title TEXT);
 CREATE TABLE blocks    (id TEXT PRIMARY KEY, document_idx INTEGER REFERENCES documents(idx),
                         seq INTEGER, locator TEXT, kind TEXT, source TEXT, spans TEXT /* JSON */,
                         tokens INTEGER);
+CREATE TABLE jobs      (id INTEGER PRIMARY KEY, status TEXT, config TEXT /* JSON JobSpec: {pipeline, scope} */,
+                        reason TEXT, resume_after TEXT, started_at TEXT, finished_at TEXT);
 CREATE TABLE translations (block_id TEXT PRIMARY KEY REFERENCES blocks(id),
                         status TEXT CHECK (status IN ('pending','in_progress','done','failed','edited')),
-                        text TEXT, engine TEXT, model TEXT, job_id INTEGER, attempts INTEGER DEFAULT 0,
-                        error TEXT, updated_at TEXT);
-CREATE TABLE jobs      (id INTEGER PRIMARY KEY, status TEXT, config TEXT /* JSON snapshot */,
-                        reason TEXT, resume_after TEXT, started_at TEXT, finished_at TEXT);
-CREATE TABLE usage     (id INTEGER PRIMARY KEY, job_id INTEGER, engine TEXT, model TEXT,
+                        text TEXT, engine TEXT, model TEXT, job_id INTEGER REFERENCES jobs(id),
+                        attempts INTEGER DEFAULT 0, error TEXT, updated_at TEXT);
+CREATE TABLE usage     (id INTEGER PRIMARY KEY, job_id INTEGER REFERENCES jobs(id), engine TEXT, model TEXT,
                         input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
-                        created_at TEXT);
+                        cache_write_tokens INTEGER, cost_usd REAL, created_at TEXT);
 CREATE INDEX idx_translations_status ON translations(status);
-CREATE INDEX idx_blocks_doc ON blocks(document_idx, seq);
+CREATE UNIQUE INDEX idx_blocks_doc ON blocks(document_idx, seq);
+CREATE INDEX idx_usage_job ON usage(job_id);
+-- 0003 (E07)
+ALTER TABLE project ADD COLUMN analyzed_at TEXT;
+CREATE TABLE qa_findings (id INTEGER PRIMARY KEY, block_id TEXT REFERENCES blocks(id), "check" TEXT,
+                        severity TEXT CHECK (severity IN ('info','warning','error')), message TEXT, created_at TEXT);
+CREATE TABLE revisions (id INTEGER PRIMARY KEY, block_id TEXT REFERENCES blocks(id), job_id INTEGER REFERENCES jobs(id),
+                        old_text TEXT, new_text TEXT, engine TEXT, model TEXT, created_at TEXT);
 ```
 
-- WAL mode.
-- Only `JobManager` writes during a job. Writes go through the repository layer, which runs blocking sqlite3 calls in a thread, or uses `aiosqlite`.
+- **Database:** WAL mode, foreign keys on, timestamps as ISO 8601 UTC strings.
+- **Migrations** are `NNNN_name.sql` files numbered from `0001` without gaps. `open_db(path)` applies the pending ones in order; each runs in one transaction together with its `user_version` bump, so a failure leaves the database at its previous version. A database newer than the app is refused (`DatabaseTooNewError`).
+- **Async access:** the `Repository` runs blocking `sqlite3` calls in a worker thread (`asyncio.to_thread`), each call on a short-lived connection of its own. Reads run in a deferred transaction (a consistent snapshot); writes take the write lock up front (`BEGIN IMMEDIATE`) and are one transaction each. With WAL, reads never block on a writer; writers wait for each other through the busy timeout.
+- **Import** (`ProjectStore.create_project`) builds the project in a hidden `projects/.staging-*` folder: copy the source, read and segment it with the stored `FormatOptions`, write `pipeline.yaml` (from the preset) and an empty `glossary.yaml`, create the database with every translation `pending`. The folder is renamed to `projects/<slug>` only when complete and removed on any failure. Delete moves the folder to a hidden `.trash-*` folder before removing it.
+- **Languages:** `pipeline.yaml` is the source of truth; `Project.save_pipeline()` mirrors the languages into the `project` row, which the library listing reads. `source_language` in the row is the one given at import, else the one from the book's metadata.
+- Only `JobManager` writes during a job. Writes go through the repository layer.
 
 ## 7. HTTP API
 
-All routes live under `/api`. JSON in and out. Errors use `{"error": {"code", "message"}}`.
+All routes live under `/api`; `obt serve` also serves the built UI at `/` (unknown paths fall back to `index.html`; `/api/*` never does). JSON in and out. The OpenAPI schema is at `/api/openapi.json` and is exported to `web/src/lib/api/openapi.json` (`uv run python -m openbooktranslation.server.openapi`; a test fails when the file is stale).
 
 | Method & path | Purpose |
 |---|---|
-| `GET /api/health` | Liveness and app version |
-| `GET /api/engines` · `GET /api/engines/{id}/health` | List engines and capabilities; health check |
-| `GET /api/presets` | Available pipeline presets |
-| `GET /api/projects` · `POST /api/projects` (multipart upload) | List and import |
-| `GET /api/projects/{slug}` · `DELETE /api/projects/{slug}` | Details (incl. progress counts), delete |
+| `GET /api/health` | Liveness, app version, `engine_override` |
+| `GET /api/engines` · `GET /api/engines/{id}/health` | List engines (capabilities, setup hint); health check, on demand only, cached 30 s |
+| `GET /api/presets` · `GET /api/schema/pipeline` | Pipeline presets; JSON schema of `pipeline.yaml` |
+| `GET /api/projects` · `POST /api/projects` (multipart upload) | List (with progress) and import (`file`, `target_language`, optional `preset`, `source_language`, `title`) |
+| `GET /api/projects/{slug}` · `DELETE /api/projects/{slug}` | Details (incl. progress counts and the latest job), delete (409 while a job runs) |
 | `GET /api/projects/{slug}/source` | Original file (for the foliate-js preview) |
 | `GET /api/projects/{slug}/documents` | Chapters with per-chapter progress |
-| `GET /api/projects/{slug}/documents/{idx}/blocks` | Blocks with translation state (paginated) |
-| `GET/PUT /api/projects/{slug}/pipeline` | Read and update `pipeline.yaml` (validated) |
-| `GET/PUT /api/projects/{slug}/glossary` | Read and update the glossary |
-| `POST /api/projects/{slug}/jobs` · `GET /api/projects/{slug}/jobs` | Start a job (optional scope: document indexes), list jobs |
-| `POST /api/jobs/{id}/pause` · `/resume` · `/cancel` | Job control |
-| `GET /api/jobs/{id}/events` | **SSE** event stream |
-| `PATCH /api/projects/{slug}/blocks/{block_id}` | Manual edit (status → `edited`; placeholders validated) |
-| `POST /api/projects/{slug}/blocks/{block_id}/retranslate` | Re-run one block, or a small range |
-| `POST /api/projects/{slug}/exports` · `GET /api/projects/{slug}/exports/{name}` | Build an export; download or preview it |
+| `GET /api/projects/{slug}/documents/{idx}/blocks` | Blocks with spans, translation state, QA findings and the latest review revision (`status`, `check` (a check or `any`), `revised`, `offset`, `limit` ≤ 500) |
+| `GET/PUT /api/projects/{slug}/pipeline` | Read and update `pipeline.yaml` (validated; 422 with field paths) |
+| `GET/PUT /api/projects/{slug}/glossary` | Read and update the glossary (validated) |
+| `POST /api/projects/{slug}/jobs` · `GET /api/projects/{slug}/jobs` | Start a job (optional `scope`: document indexes), list jobs |
+| `GET /api/projects/{slug}/jobs/{id}` | One job |
+| `POST /api/projects/{slug}/jobs/{id}/pause` · `/resume` · `/cancel` | Job control |
+| `GET /api/projects/{slug}/jobs/{id}/events` | **SSE** event stream |
+| `GET/PATCH /api/projects/{slug}/blocks/{block_id}` | One block; manual edit (status → `edited`; placeholders validated) |
+| `POST /api/projects/{slug}/blocks/{block_id}/retranslate` | Re-run one block now (`force` to overwrite an edit) |
+| `POST /api/projects/{slug}/analyze` | Run the analyze stage now; returns the added entries and the style notes (409 while a job runs; 502 `analysis_failed`) |
+| `POST /api/projects/{slug}/qa` · `GET /api/projects/{slug}/findings` | Run the QA checks now; list findings (`document`, `check`, `severity`, `offset`, `limit`) with counts |
+| `POST /api/projects/{slug}/exports` · `GET /api/projects/{slug}/exports` · `GET /api/projects/{slug}/exports/{name}` | Build an export; list them; preview it (`?download=1` for an attachment) |
 
-**Local security:**
-- The server binds to `127.0.0.1` by default.
-- Middleware rejects any `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. This defends against DNS rebinding.
-- It also rejects state-changing requests whose `Origin` is not the app's own origin.
-- Uploads are size-limited, and archive paths are sanitized against zip-slip.
+Job ids are numbered per project (each project has its own database), so job routes are nested under the project.
+
+**Errors** use `{"error": {"code", "message"}}`, plus `fields` (validation: `path`, `message`, `type`), `problems` (placeholders), `hint` (engine setup) or `resume_after` when relevant. Mapping: not found → 404 (`project_not_found`, `document_not_found`, `block_not_found`, `job_not_found`, `engine_not_found`); `invalid_slug`, `invalid_config`, `export_error` → 400; `forbidden_origin` → 403; `job_running`, `job_not_running`, `job_not_paused`, `project_locked`, `block_edited`, `invalid_transition` → 409; `too_large` → 413; `unsupported_media_type`, `missing_extra` (PDF without the `pdf` extra) → 415; `validation_error`, `invalid_placeholders`, `invalid_book`, `unknown_preset` → 422; `rate_limited` → 429 with `Retry-After`; `translation_failed`, `analysis_failed` → 502; `auth_required` → 503 with the hint; `timeout` → 504; anything else → 500 `internal_error` (details only in the server log).
+
+**SSE** (`text/event-stream`): the first message is a `snapshot` (job row, progress counts, whether it runs; `retry: 3000`). Then job events (§4) with `event: <type>` and `id: <run>-<seq>`, where `<run>` changes with every server start. `Last-Event-ID` (header, or the `last_event_id` query parameter) replays missed events from an in-memory ring buffer (2048 events); when the gap is not covered the snapshot alone brings the client up to date. A `: heartbeat` comment follows 15 s of silence. The stream ends after `job.completed`, `job.failed` or `job.cancelled` (at once for a job already in such a state), and when the server shuts down; a paused job's stream stays open.
+
+**Local security** (`server/security.py`):
+- The server binds to `127.0.0.1` by default (`settings.host`/`port`; port `0` picks a free one). Another address needs `--host` plus `--i-understand-remote-access`, and logs a warning.
+- Requests whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` with the server's actual port get 400 `invalid_host` (DNS-rebinding defence). A non-loopback bind address is accepted too; a wildcard bind accepts any host.
+- `POST`/`PUT`/`PATCH`/`DELETE` whose `Origin` (or, without one, `Referer`) is not the request's own origin get 403 `forbidden_origin`. Requests with neither header (curl, scripts) pass. There is no CORS.
+- Request bodies are limited to `max_upload_mb` (`settings.yaml`, default 200) plus 1 MiB of form overhead, by `Content-Length` and while streaming (413). Uploads also need a known extension and matching magic bytes (415); archive paths are sanitized against zip-slip.
+- Every response carries `Content-Security-Policy` (`default-src 'self'`, `object-src 'none'`, `frame-ancestors 'self'`; inline scripts of the built `index.html` allowed by SHA-256 hash; `blob:` allowed for styles, images, fonts, media, frames and workers because foliate-js turns a book's resources into `blob:` URLs, never for scripts, so scripts inside a book do not run; a Playwright fixture fails on any CSP violation), `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`.
+- API keys are never returned: engine routes expose metadata and health only.
+- **No telemetry:** `create_app` switches FastAPI's native OpenTelemetry support off (`tracing`, `metrics`, `logs`, `auto_configure`), so no spans are created and `FASTAPI_OTEL_AUTO_CONFIGURE` cannot add an exporter. (With it on, FastAPI 0.165 failed every request once `opentelemetry-api` 1.46 was installed; the E10 clean-venv smoke test caught it.)
+
+**`obt serve`** `[--host] [--port] [--no-browser] [--engine-override fake] [--auto-resume] [--i-understand-remote-access]` starts uvicorn on a pre-bound socket, prints the URL and opens the browser at the actual port. It uses one `JobManager` + `EventBus` per process and shuts the manager down on exit (an interrupted job is recovered on next access). `--engine-override fake` (tests, demos) runs every job on the fake engine, configured by the JSON file named in `OBT_FAKE_ENGINE_SCRIPT`; job rows still name the project's configured engine.
 
 ## 8. Web UI
 
@@ -352,18 +536,28 @@ Built with SvelteKit and `adapter-static`, then served by FastAPI.
 | Screen | Content |
 |---|---|
 | **Library** | Project cards (cover, title, languages, progress); import by drag-and-drop; delete |
-| **Configure** | Languages; engine picker with live health (e.g. "claude CLI not logged in → run `claude` then `/login`"); model, effort, preset; chunk size; style prompt; glossary table editor; output format |
-| **Run** | Start, pause, resume and cancel; overall and per-chapter progress bars (SSE); token usage; rate-limit and auth banners; log of failed chunks with a retry button |
-| **Review** | Chapter list. Side-by-side table of source and translation per block, with status badges. Inline editing with placeholder chips: placeholders render as non-editable tokens and are validated before save. Retranslate a block. Filter by status. |
+| **Configure** | Languages; engine picker with live health (e.g. "claude CLI not logged in → run `claude` then `/login`"); model, effort, preset; chunk size; style prompt; output format; quality toggles (analyze, checks, LLM review and its scope), style notes, bilingual headings, "Run analysis now"; glossary table editor (entries from the analysis are marked) |
+| **Run** | Start, pause, resume and cancel; overall and per-chapter progress bars (SSE); quality stages as they run and the book's QA findings; token usage; rate-limit and auth banners; log of failed chunks with a retry button |
+| **Review** | Chapter list. Side-by-side table of source and translation per block, with status badges. Inline editing with placeholder chips: placeholders render as non-editable tokens and are validated before save. Retranslate a block. Filter by status, and by QA check or review correction; findings show as badges, corrections as a word diff. |
 | **Preview** | [foliate-js](https://github.com/johnfactotum/foliate-js) reader. Toggle original or the latest export; bilingual export when available. |
-| **Export** | Pick a format, build, download |
+| **Export** | Pick a format (bilingual EPUB for EPUB books), build, download |
+
+**Implementation notes** (`web/`):
+- **API types** are generated from the OpenAPI export: `pnpm -C web gen:api` writes `src/lib/api/schema.d.ts` with `openapi-typescript` (a Vitest test fails while it is stale). `src/lib/api/client.ts` wraps `openapi-fetch`; failures become an `ApiError` (`code`, `message`, `fields`, `problems`, `hint`, `resumeAfter`) and show a toast with the server's message unless a call opts out. Uploads use `XMLHttpRequest` for progress.
+- **Job events:** `JobStream` (`src/lib/stores/jobStream.svelte.ts`) owns its `EventSource`: on an error it closes it and reconnects after a delay with `?last_event_id=<last id>`, and it stops after a terminal event or a terminal snapshot. Pause and cancel answer with the job *before* the change, so the Run screen keeps its buttons disabled until `job.paused` / `job.cancelled` arrives.
+- **Auto-resume after a rate limit** is a per-book toggle kept in the browser (`localStorage`); it resumes when the countdown to `resume_after` ends while the Run screen is open. `obt serve --auto-resume` remains the server-side option.
+- **Chip editor** (`src/lib/chipEditor.ts`, `ChipEditor.svelte`): a `contenteditable` box where each placeholder is a non-editable chip (`data-kind`, `data-n`; the label is the tag, or the raw text of an opaque span). The text is serialized from the chips' data attributes, so a chip can only be removed whole (Backspace/Delete remove the adjacent chip). Cut, copy and paste carry placeholders (custom MIME type plus plain text); typed or pasted brackets become literal (escaped) text. Dragging a chip moves it; a move that breaks nesting is undone. The text is validated with a TypeScript port of the placeholder rules before saving; the server's 422 `problems` are shown too.
+- **Review** loads blocks in pages of 200 as the table scrolls (`IntersectionObserver`, plus a *Load more* button); rows use `content-visibility: auto` so only visible rows are laid out. Retranslating a block that was edited by hand asks first and then sends `force`.
+- **Preview** imports only foliate-js's paginator, EPUB parser and zip reader. The original comes from `/api/projects/{slug}/source`; text and Markdown exports are shown as plain text.
+- **Fonts** (Atkinson Hyperlegible Next for the interface, Literata for book text) are bundled from `@fontsource-variable` packages; nothing is fetched from a CDN.
 
 ## 9. Cross-cutting concerns
 
 - **Logging:**
-  - structured, to stderr, and to `<data_dir>/logs/obt.log`
+  - one line per record (time, level, logger, message), to stderr and to a rotating `<data_dir>/logs/obt.log` (5 MB × 3)
   - prompts and responses are logged only at DEBUG, truncated
-- **Configuration precedence:** CLI flags > project `pipeline.yaml` > app `settings.yaml` > built-in defaults.
+- **Configuration precedence:** CLI flags > `OBT_*` environment variables (`OBT_DATA_DIR`, `OBT_LOG_LEVEL`, `OBT_HOST`, `OBT_PORT`) > project `pipeline.yaml` > app `settings.yaml` > built-in defaults. `settings.yaml` is validated strictly: unknown keys and invalid values are errors. Its `default_engine` is the engine of new projects when `obt translate` gets no `--engine`.
+- **Server address:** `host` defaults to `127.0.0.1`; `port` defaults to `0` (pick a free port). `max_upload_mb` (`settings.yaml` only) limits uploads, default 200.
 - **Internationalization:** the UI is English first; i18n comes later.
 - **Performance targets:**
   - import a 1 MB EPUB in under 5 s

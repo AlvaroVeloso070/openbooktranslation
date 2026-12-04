@@ -1,6 +1,6 @@
 # E10: Packaging, release and user guide
 
-**Status:** Not started · **Depends on:** E06 · **MVP:** yes (last MVP epic)
+**Status:** Done · **Depends on:** E06 · **MVP:** yes (last MVP epic)
 
 ## Goal
 
@@ -73,10 +73,10 @@ As a new user, I want clear setup instructions, so that I can translate my first
 - The README quick start is updated to the real commands.
 
 ## Required tests
-- [ ] **Packaging test:** build the wheel in CI, list its contents, and assert that `server/static/index.html` and the assets are present and that no `web/node_modules` or test fixtures leak in.
-- [ ] **Clean-venv smoke test:** CI installs the built wheel into a fresh venv and runs `obt --version` and `obt serve --no-browser`. HTTP GET on `/` returns the UI HTML and `/api/health` returns 200.
-- [ ] **Version:** `obt --version` equals the tag version (CI check on tag builds).
-- [ ] **Docs link check:** every relative link in `README.md` and `docs/**` resolves. Add this as a pytest test or a CI step.
+- [x] **Packaging test:** build the wheel in CI, list its contents, and assert that `server/static/index.html` and the assets are present and that no `web/node_modules` or test fixtures leak in.
+- [x] **Clean-venv smoke test:** CI installs the built wheel into a fresh venv and runs `obt --version` and `obt serve --no-browser`. HTTP GET on `/` returns the UI HTML and `/api/health` returns 200.
+- [x] **Version:** `obt --version` equals the tag version (CI check on tag builds).
+- [x] **Docs link check:** every relative link in `README.md` and `docs/**` resolves. Add this as a pytest test or a CI step.
 
 ## Deliverables
 
@@ -85,12 +85,32 @@ As a new user, I want clear setup instructions, so that I can translate my first
 - tests and CI steps
 
 ## Definition of Done
-- [ ] Global [Definition of Done](README.md#definition-of-done)
-- [ ] A release candidate (`v0.1.0rc1`) is published to TestPyPI and installed with `uvx --index-url … openbooktranslation serve` on a clean machine or container.
-- [ ] Epics E00–E06 and E10 are marked Done in the index.
+- [x] Global [Definition of Done](README.md#definition-of-done)
+- [ ] A release candidate (`v0.1.0rc1`) is published to TestPyPI and installed with `uvx --index-url … openbooktranslation serve` on a clean machine or container. *(Open: needs the maintainer to configure the trusted publishers and push the tag; see [CONTRIBUTING.md](../../CONTRIBUTING.md#releasing). The same wheel was installed into clean venvs locally, Python 3.12 and 3.13.)*
+- [x] Epics E00–E06 and E10 are marked Done in the index.
 
 ## Kick-off prompt
 > Implement epic E10 described in `docs/epics/E10-packaging-and-release.md`. Make the wheel include the built UI, add the clean-venv smoke test and the release workflow (trusted publishing), write `docs/user-guide.md` and update the README quick start.
 
 ## Notes / follow-ups
--
+
+**Done in E10**
+- **Build:** hatchling + hatch-vcs replace `uv_build` (no build hooks, no VCS versions there); [ADR 0001](../adr/0001-python-and-uv.md) has an update. `server/static/**` is a build *artifact* (it is git-ignored), so it goes into the wheel and the sdist. The sdist is a whitelist (`only-include`), so local folders (`.claude/`, `.venv/`, caches) cannot leak in; it carries `web/` sources **and** the built UI (installing from the sdist needs no Node.js), but not the guide's screenshots.
+- **Build hook** (`scripts/hatch_build.py`): for sdist and wheel builds, a missing `static/index.html` triggers `pnpm -C web install --frozen-lockfile && pnpm -C web build` when pnpm is on PATH, else the build fails with the commands to run. Editable installs (`uv sync`) skip it. The hook does not detect a *stale* UI build; CI and the release always build it fresh.
+- **Version:** from the git tag only (`v0.1.0` → `0.1.0`); untagged commits build as `0.1.devN+g<sha>`. `obt --version` reads the installed metadata. Release tags must be canonical PEP 440 (`v0.1.0rc1`).
+- **Checks** (`scripts/`, stdlib only, unit-tested in `tests/packaging/`): `check_dist.py` (wheel has the UI, every asset `index.html` references, the fonts, both console scripts; no `web/`, `node_modules`, tests, fixtures, caches; sdist has the web sources and the built UI; optional `--version`), `wheel_smoke.py` (clean venv via uv: `obt --version`, `obt doctor --engine fake`, `obt serve --engine-override fake`, `/api/health`, `/`, one UI script, Ctrl-C exits 0; `--expect-version`), `release_notes.py` (the CHANGELOG section; a pre-release falls back to its final version's section; a missing section fails the release before publishing).
+- **CI:** a `package` job (UI build → `uv build` → `check_dist` → `wheel_smoke`, artifacts uploaded). `ci.yml` now runs on branch pushes and PRs, and is called by `release.yml` (`workflow_call`) for tags.
+- **Release workflow** (`.github/workflows/release.yml`, `v*` tags): full CI → build → checks with the tag version → smoke tests on Linux and macOS × Python 3.12/3.13 → trusted publishing (pre-releases to TestPyPI, environment `testpypi`; finals to PyPI, environment `pypi`) → GitHub release with the changelog section and the artifacts. Never triggered from this branch; `tests/packaging/test_workflows.py` pins its shape. The workflows were not checked with actionlint.
+- **Bug found by the clean-venv smoke test:** a fresh install resolves `opentelemetry-api` 1.46, with which FastAPI 0.165's native telemetry treats the default providers as configured and then fails *every request* with a 500. `create_app` now switches FastAPI's telemetry off entirely (`tracing`, `metrics`, `logs`, `operation_spans`, `auto_configure`), which also enforces the "no telemetry" rule (`FASTAPI_OTEL_AUTO_CONFIGURE` can no longer add an exporter). Regression test: `tests/api/test_app.py::test_fastapi_native_telemetry_is_off`. The lockfile stays on `opentelemetry-api` 1.45.3 because 1.46 emits a `DeprecationWarning` on `import fastapi`, which the test suite turns into an error.
+- **OpenAPI export:** the checked-in `web/src/lib/api/openapi.json` now has `info.version = "0.0.0"`; with hatch-vcs the app version changes with every commit and would make the file stale. The served `/api/openapi.json` still reports the real version.
+- **pyright:** `extraPaths = ["src", "scripts"]` (setting `extraPaths` turns off pyright's automatic `src` lookup).
+- **Docs:** [user guide](../user-guide.md) with screenshots from the E06 screenshot spec (light theme, fake engine, in `docs/images/`), README quick start, `CHANGELOG.md` (Keep a Changelog; the MVP is under `[Unreleased]` until the first tag), CONTRIBUTING *Building the package* and *Releasing*, architecture (packaging, no telemetry), testing (packaging tests, link check, `package` job).
+- **Docs link check** (`tests/test_docs_links.py`): relative links and `#anchors` (GitHub slugs) in `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `CLAUDE.md` and `docs/**`.
+
+**Follow-ups**
+- Release `v0.1.0rc1` to TestPyPI and try it on a clean machine (open DoD item), then `v0.1.0`. Before tagging: configure the trusted publishers and the `pypi`/`testpypi` environments, and rename the CHANGELOG section (CONTRIBUTING.md#releasing).
+- When FastAPI supports `opentelemetry-api` ≥ 1.46 without the deprecation warning, upgrade both in `uv.lock`.
+- Windows: not in the smoke-test matrix yet (`wheel_smoke.py` already sends `CTRL_BREAK_EVENT` there). Add `windows-latest` once someone checks the app on Windows.
+- Native installers or PyInstaller builds: not done (out of scope); worth it only if users ask for a download without uv.
+- Screenshots show a dev version in the sidebar; recapture them for a release if that bothers anyone (`OBT_E2E_SCREENSHOTS=<dir> pnpm -C web exec playwright test --project=main screenshots`).
+- Optional: run actionlint on the workflows in CI.

@@ -1,0 +1,371 @@
+"""Request and response models of the HTTP API (they make up the OpenAPI schema)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any, Literal, cast
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from openbooktranslation.engines.base import EngineCapabilities, HealthStatus
+from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
+from openbooktranslation.pipeline.config import OutputFormat
+from openbooktranslation.pipeline.events import EventType
+from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.qa import CheckName, Severity
+from openbooktranslation.storage.repository import (
+    BlockRecord,
+    FindingRecord,
+    FindingSummary,
+    JobRecord,
+    JobStatus,
+    RevisionRecord,
+    StatusCounts,
+    TranslationStatus,
+    UsageSummary,
+)
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# ---------------------------------------------------------------- system
+
+
+class HealthOut(BaseModel):
+    status: Literal["ok"] = "ok"
+    version: str
+    engine_override: str | None = None
+    """``fake`` when the server runs with ``--engine-override fake`` (tests, demos)."""
+
+
+class EngineOut(BaseModel):
+    id: str
+    display_name: str
+    subscription_based: bool
+    setup_hint: str
+    capabilities: EngineCapabilities
+
+
+class EngineHealthOut(BaseModel):
+    engine: str
+    status: HealthStatus
+    message: str | None = None
+    hint: str | None = None
+    """What to do when the engine is not ready (the engine's hint, else its setup hint)."""
+    checked_at: datetime
+    cached: bool
+    """``True`` when this is a cached result (health is checked at most every 30 s)."""
+
+
+class PresetOut(BaseModel):
+    name: str
+    config: dict[str, Any]
+    """The preset's pipeline configuration without the languages (they stay the project's)."""
+
+
+# ---------------------------------------------------------------- projects
+
+
+class JobOut(BaseModel):
+    id: int
+    status: JobStatus
+    reason: str | None
+    """Pause reason (``user``, ``rate_limited``, ``auth_required``) or failure message."""
+    resume_after: datetime | None
+    started_at: datetime
+    finished_at: datetime | None
+    scope: list[int] | None
+    """Document indexes the job covers; ``None`` for the whole book."""
+    blocks: list[str] | None
+    """For a retranslation job: the blocks it translated."""
+    engine: str | None
+    model: str | None
+
+    @classmethod
+    def of(cls, job: JobRecord) -> JobOut:
+        config: dict[str, Any] = job.config
+        engine = _mapping(_mapping(config.get("pipeline")).get("engine"))
+        engine_id = engine.get("id")
+        model = engine.get("model")
+        scope = config.get("scope")
+        blocks = config.get("blocks")
+        return cls(
+            id=job.id,
+            status=job.status,
+            reason=job.reason,
+            resume_after=job.resume_after,
+            started_at=job.started_at,
+            finished_at=job.finished_at,
+            scope=_int_list(scope),
+            blocks=_str_list(blocks),
+            engine=engine_id if isinstance(engine_id, str) else None,
+            model=model if isinstance(model, str) else None,
+        )
+
+
+def _mapping(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return cast("dict[str, object]", value)
+
+
+def _int_list(value: object) -> list[int] | None:
+    if not isinstance(value, list):
+        return None
+    items: list[object] = value  # pyright: ignore[reportUnknownVariableType]
+    return [item for item in items if isinstance(item, int)]
+
+
+def _str_list(value: object) -> list[str] | None:
+    if not isinstance(value, list):
+        return None
+    items: list[object] = value  # pyright: ignore[reportUnknownVariableType]
+    return [item for item in items if isinstance(item, str)]
+
+
+class ProjectSummaryOut(BaseModel):
+    slug: str
+    title: str
+    authors: list[str]
+    source_format: BookFormat
+    original_filename: str
+    source_language: str | None
+    target_language: str
+    created_at: datetime
+    updated_at: datetime
+    progress: StatusCounts
+    latest_job: JobOut | None
+
+
+class DocumentOut(BaseModel):
+    idx: int
+    href: str
+    title: str | None
+    blocks: int
+    progress: StatusCounts
+
+
+class EngineRef(BaseModel):
+    id: str
+    model: str
+
+
+class ProjectOut(ProjectSummaryOut):
+    book_language: str | None
+    engine: EngineRef
+    """The engine configured in ``pipeline.yaml``."""
+    output_formats: list[OutputFormat]
+    """The export formats valid for this book."""
+    documents: list[DocumentOut]
+    usage: UsageSummary
+    analyzed_at: datetime | None
+    """When the analyze stage last ran (``None``: never; a job then runs it first when
+    ``stages.analyze.enabled``)."""
+    findings: FindingSummary
+    """QA findings over the whole book."""
+
+
+# ---------------------------------------------------------------- quality (E07)
+
+
+class FindingOut(BaseModel):
+    id: int
+    block_id: str
+    document_idx: int
+    check: CheckName
+    severity: Severity
+    message: str
+    created_at: datetime
+
+    @classmethod
+    def of(cls, finding: FindingRecord) -> FindingOut:
+        return cls.model_validate(finding.model_dump())
+
+
+class RevisionOut(BaseModel):
+    """A correction the LLM review pass made to a block."""
+
+    old_text: str
+    new_text: str
+    job_id: int | None
+    engine: str | None
+    model: str | None
+    created_at: datetime
+
+    @classmethod
+    def of(cls, revision: RevisionRecord) -> RevisionOut:
+        return cls.model_validate(revision.model_dump(exclude={"id", "block_id"}))
+
+
+class FindingPage(BaseModel):
+    items: list[FindingOut]
+    total: int
+    """Findings matching the filters."""
+    offset: int
+    limit: int
+    summary: FindingSummary
+    """Counts of the document (or the whole book), whatever the check and severity filters."""
+
+
+class AnalyzeOut(BaseModel):
+    added: list[GlossaryEntry]
+    """Entries added to ``glossary.yaml`` (``source: analyze``)."""
+    proposed: int
+    """Terms the engine proposed (terms already in the glossary are not added again)."""
+    style_notes: str
+    """Saved as ``stages.analyze.style_notes`` when not empty."""
+    sampled_blocks: int
+    sampled_tokens: int
+
+
+class QAOut(BaseModel):
+    checked: int
+    """Translated blocks checked."""
+    findings: int
+    flagged: int
+    """Blocks with at least one finding."""
+    summary: FindingSummary
+
+
+class BlockOut(BaseModel):
+    id: str
+    document_idx: int
+    seq: int
+    kind: BlockKind
+    locator: str
+    source: str
+    """Source text with placeholders (``⟦1⟧…⟦/1⟧``, ``⟦2/⟧``)."""
+    spans: list[InlineSpan]
+    """What each placeholder stands for (tag, attributes), for rendering chips."""
+    translation: str | None
+    status: TranslationStatus
+    error: str | None
+    attempts: int
+    engine: str | None
+    model: str | None
+    updated_at: datetime | None
+    findings: list[FindingOut]
+    """The block's QA findings (E07)."""
+    revision: RevisionOut | None
+    """The latest correction of the LLM review pass, if any."""
+
+    @classmethod
+    def of(
+        cls,
+        block: BlockRecord,
+        findings: Sequence[FindingRecord] = (),
+        revision: RevisionRecord | None = None,
+    ) -> BlockOut:
+        return cls(
+            id=block.id,
+            document_idx=block.document_idx,
+            seq=block.seq,
+            kind=block.kind,
+            locator=block.locator,
+            source=block.source,
+            spans=block.spans,
+            translation=block.translation,
+            status=block.status,
+            error=block.error,
+            attempts=block.attempts,
+            engine=block.engine,
+            model=block.model,
+            updated_at=block.updated_at,
+            findings=[FindingOut.of(finding) for finding in findings],
+            revision=None if revision is None else RevisionOut.of(revision),
+        )
+
+
+class BlockPage(BaseModel):
+    items: list[BlockOut]
+    total: int
+    """Blocks matching the filter in the whole document."""
+    offset: int
+    limit: int
+
+
+class BlockEditIn(_In):
+    text: str = Field(max_length=200_000)
+    """The new translation, with every placeholder of the source."""
+
+
+class RetranslateIn(_In):
+    force: bool = False
+    """Replace a manual edit. Without it, retranslating an ``edited`` block is a 409."""
+
+
+class RetranslateOut(BaseModel):
+    block: BlockOut
+    job: JobOut
+
+
+class GlossaryDoc(_In):
+    entries: list[GlossaryEntry]
+
+
+class StartJobIn(_In):
+    scope: list[int] | None = None
+    """Document indexes to translate; omit (or ``null``) for the whole book."""
+
+
+class ExportIn(_In):
+    format: OutputFormat | None = None
+    """Defaults to ``output.format`` from the pipeline configuration."""
+
+
+class ExportFileOut(BaseModel):
+    name: str
+    size: int
+    modified_at: datetime
+    url: str
+    """Where to download it (``?download=1`` for an attachment)."""
+
+
+class ExportOut(ExportFileOut):
+    format: OutputFormat
+    total: int
+    translated: int
+    untranslated: int
+    failed: int
+    edited: int
+    invalid: list[str]
+    """Blocks whose translation broke the inline markup; they kept the source text."""
+
+
+# ---------------------------------------------------------------- SSE (documentation only)
+
+
+class JobProgressCounts(BaseModel):
+    done: int
+    """``done`` and ``edited`` blocks."""
+    failed: int
+    pending: int
+    """``pending`` and ``in_progress`` blocks."""
+    total: int
+
+
+class JobSnapshot(BaseModel):
+    """First message of every job event stream (SSE ``event: snapshot``, no ``id``)."""
+
+    project: str
+    job: JobOut
+    progress: JobProgressCounts
+    """Counts over the job's scope."""
+    running: bool
+    """Whether this server runs the job right now (``False`` for a job left ``running`` by
+    another process)."""
+
+
+class JobEvent(BaseModel):
+    """Every later message of a job event stream (SSE ``event`` = ``type``, ``id`` = a
+    per-server-run id for ``Last-Event-ID``)."""
+
+    seq: int
+    type: EventType
+    project: str
+    job_id: int | None
+    at: datetime
+    data: dict[str, Any]
