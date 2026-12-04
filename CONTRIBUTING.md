@@ -13,7 +13,7 @@ Prerequisites:
   - Java + [epubcheck](https://github.com/w3c/epubcheck), for EPUB validation tests
 
 ```bash
-git clone <repo-url> && cd openbooktranslation
+git clone https://github.com/AlvaroVeloso070/openbooktranslation.git && cd openbooktranslation
 uv sync
 uv run pre-commit install
 uv run pytest
