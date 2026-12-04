@@ -48,11 +48,12 @@ src/openbooktranslation/
     docx.py               # (E08)
   placeholders.py         # encode / decode / validate inline placeholders
   storage/
-    paths.py              # data dir, project folder layout
+    paths.py              # data dir, project folder layout, slugs
     db.py                 # SQLite connection, migrations (PRAGMA user_version)
     migrations/           # 0001_init.sql, ...
-    repository.py         # typed queries: blocks, translations, jobs, usage
-    project.py            # create/import/open/delete projects
+    errors.py             # InvalidTransition, UnknownBlockError, UnknownJobError, ProjectNotFoundError
+    repository.py         # typed async queries + state transitions: blocks, translations, jobs, usage
+    project.py            # ProjectStore: create (import) / open / list / delete; Project
   engines/
     base.py               # Engine protocol, request/result models
     errors.py             # RateLimited, AuthRequired, EngineUnavailable, InvalidOutput, EngineError
@@ -61,7 +62,8 @@ src/openbooktranslation/
     claude_subscription.py# claude-agent-sdk based
     anthropic_api.py      # anthropic SDK based
   pipeline/
-    config.py             # PipelineConfig (pydantic) + YAML load/save
+    config.py             # PipelineConfig (pydantic) + YAML load/save, presets (E02 minimal model, E04 full)
+    glossary.py           # GlossaryEntry + glossary.yaml load/save
     presets/              # fast.yaml, quality.yaml
     chunker.py            # token-budget chunking with context
     prompts/              # jinja2 templates: translate.j2, analyze.j2, review.j2
@@ -157,6 +159,23 @@ pending ──► in_progress ──► done
    └──────── failed          edited   (never overwritten by the pipeline)
 ```
 
+The repository (`storage/repository.py`) enforces it. Batch operations are atomic: an illegal
+transition raises `InvalidTransition` (listing the offending blocks) and writes nothing.
+
+| from \ operation | `mark_in_progress` | `save_translations` | `mark_failed` | `edit_translation` | `reset_stale_in_progress` |
+|---|---|---|---|---|---|
+| `pending` | `in_progress` | illegal | illegal | `edited` | unchanged |
+| `in_progress` | illegal | `done` | `failed` | `edited` | `pending` |
+| `done` | illegal | illegal | illegal | `edited` | unchanged |
+| `failed` | `in_progress` | illegal | illegal | `edited` | unchanged |
+| `edited` | illegal | skipped | skipped | `edited` | unchanged |
+
+- A job translates `pending` and `failed` blocks, so `failed → in_progress` is direct (the
+  `failed → pending` arrow above is the same thing seen from the job's side).
+- A manual edit is allowed from every state. *Skipped* means a pipeline result for a block the
+  user edited while its chunk was in flight is dropped: the edit wins.
+- `mark_in_progress` counts an attempt (`attempts + 1`); `save_translations` clears `error`.
+
 ## 4. Pipeline
 
 | Stage | Optional | Input → Output | Notes |
@@ -221,7 +240,7 @@ segmentation:
 - `fast`: effort `low`; analyze and review off.
 - `quality`: effort `high`; analyze on, review on with the LLM pass.
 
-Presets are copied into the project's `pipeline.yaml` and edited there.
+Presets are copied into the project's `pipeline.yaml` and edited there. The E02 model validates `version` and the languages (BCP 47 shape; `source_language` may be `auto`) and keeps the other sections verbatim; E04 types them and rejects unknown keys.
 
 ### Jobs, events and resilience
 - A **job** runs the pipeline over every block that is `pending` or `failed`. Blocks that are `done` or `edited` are never resent.
@@ -315,39 +334,46 @@ All follow the same rules: they invoke the vendor's own tool and never touch cre
 <data_dir>/                                  # --data-dir > $OBT_DATA_DIR > platformdirs.user_data_dir("openbooktranslation")
   settings.yaml                              # optional app-level defaults (E00: log_level, host, port; later: default engine, target language)
   logs/obt.log                               # rotating log file
-  projects/<slug>/
-    source.epub                              # original, never modified
+  projects/<slug>/                           # slug: ASCII, lowercase, hyphenated; -2, -3, ... on collision
+    source.<ext>                             # original (source.epub / .txt / .md), never modified
     project.sqlite
     pipeline.yaml
     glossary.yaml                            # [{term, translation, note}]
     output/<slug>.<target>.<format>          # exports
 ```
 
-**SQLite schema** (`migrations/0001_init.sql`, versioned with `PRAGMA user_version`):
+**SQLite schema** (`storage/migrations/0001_init.sql`, versioned with `PRAGMA user_version`; abridged, see the file for `NOT NULL` constraints and comments):
 
 ```sql
-CREATE TABLE project   (id INTEGER PRIMARY KEY CHECK (id = 1), slug TEXT, title TEXT, authors TEXT,
-                        source_format TEXT, source_language TEXT, target_language TEXT,
+CREATE TABLE project   (id INTEGER PRIMARY KEY CHECK (id = 1), slug TEXT, title TEXT, authors TEXT /* JSON */,
+                        source_format TEXT, source_file TEXT /* source.epub */, original_filename TEXT,
+                        book_language TEXT /* from the metadata */, source_language TEXT, target_language TEXT,
+                        format_options TEXT /* JSON FormatOptions used at import */,
                         created_at TEXT, updated_at TEXT);
 CREATE TABLE documents (idx INTEGER PRIMARY KEY, href TEXT UNIQUE, title TEXT);
 CREATE TABLE blocks    (id TEXT PRIMARY KEY, document_idx INTEGER REFERENCES documents(idx),
                         seq INTEGER, locator TEXT, kind TEXT, source TEXT, spans TEXT /* JSON */,
                         tokens INTEGER);
-CREATE TABLE translations (block_id TEXT PRIMARY KEY REFERENCES blocks(id),
-                        status TEXT CHECK (status IN ('pending','in_progress','done','failed','edited')),
-                        text TEXT, engine TEXT, model TEXT, job_id INTEGER, attempts INTEGER DEFAULT 0,
-                        error TEXT, updated_at TEXT);
 CREATE TABLE jobs      (id INTEGER PRIMARY KEY, status TEXT, config TEXT /* JSON snapshot */,
                         reason TEXT, resume_after TEXT, started_at TEXT, finished_at TEXT);
-CREATE TABLE usage     (id INTEGER PRIMARY KEY, job_id INTEGER, engine TEXT, model TEXT,
+CREATE TABLE translations (block_id TEXT PRIMARY KEY REFERENCES blocks(id),
+                        status TEXT CHECK (status IN ('pending','in_progress','done','failed','edited')),
+                        text TEXT, engine TEXT, model TEXT, job_id INTEGER REFERENCES jobs(id),
+                        attempts INTEGER DEFAULT 0, error TEXT, updated_at TEXT);
+CREATE TABLE usage     (id INTEGER PRIMARY KEY, job_id INTEGER REFERENCES jobs(id), engine TEXT, model TEXT,
                         input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
-                        created_at TEXT);
+                        cache_write_tokens INTEGER, cost_usd REAL, created_at TEXT);
 CREATE INDEX idx_translations_status ON translations(status);
-CREATE INDEX idx_blocks_doc ON blocks(document_idx, seq);
+CREATE UNIQUE INDEX idx_blocks_doc ON blocks(document_idx, seq);
+CREATE INDEX idx_usage_job ON usage(job_id);
 ```
 
-- WAL mode.
-- Only `JobManager` writes during a job. Writes go through the repository layer, which runs blocking sqlite3 calls in a thread, or uses `aiosqlite`.
+- **Database:** WAL mode, foreign keys on, timestamps as ISO 8601 UTC strings.
+- **Migrations** are `NNNN_name.sql` files numbered from `0001` without gaps. `open_db(path)` applies the pending ones in order; each runs in one transaction together with its `user_version` bump, so a failure leaves the database at its previous version. A database newer than the app is refused (`DatabaseTooNewError`).
+- **Async access:** the `Repository` runs blocking `sqlite3` calls in a worker thread (`asyncio.to_thread`), each call on a short-lived connection of its own. Reads run in a deferred transaction (a consistent snapshot); writes take the write lock up front (`BEGIN IMMEDIATE`) and are one transaction each. With WAL, reads never block on a writer; writers wait for each other through the busy timeout.
+- **Import** (`ProjectStore.create_project`) builds the project in a hidden `projects/.staging-*` folder: copy the source, read and segment it with the stored `FormatOptions`, write `pipeline.yaml` (from the preset) and an empty `glossary.yaml`, create the database with every translation `pending`. The folder is renamed to `projects/<slug>` only when complete and removed on any failure. Delete moves the folder to a hidden `.trash-*` folder before removing it.
+- **Languages:** `pipeline.yaml` is the source of truth; `Project.save_pipeline()` mirrors the languages into the `project` row, which the library listing reads. `source_language` in the row is the one given at import, else the one from the book's metadata.
+- Only `JobManager` writes during a job. Writes go through the repository layer.
 
 ## 7. HTTP API
 

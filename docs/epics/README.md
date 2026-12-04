@@ -8,7 +8,7 @@ The implementation is split into epics. Each one is sized for one or a few focus
 |---|---|---|---|---|
 | [E00](E00-foundation.md) | Foundation: tooling, CI, CLI skeleton | none | ✅ | Done |
 | [E01](E01-document-model-and-formats.md) | Document model and formats (EPUB, TXT, MD) | E00 | ✅ | Done |
-| [E02](E02-project-storage.md) | Project storage (folder + SQLite) | E01 | ✅ | Not started |
+| [E02](E02-project-storage.md) | Project storage (folder + SQLite) | E01 | ✅ | Done |
 | [E03](E03-engines.md) | Engine abstraction, fake and Claude engines | E00 | ✅ | Done |
 | [E04](E04-pipeline-core-and-cli.md) | Pipeline core, jobs and CLI | E02, E03 | ✅ | Not started |
 | [E05](E05-web-api.md) | Web API (FastAPI + SSE) | E04 | ✅ | Not started |

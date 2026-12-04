@@ -26,3 +26,8 @@ Translating a book takes many LLM requests over hours or days. Usage limits inte
 - Projects are portable. Zip the folder to back it up or move it.
 - No server database. The standard library `sqlite3` is enough, used through a thin repository layer (async wrapper or `aiosqlite`).
 - A single writer per project during a job, enforced by `JobManager`.
+
+## Implementation notes (E02)
+
+- **Async access:** the standard library `sqlite3`, called through `asyncio.to_thread` with one short-lived connection per repository call; no `aiosqlite` dependency. Connections use autocommit mode with explicit transactions (`BEGIN IMMEDIATE` for writes), so each repository write is exactly one transaction.
+- **Atomic import:** a project is built in a hidden staging folder and renamed into place when complete, so a failed import leaves nothing behind.
