@@ -1,0 +1,130 @@
+[project]
+name = "openbooktranslation"
+version = "0.1.0"
+description = "Local-first, open-source pipelines for translating whole books with LLMs you already have access to."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Veloso" }]
+requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Text Processing :: Linguistic",
+]
+dependencies = [
+    "platformdirs>=4.14.9",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+obt = "openbooktranslation.cli:app"
+openbooktranslation = "openbooktranslation.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.28",
+    "pip-licenses>=6.0.1",
+    "pre-commit>=4.7.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pytest-socket>=0.8.1",
+    "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261122",
+]
+
+# ---------------------------------------------------------------- ruff
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+extend-exclude = ["web", "src/openbooktranslation/server/static"]
+
+[tool.ruff.lint]
+select = [
+    "E",     # pycodestyle errors
+    "W",     # pycodestyle warnings
+    "F",     # pyflakes
+    "I",     # isort
+    "UP",    # pyupgrade
+    "B",     # flake8-bugbear
+    "SIM",   # flake8-simplify
+    "ASYNC", # flake8-async
+    "S",     # flake8-bandit
+    "PT",    # flake8-pytest-style
+    "RUF",   # ruff-specific
+]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is the point of a test; subprocess use in tests is controlled.
+"tests/**" = ["S101", "S603", "S607"]
+
+[tool.ruff.format]
+docstring-code-format = true
+# Code blocks in the docs are illustrative sketches; do not reformat them.
+exclude = ["*.md"]
+
+# ---------------------------------------------------------------- pyright
+
+[tool.pyright]
+include = ["src", "tests"]
+exclude = ["**/node_modules", "**/__pycache__", ".venv", "web"]
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
+# basic everywhere (tests), strict for the package itself
+typeCheckingMode = "basic"
+strict = ["src"]
+
+# ---------------------------------------------------------------- pytest
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--disable-socket",
+    "--allow-unix-socket",
+    "--cov=openbooktranslation",
+    "--cov-branch",
+    "--cov-report=term-missing:skip-covered",
+    "--cov-fail-under=85",
+]
+markers = [
+    "live: calls a real LLM engine; skipped unless OBT_LIVE_TESTS=1",
+    "epubcheck: validates produced EPUBs with epubcheck (needs Java + epubcheck)",
+    "slow: takes longer than 2 s; still offline",
+]
+filterwarnings = ["error"]
+
+# ---------------------------------------------------------------- coverage
+
+[tool.coverage.run]
+source = ["openbooktranslation"]
+branch = true
+
+[tool.coverage.report]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+]
