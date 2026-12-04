@@ -51,7 +51,8 @@ src/openbooktranslation/
     paths.py              # data dir, project folder layout, slugs
     db.py                 # SQLite connection, migrations (PRAGMA user_version)
     migrations/           # 0001_init.sql, 0002_source_checksum.sql, ...
-    errors.py             # InvalidTransition, UnknownBlockError, UnknownJobError, ProjectNotFoundError
+    errors.py             # InvalidTransition, UnknownBlockError, UnknownJobError, ProjectNotFoundError, ProjectLockedError
+    lock.py               # ProjectLock: per-project lock file (one writer process per project)
     repository.py         # typed async queries + state transitions: blocks, translations, jobs, usage
     project.py            # ProjectStore: create (import) / open / list / delete; Project
   engines/
@@ -73,8 +74,17 @@ src/openbooktranslation/
     jobs.py               # JobManager: start/pause/resume/cancel, auto-resume, crash recovery
   qa/                     # (E07) deterministic checks
   server/
-    app.py                # FastAPI factory, security middleware, static mount
-    routers/              # projects.py, pipeline.py, jobs.py, blocks.py, exports.py, engines.py
+    app.py                # create_app: FastAPI factory, error handlers, static mount with SPA fallback
+    security.py           # LocalSecurityMiddleware: Host/Origin checks, body limit, security headers
+    errors.py             # uniform error body + domain exception → HTTP status mapping
+    schemas.py            # request/response models (the OpenAPI contract for web/)
+    state.py              # AppState (settings, ProjectStore, JobManager, EngineRegistry) + dependencies
+    sse.py                # job event stream: snapshot, Last-Event-ID replay, heartbeats
+    health.py             # engine health cache (30 s)
+    fake_script.py        # test-only scripted fake engine (OBT_FAKE_ENGINE_SCRIPT)
+    serve.py              # `obt serve`: bind checks, uvicorn, browser
+    openapi.py            # exports the schema to web/src/lib/api/openapi.json
+    routers/              # system.py, projects.py, blocks.py, config.py, jobs.py, exports.py
     static/               # built frontend (generated; git-ignored)
 web/                      # SvelteKit source
 tests/                    # mirrors src/ ; fixtures/ ; contract/ ; e2e lives in web/
@@ -157,24 +167,29 @@ pending ──► in_progress ──► done
    ▲             │             │
    │             ▼             ▼ (user edit)
    └──────── failed          edited   (never overwritten by the pipeline)
+
+done / failed / edited ──(requeue: user asks to retranslate)──► pending
 ```
 
 The repository (`storage/repository.py`) enforces it. Batch operations are atomic: an illegal
 transition raises `InvalidTransition` (listing the offending blocks) and writes nothing.
 
-| from \ operation | `mark_in_progress` | `save_translations` | `mark_failed` | `edit_translation` | `reset_stale_in_progress` |
-|---|---|---|---|---|---|
-| `pending` | `in_progress` | illegal | illegal | `edited` | unchanged |
-| `in_progress` | illegal | `done` | `failed` | `edited` | `pending` |
-| `done` | illegal | illegal | illegal | `edited` | unchanged |
-| `failed` | `in_progress` | illegal | illegal | `edited` | unchanged |
-| `edited` | illegal | skipped | skipped | `edited` | unchanged |
+| from \ operation | `mark_in_progress` | `save_translations` | `mark_failed` | `edit_translation` | `reset_stale_in_progress` | `requeue` |
+|---|---|---|---|---|---|---|
+| `pending` | `in_progress` | illegal | illegal | `edited` | unchanged | unchanged |
+| `in_progress` | illegal | `done` | `failed` | `edited` | `pending` | illegal |
+| `done` | illegal | illegal | illegal | `edited` | unchanged | `pending` |
+| `failed` | `in_progress` | illegal | illegal | `edited` | unchanged | `pending` |
+| `edited` | illegal | skipped | skipped | `edited` | unchanged | `pending` |
 
 - A job translates `pending` and `failed` blocks, so `failed → in_progress` is direct (the
   `failed → pending` arrow above is the same thing seen from the job's side).
 - A manual edit is allowed from every state. *Skipped* means a pipeline result for a block the
   user edited while its chunk was in flight is dropped: the edit wins.
 - `mark_in_progress` counts an attempt (`attempts + 1`); `save_translations` clears `error`.
+- `requeue` is the user-driven way back (retranslating a block). It keeps the old `text` and
+  `attempts` until the new translation lands and clears `error`; an `in_progress` block cannot be
+  requeued (a job owns it).
 
 ## 4. Pipeline
 
@@ -265,6 +280,8 @@ Presets are copied into the project's `pipeline.yaml` and edited there. `Pipelin
 - **Cancel:** finish the in-flight request, then stop. Completed work is kept.
 - **One running job per project** (`JobAlreadyRunning`). The job row's `config` column holds a `JobSpec`: the pipeline configuration the job started with and its `scope` (document indexes, or `null` for the whole book). Resume keeps the scope and uses the current `pipeline.yaml`, so a fix (another engine, a new model) applies.
 - **Pause reasons:** `user`, `rate_limited` (with `resume_after = now + retry_after` when the engine reports it; auto-resume is a `JobManager(auto_resume=True)` option), `auth_required`. On pause, the blocks of the interrupted chunk go back to `pending`.
+- **Retranslate** (`JobManager.retranslate(project, block_ids, force=, timeout=)`): a one-chunk job over the given blocks (the job's `config` holds `blocks`). It requeues them, runs the translate stage once and returns a `RetranslateOutcome` (job row, done/failed ids, engine error). Edited blocks need `force` (`BlockEditedError` otherwise). It never pauses: `RateLimited`/`AuthRequired` fail the job, put the blocks back to `pending` and are re-raised; a timeout fails the job the same way (`RetranslateTimeout`).
+- **Project lock:** while a job runs (and during recovery, retranslation and cancelling a paused job) the `JobManager` holds `<project>/.lock` (`fcntl.flock`; `msvcrt` on Windows). Another process (e.g. `obt translate` next to `obt serve`) gets `ProjectLockedError` instead of treating the live job as stale; read-only callers skip recovery (`ensure_recovered()` returns `False`). Deleting a project also takes the lock.
 - **Recovery** runs the first time a `JobManager` touches a project: `reset_stale_in_progress()`, then `interrupt_running_jobs()` marks jobs left `running` as `interrupted`. A cancelled job task (process shutdown) cleans up nothing, so shutdown and crash take the same recovery path.
 - **Completed with failures:** a job whose chunks all ran is `completed` even if some blocks `failed`; the counts are in the `job.completed` event. `failed` is for unexpected errors (a bug, a storage error); the error is stored in `jobs.reason`.
 - **Events** go on an in-process `EventBus`, and SSE streams them to the UI:
@@ -360,13 +377,15 @@ All follow the same rules: they invoke the vendor's own tool and never touch cre
 
 ```
 <data_dir>/                                  # --data-dir > $OBT_DATA_DIR > platformdirs.user_data_dir("openbooktranslation")
-  settings.yaml                              # optional app-level defaults: log_level, host, port, default_engine
+  settings.yaml                              # optional app-level defaults: log_level, host, port, default_engine, max_upload_mb
+  tmp/                                       # uploads in progress (obt serve)
   logs/obt.log                               # rotating log file
   projects/<slug>/                           # slug: ASCII, lowercase, hyphenated; -2, -3, ... on collision
     source.<ext>                             # original (source.epub / .txt / .md), never modified
     project.sqlite
     pipeline.yaml
     glossary.yaml                            # [{term, translation, note}]
+    .lock                                    # held by the process running a job on the project
     output/<slug>.<target>.<format>          # exports
 ```
 
@@ -406,32 +425,43 @@ CREATE INDEX idx_usage_job ON usage(job_id);
 
 ## 7. HTTP API
 
-All routes live under `/api`. JSON in and out. Errors use `{"error": {"code", "message"}}`.
+All routes live under `/api`; `obt serve` also serves the built UI at `/` (unknown paths fall back to `index.html`; `/api/*` never does). JSON in and out. The OpenAPI schema is at `/api/openapi.json` and is exported to `web/src/lib/api/openapi.json` (`uv run python -m openbooktranslation.server.openapi`; a test fails when the file is stale).
 
 | Method & path | Purpose |
 |---|---|
-| `GET /api/health` | Liveness and app version |
-| `GET /api/engines` · `GET /api/engines/{id}/health` | List engines and capabilities; health check |
-| `GET /api/presets` | Available pipeline presets |
-| `GET /api/projects` · `POST /api/projects` (multipart upload) | List and import |
-| `GET /api/projects/{slug}` · `DELETE /api/projects/{slug}` | Details (incl. progress counts), delete |
+| `GET /api/health` | Liveness, app version, `engine_override` |
+| `GET /api/engines` · `GET /api/engines/{id}/health` | List engines (capabilities, setup hint); health check, on demand only, cached 30 s |
+| `GET /api/presets` · `GET /api/schema/pipeline` | Pipeline presets; JSON schema of `pipeline.yaml` |
+| `GET /api/projects` · `POST /api/projects` (multipart upload) | List (with progress) and import (`file`, `target_language`, optional `preset`, `source_language`, `title`) |
+| `GET /api/projects/{slug}` · `DELETE /api/projects/{slug}` | Details (incl. progress counts and the latest job), delete (409 while a job runs) |
 | `GET /api/projects/{slug}/source` | Original file (for the foliate-js preview) |
 | `GET /api/projects/{slug}/documents` | Chapters with per-chapter progress |
-| `GET /api/projects/{slug}/documents/{idx}/blocks` | Blocks with translation state (paginated) |
-| `GET/PUT /api/projects/{slug}/pipeline` | Read and update `pipeline.yaml` (validated) |
-| `GET/PUT /api/projects/{slug}/glossary` | Read and update the glossary |
-| `POST /api/projects/{slug}/jobs` · `GET /api/projects/{slug}/jobs` | Start a job (optional scope: document indexes), list jobs |
-| `POST /api/jobs/{id}/pause` · `/resume` · `/cancel` | Job control |
-| `GET /api/jobs/{id}/events` | **SSE** event stream |
-| `PATCH /api/projects/{slug}/blocks/{block_id}` | Manual edit (status → `edited`; placeholders validated) |
-| `POST /api/projects/{slug}/blocks/{block_id}/retranslate` | Re-run one block, or a small range |
-| `POST /api/projects/{slug}/exports` · `GET /api/projects/{slug}/exports/{name}` | Build an export; download or preview it |
+| `GET /api/projects/{slug}/documents/{idx}/blocks` | Blocks with spans and translation state (`status`, `offset`, `limit` ≤ 500) |
+| `GET/PUT /api/projects/{slug}/pipeline` | Read and update `pipeline.yaml` (validated; 422 with field paths) |
+| `GET/PUT /api/projects/{slug}/glossary` | Read and update the glossary (validated) |
+| `POST /api/projects/{slug}/jobs` · `GET /api/projects/{slug}/jobs` | Start a job (optional `scope`: document indexes), list jobs |
+| `GET /api/projects/{slug}/jobs/{id}` | One job |
+| `POST /api/projects/{slug}/jobs/{id}/pause` · `/resume` · `/cancel` | Job control |
+| `GET /api/projects/{slug}/jobs/{id}/events` | **SSE** event stream |
+| `GET/PATCH /api/projects/{slug}/blocks/{block_id}` | One block; manual edit (status → `edited`; placeholders validated) |
+| `POST /api/projects/{slug}/blocks/{block_id}/retranslate` | Re-run one block now (`force` to overwrite an edit) |
+| `POST /api/projects/{slug}/exports` · `GET /api/projects/{slug}/exports` · `GET /api/projects/{slug}/exports/{name}` | Build an export; list them; preview it (`?download=1` for an attachment) |
 
-**Local security:**
-- The server binds to `127.0.0.1` by default.
-- Middleware rejects any `Host` header other than `127.0.0.1:<port>` or `localhost:<port>`. This defends against DNS rebinding.
-- It also rejects state-changing requests whose `Origin` is not the app's own origin.
-- Uploads are size-limited, and archive paths are sanitized against zip-slip.
+Job ids are numbered per project (each project has its own database), so job routes are nested under the project.
+
+**Errors** use `{"error": {"code", "message"}}`, plus `fields` (validation: `path`, `message`, `type`), `problems` (placeholders), `hint` (engine setup) or `resume_after` when relevant. Mapping: not found → 404 (`project_not_found`, `document_not_found`, `block_not_found`, `job_not_found`, `engine_not_found`); `invalid_slug`, `invalid_config`, `export_error` → 400; `forbidden_origin` → 403; `job_running`, `job_not_running`, `job_not_paused`, `project_locked`, `block_edited`, `invalid_transition` → 409; `too_large` → 413; `unsupported_media_type` → 415; `validation_error`, `invalid_placeholders`, `invalid_book`, `unknown_preset` → 422; `rate_limited` → 429 with `Retry-After`; `translation_failed` → 502; `auth_required` → 503 with the hint; `timeout` → 504; anything else → 500 `internal_error` (details only in the server log).
+
+**SSE** (`text/event-stream`): the first message is a `snapshot` (job row, progress counts, whether it runs; `retry: 3000`). Then job events (§4) with `event: <type>` and `id: <run>-<seq>`, where `<run>` changes with every server start. `Last-Event-ID` (header, or the `last_event_id` query parameter) replays missed events from an in-memory ring buffer (2048 events); when the gap is not covered the snapshot alone brings the client up to date. A `: heartbeat` comment follows 15 s of silence. The stream ends after `job.completed`, `job.failed` or `job.cancelled` (at once for a job already in such a state), and when the server shuts down; a paused job's stream stays open.
+
+**Local security** (`server/security.py`):
+- The server binds to `127.0.0.1` by default (`settings.host`/`port`; port `0` picks a free one). Another address needs `--host` plus `--i-understand-remote-access`, and logs a warning.
+- Requests whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` with the server's actual port get 400 `invalid_host` (DNS-rebinding defence). A non-loopback bind address is accepted too; a wildcard bind accepts any host.
+- `POST`/`PUT`/`PATCH`/`DELETE` whose `Origin` (or, without one, `Referer`) is not the request's own origin get 403 `forbidden_origin`. Requests with neither header (curl, scripts) pass. There is no CORS.
+- Request bodies are limited to `max_upload_mb` (`settings.yaml`, default 200) plus 1 MiB of form overhead, by `Content-Length` and while streaming (413). Uploads also need a known extension and matching magic bytes (415); archive paths are sanitized against zip-slip.
+- Every response carries `Content-Security-Policy` (`default-src 'self'`, `object-src 'none'`, `frame-ancestors 'self'`; inline scripts of the built `index.html` allowed by SHA-256 hash), `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: same-origin` and `Cross-Origin-Resource-Policy: same-origin`.
+- API keys are never returned: engine routes expose metadata and health only.
+
+**`obt serve`** `[--host] [--port] [--no-browser] [--engine-override fake] [--auto-resume] [--i-understand-remote-access]` starts uvicorn on a pre-bound socket, prints the URL and opens the browser at the actual port. It uses one `JobManager` + `EventBus` per process and shuts the manager down on exit (an interrupted job is recovered on next access). `--engine-override fake` (tests, demos) runs every job on the fake engine, configured by the JSON file named in `OBT_FAKE_ENGINE_SCRIPT`; job rows still name the project's configured engine.
 
 ## 8. Web UI
 
@@ -452,7 +482,7 @@ Built with SvelteKit and `adapter-static`, then served by FastAPI.
   - one line per record (time, level, logger, message), to stderr and to a rotating `<data_dir>/logs/obt.log` (5 MB × 3)
   - prompts and responses are logged only at DEBUG, truncated
 - **Configuration precedence:** CLI flags > `OBT_*` environment variables (`OBT_DATA_DIR`, `OBT_LOG_LEVEL`, `OBT_HOST`, `OBT_PORT`) > project `pipeline.yaml` > app `settings.yaml` > built-in defaults. `settings.yaml` is validated strictly: unknown keys and invalid values are errors. Its `default_engine` is the engine of new projects when `obt translate` gets no `--engine`.
-- **Server address:** `host` defaults to `127.0.0.1`; `port` defaults to `0` (pick a free port).
+- **Server address:** `host` defaults to `127.0.0.1`; `port` defaults to `0` (pick a free port). `max_upload_mb` (`settings.yaml` only) limits uploads, default 200.
 - **Internationalization:** the UI is English first; i18n comes later.
 - **Performance targets:**
   - import a 1 MB EPUB in under 5 s

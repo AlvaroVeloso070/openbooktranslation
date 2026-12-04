@@ -17,7 +17,7 @@
 | Python unit and integration | `pytest`, `pytest-asyncio` (auto mode), `pytest-cov` (branch), `hypothesis`, `pytest-socket` |
 | HTTP API | `httpx.AsyncClient` with ASGI transport against the FastAPI app factory |
 | Frontend unit | Vitest + `@testing-library/svelte`, in `jsdom` (no browser download needed) |
-| End-to-end | Playwright, against `obt serve --engine fake --data-dir <tmp>` |
+| End-to-end | Playwright, against `obt serve --engine-override fake --data-dir <tmp>` |
 | EPUB validity | [epubcheck](https://github.com/w3c/epubcheck) (opt-in marker; runs in CI where Java is available) |
 | Static checks | `ruff` (lint and format), `pyright` (strict on `src/`), `svelte-check` |
 
@@ -47,6 +47,9 @@ web/e2e/*.spec.ts             # Playwright
 - **Crash recovery** is simulated by cancelling the job task mid-call (nothing is cleaned up, as in a real crash) and starting a fresh `JobManager` on the same project.
 - **Prompt snapshots** live in `tests/unit/pipeline/snapshots/`. After an intentional template change, regenerate them with `OBT_UPDATE_SNAPSHOTS=1 uv run pytest tests/unit/pipeline/test_prompts.py` and review the diff.
 - **CLI tests** use Typer's `CliRunner` with `--data-dir <tmp>`. `translate` runs the real fake engine (`--engine fake`), or a `HookEngine` by monkeypatching `cli.JobManager`. `doctor` tests replace `cli.create_engine`, so no real engine is ever probed.
+- **API tests** (`tests/api/`) call the real app from `create_app()` in-process through `httpx.AsyncClient` with `ASGITransport` and base URL `http://127.0.0.1:8000` (so the Host and Origin checks see a loopback origin). The engine registry and the `JobManager` are injected with fake or `HookEngine` engines. `ASGITransport` buffers whole responses, so SSE tests read the stream in a task while the test drives the job (e.g. a `HookEngine` hook held on an `asyncio.Event`). Heartbeats use the app's injectable `sleep` (`FakeSleep` in `tests/api/conftest.py`), never real time.
+- **`obt serve`** is tested in-process with a fake runner (bind checks, URL, browser, shutdown), plus one `slow` subprocess test on an ephemeral loopback port (`enable_socket` + `allow_hosts(["127.0.0.1"])`) that imports a book, keeps an SSE stream open and stops the server with SIGINT. `--engine-override fake` reads `OBT_FAKE_ENGINE_SCRIPT`, a JSON file: `{"mode": "prefix", "prefix": "...", "latency": 0.5, "failures": [{"call": 3, "error": "rate_limited", "retry_after": 60}]}` (`mode`: `prefix` or `identity`; `error`: `rate_limited`, `auth_required`, `unavailable`, `refused`, `invalid_output`); the E06 Playwright suite uses it.
+- **OpenAPI:** after changing a route or schema, run `uv run python -m openbooktranslation.server.openapi` to refresh `web/src/lib/api/openapi.json`; a test fails while the file is stale.
 - Keep binary fixtures to a minimum. A real Gutenberg EPUB (with its license notice kept) may be added later; for now `public-domain-short/` stands in for it.
 
 ## Markers
@@ -100,7 +103,7 @@ The opt-in smoke tests `test_live_claude_subscription_smoke` and `test_live_anth
 |---|---|
 | `python` | `uv sync` → `ruff check` → `ruff format --check` → `pyright` → `pytest` (coverage gate) on Ubuntu, with Python 3.12 and 3.13 |
 | `web` | `pnpm install` → `svelte-check` → `vitest run` → `build` |
-| `e2e` | needs `python` and `web`; builds the UI, then runs `playwright test` against `obt serve --engine fake` |
+| `e2e` | needs `python` and `web`; builds the UI, then runs `playwright test` against `obt serve --engine-override fake` |
 | `epubcheck` | Java + epubcheck; `pytest -m epubcheck` |
 
 `live` tests never run in CI.
