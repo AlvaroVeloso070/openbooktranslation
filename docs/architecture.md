@@ -28,10 +28,11 @@ This document is the technical reference for OpenBookTranslation. The epics in [
 
 ```
 src/openbooktranslation/
-  __init__.py
-  cli.py                  # typer app: translate, projects, doctor, serve
-  settings.py             # app settings (platformdirs paths, defaults)
-  logging.py
+  __init__.py             # __version__ (from package metadata)
+  __main__.py             # python -m openbooktranslation
+  cli.py                  # typer app: version, doctor, translate, projects, serve
+  settings.py             # app settings (platformdirs paths, env overrides, settings.yaml)
+  logging.py              # configure_logging: stderr + rotating <data_dir>/logs/obt.log
   model.py                # Book, Document, Block, InlineSpan (pydantic)
   formats/
     base.py               # Reader / Writer protocols, format registry
@@ -280,8 +281,9 @@ All follow the same rules: they invoke the vendor's own tool and never touch cre
 ## 6. Storage
 
 ```
-<data_dir>/                                  # platformdirs.user_data_dir("openbooktranslation")
-  settings.yaml                              # app-level defaults (default engine, target language, port)
+<data_dir>/                                  # --data-dir > $OBT_DATA_DIR > platformdirs.user_data_dir("openbooktranslation")
+  settings.yaml                              # optional app-level defaults (E00: log_level, host, port; later: default engine, target language)
+  logs/obt.log                               # rotating log file
   projects/<slug>/
     source.epub                              # original, never modified
     project.sqlite
@@ -361,9 +363,10 @@ Built with SvelteKit and `adapter-static`, then served by FastAPI.
 ## 9. Cross-cutting concerns
 
 - **Logging:**
-  - structured, to stderr, and to `<data_dir>/logs/obt.log`
+  - one line per record (time, level, logger, message), to stderr and to a rotating `<data_dir>/logs/obt.log` (5 MB × 3)
   - prompts and responses are logged only at DEBUG, truncated
-- **Configuration precedence:** CLI flags > project `pipeline.yaml` > app `settings.yaml` > built-in defaults.
+- **Configuration precedence:** CLI flags > `OBT_*` environment variables (`OBT_DATA_DIR`, `OBT_LOG_LEVEL`, `OBT_HOST`, `OBT_PORT`) > project `pipeline.yaml` > app `settings.yaml` > built-in defaults. `settings.yaml` is validated strictly: unknown keys and invalid values are errors.
+- **Server address:** `host` defaults to `127.0.0.1`; `port` defaults to `0` (pick a free port).
 - **Internationalization:** the UI is English first; i18n comes later.
 - **Performance targets:**
   - import a 1 MB EPUB in under 5 s

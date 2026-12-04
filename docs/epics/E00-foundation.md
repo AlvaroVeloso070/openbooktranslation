@@ -1,6 +1,6 @@
 # E00: Foundation (tooling, CI, CLI skeleton)
 
-**Status:** Not started · **Depends on:** none · **MVP:** yes
+**Status:** Done · **Depends on:** none · **MVP:** yes
 
 ## Goal
 
@@ -108,17 +108,17 @@ As a frontend contributor, I want a minimal SvelteKit app with tests wired up, s
 - Scripts: `dev`, `build`, `check`, `test`, `test:e2e` (Playwright configured with no specs yet; `--pass-with-no-tests`).
 
 ## Required tests
-- [ ] `tests/unit/test_version.py`: `__version__` matches the package metadata, and `obt version` prints it.
-- [ ] `tests/unit/test_settings.py`: `data_dir` precedence (flag > env > platformdirs, with `monkeypatch`); an invalid `settings.yaml` raises a clear validation error; the default host is `127.0.0.1`.
-- [ ] `tests/unit/test_cli.py` (Typer `CliRunner`):
+- [x] `tests/unit/test_version.py`: `__version__` matches the package metadata, and `obt version` prints it.
+- [x] `tests/unit/test_settings.py`: `data_dir` precedence (flag > env > platformdirs, with `monkeypatch`); an invalid `settings.yaml` raises a clear validation error; the default host is `127.0.0.1`.
+- [x] `tests/unit/test_cli.py` (Typer `CliRunner`):
   - `--help` lists every command
   - each stub exits with code 2 and the message
   - `doctor` reports `claude` found or not found (patch `shutil.which`)
-- [ ] `tests/unit/test_logging.py`: a log file is created in the data dir, and the level is respected.
-- [ ] `tests/test_network_guard.py`: opening a socket inside a default test raises.
-- [ ] `tests/test_live_marker.py`: a `live`-marked dummy test is skipped without `OBT_LIVE_TESTS`.
-- [ ] `tests/test_licenses.py`: no GPL or AGPL in runtime dependencies.
-- [ ] `web/src/routes/page.test.ts`: the placeholder page renders.
+- [x] `tests/unit/test_logging.py`: a log file is created in the data dir, and the level is respected.
+- [x] `tests/test_network_guard.py`: opening a socket inside a default test raises.
+- [x] `tests/test_live_marker.py`: a `live`-marked dummy test is skipped without `OBT_LIVE_TESTS`.
+- [x] `tests/test_licenses.py`: no GPL or AGPL in runtime dependencies.
+- [x] `web/src/routes/page.test.ts`: the placeholder page renders.
 
 ## Deliverables
 
@@ -130,10 +130,25 @@ As a frontend contributor, I want a minimal SvelteKit app with tests wired up, s
 ## Definition of Done
 - [ ] Global [Definition of Done](README.md#definition-of-done)
 - [ ] CI is green on a fresh clone.
-- [ ] `CLAUDE.md` commands work exactly as written (fix the doc if not).
+- [x] `CLAUDE.md` commands work exactly as written (fix the doc if not).
 
 ## Kick-off prompt
 > Implement epic E00 described in `docs/epics/E00-foundation.md`. Read `CLAUDE.md`, `docs/testing.md` and `docs/architecture.md` §2 first. Follow the stories in order, write the Required tests, make every gate green, then tick the checklist and update the status in `docs/epics/README.md`.
 
 ## Notes / follow-ups
--
+- **Deviations / decisions taken in E00:**
+  - pyright cannot set `typeCheckingMode` per execution environment, so the config uses `typeCheckingMode = "basic"` with `strict = ["src"]`.
+  - Recent ruff versions also format Python code blocks inside Markdown; the formatter excludes `*.md` because the code in `docs/` is illustrative.
+  - The Vitest setup uses `jsdom` + `@testing-library/svelte` instead of the scaffold's default browser mode (Playwright-driven Chromium), so `pnpm -C web test` needs no browser download and stays offline.
+  - SvelteKit 3 keeps its config (adapter, compiler options) in `web/vite.config.ts`; there is no `svelte.config.js`. The app runs in SPA mode (`ssr = false`, `fallback: "index.html"`).
+  - Marker-selected pytest runs (`-m live`, `-m epubcheck`) drop the coverage gate, and an empty opt-in suite exits 0, so the `CLAUDE.md` commands work before those tests exist.
+  - `epubcheck` tests are skipped automatically unless `EPUBCHECK_JAR` is set or `epubcheck` is on PATH.
+  - Besides `obt`, the package also installs an `openbooktranslation` console script, so `uvx openbooktranslation ...` (README quick start) resolves.
+  - The CLI stubs accept arbitrary arguments, so the planned usage (`obt translate book.epub --to pt-BR`) reaches the "not implemented" message instead of a usage error.
+- **Follow-ups for later epics:**
+  - E03/E04: `settings.yaml` is validated strictly (`extra="forbid"`); add fields such as `default_engine` and `target_language` to `FileSettings` when they are needed.
+  - E04/E05: commands that do real work (`translate`, `serve`) must call `configure_logging(settings.log_level, settings.data_dir)`; E00 commands (`version`, `doctor`) deliberately do not create files in the data dir.
+  - E05: `serve` should take its default address from `Settings.host` / `Settings.port` (`127.0.0.1`, `0`).
+  - E06: add a `webServer` to `web/playwright.config.ts` that runs `obt serve --engine fake --data-dir <tmp>`; the first `web/e2e/*.spec.ts` turns the CI `e2e` job on. Consider adding ESLint/Prettier to `web/`.
+  - E01: the first `@pytest.mark.epubcheck` test turns the CI `epubcheck` job on (it downloads epubcheck 5.4.0).
+  - E10: check that `uv_build` includes `server/static/` (git-ignored, built in CI) in the wheel.

@@ -6,7 +6,7 @@ The implementation is split into epics. Each one is sized for one or a few focus
 
 | Epic | Title | Depends on | MVP | Status |
 |---|---|---|---|---|
-| [E00](E00-foundation.md) | Foundation: tooling, CI, CLI skeleton | none | ✅ | Not started |
+| [E00](E00-foundation.md) | Foundation: tooling, CI, CLI skeleton | none | ✅ | Done |
 | [E01](E01-document-model-and-formats.md) | Document model and formats (EPUB, TXT, MD) | E00 | ✅ | Not started |
 | [E02](E02-project-storage.md) | Project storage (folder + SQLite) | E01 | ✅ | Not started |
 | [E03](E03-engines.md) | Engine abstraction, fake and Claude engines | E00 | ✅ | Not started |

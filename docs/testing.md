@@ -16,7 +16,7 @@
 |---|---|
 | Python unit and integration | `pytest`, `pytest-asyncio` (auto mode), `pytest-cov` (branch), `hypothesis`, `pytest-socket` |
 | HTTP API | `httpx.AsyncClient` with ASGI transport against the FastAPI app factory |
-| Frontend unit | Vitest + `@testing-library/svelte` |
+| Frontend unit | Vitest + `@testing-library/svelte`, in `jsdom` (no browser download needed) |
 | End-to-end | Playwright, against `obt serve --engine fake --data-dir <tmp>` |
 | EPUB validity | [epubcheck](https://github.com/w3c/epubcheck) (opt-in marker; runs in CI where Java is available) |
 | Static checks | `ruff` (lint and format), `pyright` (strict on `src/`), `svelte-check` |
@@ -55,6 +55,13 @@ web/e2e/*.spec.ts             # Playwright
 
 Live tests are **smoke tests only**: one tiny chunk, asserting structure, not wording. They must not burn meaningful quota.
 
+How the markers are enforced (`tests/conftest.py`):
+- `live` tests are skipped unless `OBT_LIVE_TESTS=1`. When enabled, they are also allowed to open sockets.
+- `epubcheck` tests are skipped unless `EPUBCHECK_JAR` is set or `epubcheck` is on PATH.
+- A marker-selected run (`-m ...`) drops the coverage gate, since it only exercises a slice of the code, and an opt-in marker suite with no tests yet exits 0.
+- Every test starts with the `OBT_*` environment variables cleared, and logging handlers installed by `configure_logging` are removed afterwards.
+- Hypothesis profiles: `dev` (default) and `ci` (`derandomize=True`), selected with `HYPOTHESIS_PROFILE`. CI sets `HYPOTHESIS_PROFILE=ci`.
+
 ## The engine contract suite
 
 `tests/contract/test_engine_contract.py` is parametrized over engine factories. Each factory provides:
@@ -90,3 +97,7 @@ New engines (E09) are only accepted once they pass this suite.
 | `epubcheck` | Java + epubcheck; `pytest -m epubcheck` |
 
 `live` tests never run in CI.
+
+The `e2e` and `epubcheck` jobs are defined from E00 on but skipped until they have something to run: a `detect` job looks for `web/e2e/*.spec.ts` and for `mark.epubcheck` in `tests/`.
+
+A license test (`tests/test_licenses.py`) runs `pip-licenses` over the transitive runtime dependencies and fails on GPL/AGPL/LGPL, or on any license outside the ADR 0006 allowlist.
