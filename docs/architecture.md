@@ -33,9 +33,11 @@ src/openbooktranslation/
   cli.py                  # typer app: version, doctor, translate, projects, serve
   settings.py             # app settings (platformdirs paths, env overrides, settings.yaml)
   logging.py              # configure_logging: stderr + rotating <data_dir>/logs/obt.log
-  model.py                # Book, Document, Block, InlineSpan (pydantic)
+  model.py                # Book, Document, Block, InlineSpan (pydantic), estimate_tokens
+  xmlutil.py              # safe lxml parsing (+ lxml.html fallback), prolog-preserving serialization
   formats/
-    base.py               # Reader / Writer protocols, format registry
+    base.py               # Reader / Writer protocols, options, format registry
+    errors.py             # InvalidBook, UnsupportedBook("encrypted"), UnsafeBook, BookTooLarge, BookMismatch
     epub/
       reader.py           # container.xml → OPF → spine → XHTML docs
       segmenter.py        # XHTML → Blocks (+ inline placeholders)
@@ -84,12 +86,14 @@ class InlineSpan(BaseModel):          # an inline element replaced by a placehol
     tag: str                          # qualified tag name, e.g. "{http://www.w3.org/1999/xhtml}em"
     attrs: dict[str, str]
     void: bool                        # <br/>, <img/> → ⟦n/⟧ ; otherwise ⟦n⟧…⟦/n⟧
+    nsmap: dict[str, str]             # namespace declarations made on the element itself
+    raw: str | None                   # opaque content restored verbatim (skipped <code>, comments)
 
 class Block(BaseModel):
     id: str                           # stable: f"{doc_index:04d}-{seq:05d}"
     document_href: str                # path inside the EPUB (or "main" for TXT/MD)
     seq: int                          # order within the document
-    locator: str                      # xpath (EPUB) or line range (TXT/MD)
+    locator: str                      # element path (EPUB) or line range "12-15" (TXT/MD)
     kind: Literal["heading", "paragraph", "list_item", "table_cell", "caption", "toc_label", "other"]
     source: str                       # text with placeholders, whitespace-normalized
     spans: list[InlineSpan]
@@ -124,15 +128,25 @@ encoded: He said ⟦1⟧never⟦/1⟧ to ⟦2⟧⟦3⟧1⟦/3⟧⟦/2⟧…
   - proper nesting
   - no unknown numbers
 
-  A failure raises `InvalidOutput`, which triggers a retry.
+  `validate()` returns typed problems (`missing`, `duplicated`, `unknown`, `bad_nesting`, `stray_bracket`);
+  `decode()` raises `PlaceholderError`, which the engine layer turns into `InvalidOutput` to trigger a retry.
+- Empty elements and opaque content (skipped inline elements such as `<code>`, comments) use void
+  placeholders; opaque content is restored verbatim.
+- Literal `⟦` and `⟧` in the source are escaped by doubling them (`⟦⟦`, `⟧⟧`).
 - `encode(decode(x)) == x` is a property-tested invariant.
 
 ### Segmentation rules (EPUB)
 - **Block-level tags:** `p, h1–h6, li, dt, dd, blockquote, figcaption, caption, td, th, div, section, aside`.
+  Structural containers (`body`, `ul`, `ol`, `table`, `tr`, `figure`, `nav`, `pre`, ...) and inline elements
+  that contain block-level elements also separate blocks, but are not blocks themselves.
 - **A block** is the deepest block-level element that directly contains non-whitespace text. When a block element mixes direct text with nested block elements, each contiguous text run becomes its own block (`kind="other"`).
-- **Skipped:** `script, style, pre, code, math, svg`, any element with `translate="no"`, and `epub:type="pagebreak"`. The skip list is configurable.
-- **Navigation:** `nav.xhtml` (EPUB 3) is segmented like any document. `toc.ncx` `navLabel/text` entries (EPUB 2) become `toc_label` blocks.
-- Whitespace is normalized for the LLM. The writer restores leading and trailing whitespace from the original.
+- **Skipped:** `script, style, pre, code, math, svg`, any element with `translate="no"`, and `epub:type="pagebreak"`. The skip list is configurable (`skip_tags`, plus CSS `skip_selectors`, where a bare type selector matches any namespace). A skipped element *inside* a block becomes an opaque `⟦n/⟧` placeholder.
+- **Navigation:** `nav.xhtml` (EPUB 3) is segmented like any document, except that inside a `nav` the `a`/`span` label of each `li` is its own `toc_label` block (EPUB allows nothing else in a navigation `li`, so text cannot drift outside the link). `toc.ncx` `navLabel/text` entries (EPUB 2) become `toc_label` blocks; `pageList` labels are not translated.
+- **Locators** are element paths of local names, e.g. `/html[1]/body[1]/section[1]/p[3]`; a text run of a mixed-content element gets a `#k` suffix (the run after its k-th block-level child).
+- **Documents** of an EPUB: the XHTML spine items in reading order, then the nav document if it is not in the spine, then `toc.ncx`.
+- Whitespace (XML whitespace only; NBSP is kept) is normalized for the LLM. The writer restores leading and trailing whitespace from the original.
+- The writer re-segments each document it rewrites (with the same options) and only touches blocks whose translation differs from the source; documents without such blocks are copied byte for byte. It also updates `xml:lang`/`lang` on the root of rewritten documents.
+- When strict XML parsing fails (HTML doctype, tag soup), the reader falls back to `lxml.html` and logs a warning; such documents are written back with the HTML serializer.
 
 ### Translation state
 
