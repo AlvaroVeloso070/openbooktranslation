@@ -4,6 +4,7 @@ import { useLocation, useOutlet } from 'react-router'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ImportSheet } from '@/features/library/ImportSheet'
+import { Onboarding } from '@/features/onboarding/Onboarding'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
 import { QuitDialog, StoppedScreen } from '@/features/system/QuitDialog'
 import { useUpdateNotice } from '@/features/system/updateNotice'
@@ -156,6 +157,7 @@ export function AppShell() {
         <CommandPalette />
         <ImportSheet />
         <QuitDialog />
+        <Onboarding />
         <Toaster theme={theme} position="top-right" offset={{ top: 56, right: 16 }} />
       </TooltipProvider>
     </MotionConfig>
