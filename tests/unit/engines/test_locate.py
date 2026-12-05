@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import pathlib
 import stat
+import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -22,6 +23,13 @@ from openbooktranslation.engines.locate import (
 from openbooktranslation.engines.locate import default_home as real_default_home
 from openbooktranslation.engines.locate import default_root as real_default_root
 from tests.credential_guard import install_credential_guard
+
+ON_WINDOWS = sys.platform == "win32"
+NO_EXECUTE_BIT = pytest.mark.skipif(
+    ON_WINDOWS,
+    reason="Windows file systems have no execute bit to clear (os.access(X_OK) is true for any "
+    "file), so a non-executable file cannot exist here",
+)
 
 
 def _nothing(_name: str) -> str | None:
@@ -129,11 +137,12 @@ def test_nothing_found(tmp_path: Path) -> None:
 def test_defaults_come_from_this_machine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # tests/conftest.py points default_home/default_root at an empty tree
     monkeypatch.setattr(locate, "default_home", lambda: tmp_path)
-    make_tool(tmp_path / ".local" / "bin" / "claude")
+    # the Claude installer's file on this OS (Windows runs it by its extension)
+    tool = make_tool(tmp_path / ".local" / "bin" / ("claude.exe" if ON_WINDOWS else "claude"))
 
     found = find_cli("claude", which=_nothing)
 
-    assert found == LocatedTool(str(tmp_path / ".local" / "bin" / "claude"), "standard")
+    assert found == LocatedTool(str(tool), "standard")
     assert locate.default_home() == tmp_path
 
 
@@ -238,6 +247,7 @@ def test_nvm_without_any_node(tmp_path: Path) -> None:
     assert fs.find("node") is None
 
 
+@NO_EXECUTE_BIT
 def test_a_non_executable_file_is_skipped(tmp_path: Path) -> None:
     fs = Fs(tmp_path, "linux")
     make_tool(fs.home / ".local" / "bin" / "claude", executable=False)
@@ -247,6 +257,7 @@ def test_a_non_executable_file_is_skipped(tmp_path: Path) -> None:
     assert fs.find("claude") == LocatedTool(str(usable), "standard")
 
 
+@NO_EXECUTE_BIT
 def test_a_non_executable_override_is_skipped(tmp_path: Path) -> None:
     fs = Fs(tmp_path, "linux")
     custom = make_tool(tmp_path / "custom" / "claude", executable=False)
@@ -333,6 +344,30 @@ def test_windows_node_folders(tmp_path: Path) -> None:
     assert fs.find("node") == LocatedTool(str(linked), "standard")
 
 
+def test_windows_variables_ignore_case(tmp_path: Path) -> None:
+    """A ``dict`` copy of ``os.environ`` on Windows has upper-case names (``PROGRAMFILES``):
+    Windows reads its variables whatever their case, and so does the lookup."""
+    program_files = tmp_path / "Program Files"
+    fs = Fs(
+        tmp_path,
+        "win32",
+        {"PROGRAMFILES": str(program_files), "pathext": ".EXE", "AppData": str(tmp_path / "ad")},
+    )
+    node = make_tool(program_files / "nodejs" / "node.exe")
+    make_tool(program_files / "nodejs" / "node.cmd")  # not in this PATHEXT
+
+    assert fs.find("node") == LocatedTool(str(node), "standard")
+    shim = make_tool(tmp_path / "ad" / "npm" / "gemini.exe")
+    assert fs.find("gemini") == LocatedTool(str(shim), "standard")
+
+
+def test_posix_variables_keep_their_case(tmp_path: Path) -> None:
+    fs = Fs(tmp_path, "linux", {"nvm_dir": str(tmp_path / "nvm")})
+    make_tool(tmp_path / "nvm" / "versions" / "node" / "v20.0.0" / "bin" / "node")
+
+    assert fs.find("node") is None  # NVM_DIR, not nvm_dir
+
+
 def test_windows_npm_prefix_and_home_fallback(tmp_path: Path) -> None:
     prefix = tmp_path / "prefix"
     fs = Fs(tmp_path, "win32", {"npm_config_prefix": str(prefix)})
@@ -355,19 +390,18 @@ def test_windows_needs_no_execute_bit(tmp_path: Path) -> None:
 
 
 def test_child_env_prepends_the_tool_and_node_folders(tmp_path: Path) -> None:
-    node = make_tool(tmp_path / "home" / ".nvm" / "versions" / "node" / "v20.1.0" / "bin" / "node")
     env = {"PATH": "/usr/bin:/bin", "OTHER": "kept"}
 
     result = child_env(
         "/opt/tools/gemini",
         env=env,
-        which=_nothing,
+        which=lambda name: "/opt/node/bin/node" if name == "node" else None,
         platform="linux",
-        home=tmp_path / "home",
-        root=tmp_path / "root",
+        home=tmp_path,
+        root=tmp_path,
     )
 
-    assert result["PATH"] == f"/opt/tools:{node.parent}:/usr/bin:/bin"
+    assert result["PATH"] == "/opt/tools:/opt/node/bin:/usr/bin:/bin"
     assert result["OTHER"] == "kept"
     assert env["PATH"] == "/usr/bin:/bin"  # the input is not changed
 
@@ -425,7 +459,7 @@ def test_child_env_on_windows_uses_the_existing_path_key(tmp_path: Path) -> None
     env = {**fs.env, "Path": "C:/Windows"}
 
     result = child_env(
-        "/tools/claude.exe",
+        "C:\\tools\\claude.exe",
         env=env,
         which=_nothing,
         platform="win32",
@@ -433,8 +467,27 @@ def test_child_env_on_windows_uses_the_existing_path_key(tmp_path: Path) -> None
         root=fs.root,
     )
 
+    # node was found in a standard location of this test machine's file system
     assert "PATH" not in result
-    assert result["Path"] == f"/tools;{node.parent};C:/Windows"
+    assert result["Path"] == f"C:\\tools;{node.parent};C:/Windows"
+
+
+def test_child_env_follows_the_platforms_path_rules(tmp_path: Path) -> None:
+    """Folders are split the way the target OS does it, whatever OS runs the code."""
+
+    def path_of(tool: str, platform: str) -> str:
+        env = child_env(
+            tool, env={}, which=_nothing, platform=platform, home=tmp_path, root=tmp_path
+        )
+        return env[path_key(env, platform)]
+
+    assert path_of("/opt/x/claude", "linux") == "/opt/x"
+    assert path_of("C:/Users/ana/AppData/Roaming/npm/codex.cmd", "win32") == (
+        "C:/Users/ana/AppData/Roaming/npm"
+    )
+    assert path_of("\\tools\\claude.exe", "win32") == "\\tools"  # rooted on the current drive
+    assert path_of("C:claude.exe", "win32") == ""  # relative to the drive's working folder
+    assert path_of("C:\\tools\\claude.exe", "linux") == ""  # no such absolute path on Linux
 
 
 def test_child_env_defaults_to_our_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -473,7 +526,8 @@ def test_locating_claude_reads_nothing_under_dot_claude(
     monkeypatch.setattr(pathlib.Path, "iterdir", recording_iterdir)
 
     found = find_cli("claude", which=_nothing, platform="linux", home=home, env={}, root=tmp_path)
-    env = child_env(tool.as_posix(), env={}, which=_nothing, platform="linux", home=home)
+    # this machine's own path rules: the tool's path is one of its files
+    env = child_env(str(tool), env={}, which=_nothing, home=home)
 
     assert found == LocatedTool(str(tool), "standard")
     assert env["PATH"].startswith(str(tool.parent))

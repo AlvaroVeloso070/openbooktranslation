@@ -23,7 +23,9 @@ run against a fake file system for any OS.
 
 from __future__ import annotations
 
+import ntpath
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -87,6 +89,31 @@ def _is_windows(platform: str) -> bool:
     return platform == "win32"
 
 
+def _variables(env: Mapping[str, str], platform: str) -> Callable[[str], str | None]:
+    """Read ``env``'s variables like ``platform`` does: Windows ignores case (a ``dict`` copy of
+    ``os.environ`` there has ``PROGRAMFILES``, not ``ProgramFiles``)."""
+    if not _is_windows(platform):
+        return env.get
+    folded = {key.upper(): value for key, value in env.items()}
+    return lambda name: folded.get(name.upper())
+
+
+def _is_rooted(path: str, platform: str) -> bool:
+    """Whether ``path`` names a place by itself, not relative to a working folder.
+
+    Judged by ``platform``'s rules, not this machine's. On Windows a path rooted on the current
+    drive (``\\tools\\claude.exe``) counts too: on ``PATH`` it works like ``C:\\tools``
+    (Python 3.13's ``ntpath.isabs`` no longer calls it absolute)."""
+    if _is_windows(platform):
+        return ntpath.isabs(path) or path.startswith(("/", "\\"))
+    return posixpath.isabs(path)
+
+
+def _folder_of(path: str, platform: str) -> str:
+    """The folder of ``path``, split by ``platform``'s rules (``/`` and ``\\`` on Windows)."""
+    return (ntpath if _is_windows(platform) else posixpath).dirname(path)
+
+
 def _system_dir(root: Path, absolute: str) -> Path:
     return root / absolute.lstrip("/")
 
@@ -131,13 +158,14 @@ def standard_dirs(
     home = default_home() if home is None else home
     env = os.environ if env is None else env
     root = default_root() if root is None else root
-    prefix = next((env[name] for name in NPM_PREFIX_VARIABLES if env.get(name)), None)
+    variable = _variables(env, platform)
+    prefix = next((value for name in NPM_PREFIX_VARIABLES if (value := variable(name))), None)
 
     dirs: list[Path] = []
     if _is_windows(platform):
-        appdata = env.get("APPDATA")
-        local = env.get("LOCALAPPDATA")
-        profile = env.get("USERPROFILE") or str(home)
+        appdata = variable("APPDATA")
+        local = variable("LOCALAPPDATA")
+        profile = variable("USERPROFILE") or str(home)
         if prefix:
             dirs.append(Path(prefix))
         if appdata:
@@ -148,10 +176,10 @@ def standard_dirs(
                 Path(local) / "Microsoft" / "WinGet" / "Links",
                 Path(local) / "Programs" / "Ollama",
             ]
-        if env.get("NVM_SYMLINK"):
-            dirs.append(Path(env["NVM_SYMLINK"]))
-        if env.get("ProgramFiles"):
-            dirs.append(Path(env["ProgramFiles"]) / "nodejs")
+        if nvm_symlink := variable("NVM_SYMLINK"):
+            dirs.append(Path(nvm_symlink))
+        if program_files := variable("ProgramFiles"):
+            dirs.append(Path(program_files) / "nodejs")
         return dirs
 
     macos = platform == "darwin"
@@ -180,9 +208,8 @@ def _candidate_names(name: str, platform: str, env: Mapping[str, str]) -> list[s
     ``.cmd``, ...), or ``name`` itself when it already has one of them."""
     if not _is_windows(platform):
         return [name]
-    extensions = [
-        ext.lower() for ext in (env.get("PATHEXT") or DEFAULT_PATHEXT).split(";") if ext.strip()
-    ]
+    pathext = _variables(env, platform)("PATHEXT") or DEFAULT_PATHEXT
+    extensions = [ext.lower() for ext in pathext.split(";") if ext.strip()]
     if Path(name).suffix.lower() in extensions:
         return [name]
     return [name + ext for ext in extensions]
@@ -262,7 +289,10 @@ def child_env(
     root: Path | None = None,
 ) -> dict[str, str]:
     """A copy of ``env`` (default: ours) for running ``tool_path``: the tool's folder and the
-    folder of ``node`` (found like any tool) go first on ``PATH`` when they are not on it."""
+    folder of ``node`` (found like any tool) go first on ``PATH`` when they are not on it.
+
+    Paths are split and joined by ``platform``'s rules (separator, folder, absolute or not), so
+    the result is the same whatever OS builds it."""
     platform = sys.platform if platform is None else platform
     result = dict(os.environ if env is None else env)
     separator = ";" if _is_windows(platform) else ":"
@@ -272,9 +302,9 @@ def child_env(
     folders: list[str] = []
     node = find_cli(NODE, which=which, platform=platform, home=home, env=result, root=root)
     for path in (tool_path, None if node is None else node.path):
-        if path is None or not os.path.isabs(path):
+        if path is None or not _is_rooted(path, platform):
             continue
-        folder = str(Path(path).parent)
+        folder = _folder_of(path, platform)
         if folder not in current and folder not in folders:
             folders.append(folder)
     result[key] = separator.join([*folders, *current])
