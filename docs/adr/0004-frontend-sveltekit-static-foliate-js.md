@@ -1,6 +1,6 @@
 # ADR 0004: Frontend with SvelteKit (static) and foliate-js for book preview
 
-- **Status:** Accepted
+- **Status:** Superseded by [0009](0009-frontend-react-shadcn.md)
 - **Date:** 2026-12-04
 
 ## Context

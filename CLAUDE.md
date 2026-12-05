@@ -8,7 +8,7 @@ OpenBookTranslation is a local-first, open-source tool that translates whole boo
 
 - **Stack:**
   - Python 3.12+ with `uv`
-  - FastAPI backend serving a SvelteKit static frontend on `127.0.0.1`
+  - FastAPI backend serving a static frontend on `127.0.0.1`: SvelteKit until E13, then React + shadcn/ui ([ADR 0009](docs/adr/0009-frontend-react-shadcn.md))
   - SQLite per project
   - EPUB handled with `zipfile` + `lxml`
 - **Engines** are pluggable adapters. The MVP engines are the user's Claude subscription (through `claude-agent-sdk`) and an Anthropic API key; E09 added the Codex CLI, the Gemini CLI (both driven through `engines/subprocess_cli.py`) and Ollama.
@@ -31,7 +31,8 @@ Everything in this repository is written in **English**: code, identifiers, comm
 2. **Never touch LLM credentials.**
    - Do not read, parse, copy, store, log or forward Claude, OpenAI or Google credential files or OAuth tokens (e.g. `~/.claude/`, `~/.codex/auth.json`).
    - The subscription engine only invokes the official SDK or CLI, which authenticates on its own.
-   - API keys come from the environment or the official SDK's own credential resolution, never from our storage.
+   - API keys come from the environment, the official SDK's own credential resolution, or the OS keychain where the user saved the Anthropic API key through our UI or CLI (`keyring`, [ADR 0010](docs/adr/0010-api-key-in-os-keychain.md)). Never from our files, never logged, never returned by the API.
+   - Tests never touch the real keychain (an in-memory backend is installed for the whole run).
    - See [ADR 0002](docs/adr/0002-llm-engines-via-user-owned-cli-no-credentials.md).
 3. **Local only.** The server binds to `127.0.0.1` by default. No telemetry.
 4. **Branding.** Do not name or brand anything "Claude Code". "Powered by Claude" is fine.
