@@ -5,6 +5,8 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ImportSheet } from '@/features/library/ImportSheet'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
+import { QuitDialog, StoppedScreen } from '@/features/system/QuitDialog'
+import { useUpdateNotice } from '@/features/system/updateNotice'
 import { useApplyTheme, useResolvedTheme } from '@/lib/theme'
 import { useAppearance } from '@/stores/appearance'
 import { useLibrary } from '@/stores/library'
@@ -99,11 +101,15 @@ export function AppShell() {
   const dragging = useDropToImport()
   const theme = useResolvedTheme()
   const reduceMotion = useAppearance((s) => s.reduceMotion)
+  const stopped = useUi((s) => s.stopped)
+  useUpdateNotice()
 
   useEffect(() => {
     void useLibrary.getState().load()
     void useServer.getState().load()
   }, [])
+
+  if (stopped) return <StoppedScreen stopped={stopped} />
 
   return (
     <MotionConfig reducedMotion={reduceMotion ? 'always' : 'user'}>
@@ -149,6 +155,7 @@ export function AppShell() {
         <SettingsDialog />
         <CommandPalette />
         <ImportSheet />
+        <QuitDialog />
         <Toaster theme={theme} position="top-right" offset={{ top: 56, right: 16 }} />
       </TooltipProvider>
     </MotionConfig>

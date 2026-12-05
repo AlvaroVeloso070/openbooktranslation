@@ -91,3 +91,27 @@ test('save an API key to the keychain, see its last four characters, and remove 
   await expect(settings.getByRole('textbox', { name: 'Anthropic API key' })).toHaveValue('')
   expect(await (await page.request.get('/api/engines/anthropic-api/credential')).json()).toMatchObject({ stored: false, last4: null })
 })
+
+test('About asks before checking for updates and never checks by itself', async ({ page }) => {
+  const checks: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('/api/system/update')) checks.push(new URL(request.url()).search)
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('menuitem', { name: 'About OpenBookTranslation' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  const updates = settings.getByRole('region', { name: 'Updates' })
+  const question = updates.getByRole('group', { name: 'Automatic update checks' })
+  await expect(question).toBeVisible()
+  await expect(updates.getByText('Not checked yet.')).toBeVisible()
+
+  await question.getByRole('button', { name: 'No, only when I ask' }).click()
+  await expect(updates.getByRole('switch', { name: 'Check for updates automatically' })).not.toBeChecked()
+  expect((await (await page.request.get('/api/settings')).json()).updates).toMatchObject({ auto: false, last_check: null })
+  // Only "Check now" asks PyPI; nothing here did.
+  expect(checks.every((search) => search === '')).toBe(true)
+
+  // Back to "not asked" for the other specs.
+  await page.request.put('/api/settings', { data: { updates: { auto: null } } })
+})

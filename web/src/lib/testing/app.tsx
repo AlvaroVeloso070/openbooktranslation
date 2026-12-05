@@ -48,7 +48,15 @@ export function mockApi(table: Record<string, Handler>) {
 export function resetStores() {
   useLibrary.getState().reset()
   useServer.setState({ health: null, offline: false })
-  useUi.setState({ settingsOpen: false, settingsSection: 'appearance', settingsEngine: null, paletteOpen: false, importFile: null })
+  useUi.setState({
+    settingsOpen: false,
+    settingsSection: 'appearance',
+    settingsEngine: null,
+    paletteOpen: false,
+    importFile: null,
+    quitConfirmOpen: false,
+    stopped: null,
+  })
   useAppSettings.getState().reset()
   useEngines.getState().reset()
   useReaderPrefs.getState().reset()

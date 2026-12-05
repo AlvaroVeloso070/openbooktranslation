@@ -1,7 +1,8 @@
-import { BookOpen, Download, FilePlus2, Languages, Library, Moon, PenLine, Settings, Sun } from 'lucide-react'
+import { BookOpen, Download, FilePlus2, Languages, Library, Moon, PenLine, Power, Settings, Sun } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useMatch, useNavigate } from 'react-router'
 import { CoverArt } from '@/components/CoverArt'
+import { requestQuit } from '@/features/system/quit'
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from '@/components/ui/command'
 import { percentLabel } from '@/lib/progress'
 import { switchTheme, useResolvedTheme } from '@/lib/theme'
@@ -76,6 +77,9 @@ export function CommandPalette() {
             </CommandItem>
             <CommandItem onSelect={() => run(() => switchTheme(theme === 'dark' ? 'light' : 'dark'))}>
               {theme === 'dark' ? <Sun /> : <Moon />} Switch to the {theme === 'dark' ? 'Paper' : 'Graphite'} theme
+            </CommandItem>
+            <CommandItem value="Quit OpenBookTranslation stop exit close" onSelect={() => run(requestQuit)}>
+              <Power /> Quit OpenBookTranslation
             </CommandItem>
           </CommandGroup>
         </CommandList>
