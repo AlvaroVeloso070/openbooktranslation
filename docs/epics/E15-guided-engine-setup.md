@@ -1,6 +1,6 @@
 # E15: Guided engine setup and first-run assistant
 
-**Status:** Not started · **Depends on:** E09, E13 (E15-1 can start right away; E14 needs it) · **MVP:** no
+**Status:** In progress (E15-1 done) · **Depends on:** E09, E13 (E15-1 can start right away; E14 needs it) · **MVP:** no
 
 ## Goal
 
@@ -31,6 +31,8 @@ A user who has never opened a terminal can get a working engine: the app finds t
 ## Stories
 
 ### E15-1 Find tools outside `PATH`
+**Status:** Done (2026-12-05)
+
 As a user who started the app from an icon, I want an installed engine to be found, so that it does not show as *Not installed*.
 
 **Acceptance criteria**
@@ -116,8 +118,8 @@ As a first-time user, I want the app to walk me through getting an engine ready,
 - `pnpm -C web gen:api` after the API changes.
 
 ## Required tests
-- [ ] `locate.find_cli` per OS with a fake file system: override first, then `PATH`, then each standard location; a non-executable file is skipped; `child_env` prepends the tool's and `node`'s folders.
-- [ ] Engines use `locate`: a tool present only in a standard location is `ok`/`auth_required`, not `not_installed` (existing engine tests extended).
+- [x] `locate.find_cli` per OS with a fake file system: override first, then `PATH`, then each standard location; a non-executable file is skipped; `child_env` prepends the tool's and `node`'s folders.
+- [x] Engines use `locate`: a tool present only in a standard location is `ok`/`auth_required`, not `not_installed` (existing engine tests extended).
 - [ ] `plan_install` for every engine × OS × prerequisite combination in the table, including "prerequisite first" and "manual".
 - [ ] Recipe hygiene: every recipe has a `https` `source_url` and a non-empty `argv`; one-liners are only in `bash -c`/`powershell -Command` form; nothing contains `sudo` in `background` mode.
 - [ ] Runner with fake commands (`python -c` printing lines and exiting with codes): streamed lines, exit code, timeout, cancel, the one-at-a-time rule.
@@ -146,5 +148,7 @@ As a first-time user, I want the app to walk me through getting an engine ready,
 > Implement epic E15 described in `docs/epics/E15-guided-engine-setup.md`, following ADR 0012 and keeping ADR 0002's rules. Start with E15-1 (tool lookup outside PATH), then the recipes, runner, terminal opener, API and the first-run assistant, with the tests listed in *Required tests*.
 
 ## Notes / follow-ups
+- E15-1 decisions: the setting is `engines.<id>.cli_path` in `settings.yaml` (only engines with a `cli_name` in the registry accept one; an absolute path, `~` expanded), exposed as `engines` in `GET/PUT /api/settings` and merged by engine id. It may name the executable or its folder; one that is neither is skipped and the lookup goes on (`obt doctor` reports it). The server's health checks and every job read it at use time, and a change drops the engine's cached health. Tests point the standard locations at an empty tree (`tests/conftest.py`), so the suite never finds the developer's own tools outside `PATH`.
+- E15-1 leaves the setup hints of the registry (`setup_hint`) as text; E15-6 replaces them with actions.
 - The Gemini CLI's distribution is changing (Homebrew formula deprecated); revisit the `gemini-cli` engine and its recipe when Google settles on a successor.
 - A private Node.js runtime for npm-based CLIs was rejected (ADR 0012); revisit if installing Node through the OS package manager proves to be a common failure.
