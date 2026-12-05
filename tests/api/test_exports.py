@@ -5,6 +5,7 @@ from __future__ import annotations
 import zipfile
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from PIL import Image
@@ -24,13 +25,13 @@ async def test_build_then_download_an_epub(api: Api, tmp_path: Path) -> None:
 
     assert built.status_code == 201
     report = built.json()
-    name = f"{project.slug}.pt-BR.epub"
+    name = "Three Fables of Aesop - Aesop.epub"
     assert report["name"] == name
     assert report["format"] == "epub"
     assert (report["total"], report["translated"], report["untranslated"]) == (25, 25, 0)
     assert report["edited"] == 1
     assert report["invalid"] == []
-    assert report["url"] == f"/api/projects/{project.slug}/exports/{name}"
+    assert report["url"] == f"/api/projects/{project.slug}/exports/{quote(name)}"
     assert report["size"] > 0
 
     inline = await api.client.get(report["url"])
@@ -55,7 +56,7 @@ async def test_exports_are_listed(api: Api, tmp_path: Path) -> None:
 
     listed = (await api.client.get(f"/api/projects/{project.slug}/exports")).json()
 
-    assert [item["name"] for item in listed] == [f"{project.slug}.pt-BR.md"]
+    assert [item["name"] for item in listed] == ["One.md"]
     download = await api.client.get(listed[0]["url"])
     assert download.headers["content-type"] == "text/markdown; charset=utf-8"
     assert "Alpha" in download.text  # nothing translated yet: the source text is kept
@@ -94,6 +95,56 @@ async def test_path_traversal_in_the_name_is_a_404(api: Api, tmp_path: Path, nam
     assert response.status_code == 404
     assert "secret" not in response.text
     assert "version" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("on_disk", "requested"),
+    [
+        ("‮evil.md", "%E2%80%AEevil.md"),  # right-to-left override
+        (" One.md", "%20One.md"),  # leading space
+        ("One .md", "One%20.md"),  # space before the extension
+        (None, quote("é" * 150 + ".md")),  # 305 bytes: no file system allows it
+    ],
+)
+async def test_unsafe_names_are_neither_listed_nor_served(
+    api: Api, tmp_path: Path, on_disk: str | None, requested: str
+) -> None:
+    project = await api.import_md(tmp_path)
+    await api.client.post(f"/api/projects/{project.slug}/exports")
+    if on_disk is not None:
+        (project.paths.output_dir / on_disk).write_text("sneaky", encoding="utf-8")
+
+    listed = (await api.client.get(f"/api/projects/{project.slug}/exports")).json()
+    response = await api.client.get(f"/api/projects/{project.slug}/exports/{requested}")
+
+    assert [item["name"] for item in listed] == ["One.md"]
+    assert response.status_code == 404
+    assert "sneaky" not in response.text
+
+
+async def test_a_translated_title_names_the_export_and_its_download(
+    api: Api, tmp_path: Path
+) -> None:
+    project = await api.import_epub(tmp_path)
+    await project.repo.save_book_metadata(
+        "pt-BR", "Três Fábulas: Edição", ["Esopo"], origin="user", mode="replace"
+    )
+
+    built = (await api.client.post(f"/api/projects/{project.slug}/exports")).json()
+
+    name = "Três Fábulas - Edição - Esopo.epub"
+    assert built["name"] == name
+    assert built["url"] == f"/api/projects/{project.slug}/exports/{quote(name)}"
+    listed = (await api.client.get(f"/api/projects/{project.slug}/exports")).json()
+    assert [item["name"] for item in listed] == [name]
+    download = await api.client.get(listed[0]["url"], params={"download": 1})
+    assert download.status_code == 200
+    disposition = download.headers["content-disposition"]
+    assert disposition.startswith("attachment")
+    assert f"filename*=utf-8''{quote(name)}" in disposition
+    with zipfile.ZipFile(BytesIO(download.content)) as archive:
+        opf = archive.read("OEBPS/content.opf").decode()
+    assert "Três Fábulas: Edição" in opf  # the title inside keeps its colon
 
 
 async def test_a_symlink_out_of_the_output_folder_is_not_served(api: Api, tmp_path: Path) -> None:

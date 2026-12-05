@@ -14,11 +14,12 @@ from openbooktranslation.engines.errors import (
     InvalidOutput,
     InvalidOutputReason,
 )
-from openbooktranslation.engines.fake import FakeEngine
+from openbooktranslation.engines.fake import FakeEngine, ScriptItem
 from openbooktranslation.formats.base import read_book
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.jobs import JobAlreadyRunning
 from openbooktranslation.pipeline.runner import PipelineRunner
+from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.rebuild import export
 from openbooktranslation.storage.project import Project
 from openbooktranslation.storage.repository import JobStatus, StatusCounts, TranslationStatus
@@ -31,6 +32,12 @@ S = TranslationStatus
 
 def invalid(details: str = "bad") -> InvalidOutput:
     return InvalidOutput(InvalidOutputReason.NOT_JSON, details)
+
+
+def scripted(*items: ScriptItem) -> FakeEngine:
+    """A scripted engine for a job: its first call is the title suggestion (E16), answered
+    with no suggestion; the translate requests get ``items``."""
+    return FakeEngine("scripted", script=[BookMetadataResult(), *items])
 
 
 async def run_job(make_manager: ManagerFactory, project: Project, engine: object, **kw: object):
@@ -79,7 +86,7 @@ async def test_full_book_with_prefix_engine(
 
     report = await export(epub_project)
     assert report.translated == 25
-    assert report.path.name == f"{epub_project.slug}.pt-BR.epub"
+    assert report.path.name == "Three Fables of Aesop - Aesop.epub"
     exported = read_book(report.path)
     source_blocks = {b.id: b.source for b in original.iter_blocks()}
     assert {b.id: b.source for b in exported.iter_blocks()} == {
@@ -126,7 +133,7 @@ async def test_invalid_output_twice_then_success(
     blocks = await md_project.repo.blocks(0)
     doc0 = [b.id for b in blocks]
     good = {b.id: f"ok {b.source}" for b in blocks}
-    engine = FakeEngine("scripted", script=[invalid(), invalid(), good])
+    engine = scripted(invalid(), invalid(), good)
     manager = make_manager(engine)
     await manager.start(md_project, scope=[0])
     record = await manager.wait(md_project)
@@ -145,7 +152,7 @@ async def test_persistent_invalid_output_splits_then_fails_then_retries_next_run
     md_project: Project, make_manager: ManagerFactory
 ) -> None:
     doc0 = [b.id for b in await md_project.repo.blocks(0)]
-    engine = FakeEngine("scripted", script=[invalid()] * 5)
+    engine = scripted(*[invalid()] * 5)
     manager = make_manager(engine)
     with manager.bus.subscribe() as sub:
         await manager.start(md_project, scope=[0])
@@ -189,7 +196,7 @@ async def test_split_fallback_keeps_the_good_half(
     blocks = await md_project.repo.blocks(0)
     doc0 = [b.id for b in blocks]
     first_half = {b.id: f"fine {b.source}" for b in blocks[:2]}
-    engine = FakeEngine("scripted", script=[invalid(), first_half, invalid()])
+    engine = scripted(invalid(), first_half, invalid())
     manager = make_manager(engine)
     await manager.start(md_project, scope=[0])
     await manager.wait(md_project)
@@ -201,7 +208,7 @@ async def test_single_block_chunk_fails_without_split(
     md_project: Project, make_manager: ManagerFactory
 ) -> None:
     configure(md_project, max_retries=1, chunk_tokens=1)
-    engine = FakeEngine("scripted", script=[invalid(), invalid()])
+    engine = scripted(invalid(), invalid())
     manager = make_manager(engine)
     await manager.start(md_project, scope=[1])
     # Only the first chunk gets the scripted failures; the script then runs out (EngineError).
@@ -220,7 +227,7 @@ async def test_broken_placeholders_from_the_engine_are_rejected_before_saving(
     broken = TranslationResult(translations={alpha.id: "Alfa negrito palavra."})
     fixed = TranslationResult(translations={alpha.id: "Alfa ⟦1⟧negrito⟦/1⟧ palavra."})
 
-    engine = FakeEngine("scripted", script=[{"0000-00000": "Um"}, broken, fixed])
+    engine = scripted({"0000-00000": "Um"}, broken, fixed)
     manager = make_manager(engine)
     await manager.start(md_project, scope=[0])
     await manager.wait(md_project)

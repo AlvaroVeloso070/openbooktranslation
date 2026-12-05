@@ -77,6 +77,7 @@ WP_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 
 _HEADING_STYLE = re.compile(r"^heading\s*([1-9])$", re.IGNORECASE)
 _MAX_LEVEL = 6
+_MAX_CORE_PROPERTY = 255
 NON_BREAKING_HYPHEN = "\u2011"
 
 
@@ -851,6 +852,20 @@ def write_docx(
     document.save(str(out_path))
     report.rewritten.append("word/document.xml")
     return report
+
+
+def set_docx_metadata(path: Path, *, title: str, authors: Sequence[str]) -> None:
+    """Set the title and the author (names joined with ``"; "``) in the core properties of
+    the DOCX file at ``path`` (E16), in place."""
+    try:
+        document = docx.Document(str(path))
+    except (PackageNotFoundError, KeyError, ValueError, etree.XMLSyntaxError) as exc:
+        raise InvalidBookError(f"{path.name} is not a valid DOCX file: {exc}") from exc
+    core = document.core_properties
+    # python-docx refuses core properties longer than 255 characters.
+    core.title = title[:_MAX_CORE_PROPERTY]
+    core.author = "; ".join(authors)[:_MAX_CORE_PROPERTY]
+    document.save(str(path))
 
 
 # ---------------------------------------------------------------- EPUB export

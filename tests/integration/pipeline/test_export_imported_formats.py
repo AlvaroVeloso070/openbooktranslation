@@ -36,7 +36,7 @@ async def test_a_pdf_book_exports_as_a_bilingual_epub(
     report = await export(project, "bilingual-epub")
 
     assert report.format == "bilingual-epub"
-    assert report.path.name == f"{project.slug}.de.bilingual.epub"
+    assert report.path.name == "The Lighthouse Keeper - Ann Keeper, Bo Lamp.bilingual.epub"
     assert report.translated == total
     with zipfile.ZipFile(report.path) as archive:
         chapters = [
@@ -57,7 +57,7 @@ async def test_a_docx_book_exports_as_epub_but_not_as_a_bilingual_epub(
     await translate_all(project)
 
     epub = await export(project, "epub")
-    assert epub.path.name == f"{project.slug}.de.epub"
+    assert epub.path.name == "The Garden Notebook - A. Gardener.epub"
     assert zipfile.is_zipfile(epub.path)
 
     with pytest.raises(ExportError, match="valid formats: docx, epub"):

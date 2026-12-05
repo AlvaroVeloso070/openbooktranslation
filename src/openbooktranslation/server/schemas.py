@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, StringConstraints
 
 from openbooktranslation.engines.base import MAX_NOTE_CHARS, EngineCapabilities, HealthStatus
 from openbooktranslation.engines.install.plan import InstallPlan
@@ -15,6 +15,11 @@ from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
 from openbooktranslation.pipeline.config import OutputFormat
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.pipeline.stages.metadata import (
+    MAX_AUTHOR_CHARS,
+    MAX_AUTHORS,
+    MAX_TITLE_CHARS,
+)
 from openbooktranslation.qa import CheckName, Severity
 from openbooktranslation.settings import LogLevel, SettingSource
 from openbooktranslation.storage.bookinfo import CoverSource
@@ -336,6 +341,23 @@ class EngineRef(BaseModel):
     model: str
 
 
+class BookMetadataOut(BaseModel):
+    """The book's title and authors in the target language: they go inside the EPUB and DOCX
+    exports and name every export."""
+
+    language: str
+    """The target language they are for."""
+    title: str
+    authors: list[str]
+    origin: Literal["engine", "user"] | None
+    """Suggested by the engine, edited by the user, or ``None``: the original title and
+    authors (nothing stored for this language yet)."""
+    updated_at: datetime | None
+    file_stem: str
+    """The name of the exports without the extension, e.g. ``"Fábulas - Esopo"``
+    (``"<file_stem>.epub"``, ``"<file_stem>.bilingual.epub"``)."""
+
+
 class ProjectOut(ProjectSummaryOut):
     book_language: str | None
     engine: EngineRef
@@ -353,6 +375,8 @@ class ProjectOut(ProjectSummaryOut):
     ``stages.analyze.enabled``)."""
     findings: FindingSummary
     """QA findings over the whole book."""
+    metadata: BookMetadataOut
+    """The title and authors in the target language (and the name of the exports)."""
 
 
 # ---------------------------------------------------------------- quality (E07)
@@ -543,6 +567,31 @@ class ExportOut(ExportFileOut):
     output was not optimized)."""
     warnings: list[str] = []
     """Problems found while optimizing the EPUB for e-readers."""
+
+
+# ---------------------------------------------------------------- title and authors (E16)
+
+
+_Title = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TITLE_CHARS)
+]
+_Author = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_AUTHOR_CHARS)
+]
+
+
+class BookMetadataIn(_In):
+    """The title and authors chosen by the user (they are never replaced by a suggestion,
+    unless asked to)."""
+
+    title: _Title
+    authors: list[_Author] = Field(max_length=MAX_AUTHORS)
+    """In order; may be empty."""
+
+
+class MetadataSuggestIn(_In):
+    replace_edit: bool = False
+    """Replace the title and authors the user edited (otherwise: 409 ``metadata_edited``)."""
 
 
 class CoverOut(BaseModel):

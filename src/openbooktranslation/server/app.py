@@ -36,6 +36,7 @@ from openbooktranslation.server.routers import (
     engine_setup,
     exports,
     jobs,
+    metadata,
     projects,
     quality,
     system,
@@ -175,6 +176,7 @@ def create_app(
         config,
         jobs,
         exports,
+        metadata,
         quality,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
