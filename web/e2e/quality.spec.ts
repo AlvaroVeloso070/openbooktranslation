@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { expect, expectTranslated, importBook, paragraph, test, toasts } from './helpers'
+import { expect, expectTranslated, EXPORT_STEM, importBook, paragraph, test, toasts } from './helpers'
 
 // The main server's fake engine answers the analysis with two names and the LLM review with
 // every block's translation plus " (revisto)" (playwright.config.ts).
@@ -74,11 +74,11 @@ test('analyze, translate with the Careful preset, see findings and corrections, 
     .click()
   await page.getByRole('button', { name: 'Export Bilingual EPUB' }).click()
   const report = page.getByRole('region', { name: 'Export report' })
-  await expect(report).toContainText(/\.pt-BR\.bilingual\.epub/)
+  await expect(report).toContainText(`${EXPORT_STEM}.bilingual.epub`)
   const downloading = page.waitForEvent('download')
   await report.getByRole('link', { name: 'Download' }).click()
   const download = await downloading
-  expect(download.suggestedFilename()).toMatch(/\.pt-BR\.bilingual\.epub$/)
+  expect(download.suggestedFilename()).toBe(`${EXPORT_STEM}.bilingual.epub`)
   expect(
     readFileSync(await download.path())
       .subarray(0, 2)
