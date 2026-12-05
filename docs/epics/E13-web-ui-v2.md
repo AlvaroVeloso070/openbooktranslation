@@ -138,6 +138,8 @@ As a developer, I want one typed client and a reliable event stream.
   - the glossary editor, with entries from the analysis marked and CSV import/export.
 
 ### E13-6 Review
+**Progress:** done (`src/features/review/`, `src/lib/reviewFilter.ts`). See *Notes / follow-ups* (E13-6) for the choices made and the backend gaps.
+
 **Acceptance criteria**
 - **Layout:** the prototype's design: chapter rail with scroll spy, filters (all, needs attention, corrected, edited, failed), search, keyboard shortcuts.
 - **Paging:** blocks load from `GET .../documents/{idx}/blocks`, page by page as the list scrolls, so large books stay fast. Use a virtualized list or `content-visibility`.
@@ -183,12 +185,12 @@ As a developer, I want one typed client and a reliable event stream.
 - [ ] Vitest, pure logic moved from the MVP and the prototype with their tests:
   - [x] placeholders, chip editor, run countdown, format, languages, CSV;
   - [x] ETA, progress; [ ] reader location;
-  - [ ] review filter, diff, checks wording if any is left client-side.
+  - [x] review filter, diff (`diffWords` in `quality.ts`); no checks wording is left client-side.
 - [ ] Vitest component tests (Testing Library):
   - settings window: [x] theme switch persists; [ ] API key save, remove and no-keychain states, with the key not kept after save;
   - [x] library: cards, filter and sort, import sheet;
   - translate screen: SSE-driven progress via a fake `EventSource`, pause waits for `job.paused`, rate-limit countdown and auto-resume;
-  - review: edit and save with 422 problems, dismiss and undo, retranslate with a note, paging;
+  - [x] review: edit and save with 422 problems, dismiss and undo, retranslate with a note, paging;
   - preview: layout switch keeps the chapter;
   - export: device fills `output.ereader`, cover upload, report.
 - [x] JobStream reconnects with `last_event_id` and stops on terminal events.
@@ -224,4 +226,19 @@ As a developer, I want one typed client and a reliable event stream.
   - The sidebar footer shows the server version (and the fake-engine override); it should show the default engine and its health once E12's settings and `/health` data are in the schema.
   - Library cards use `cover_url` and `chapters` from `ProjectSummaryOut` since E12 was merged (done).
 - **Repo follow-ups:** The main bundle is about 700 kB (gzip about 220 kB); split routes with `React.lazy` when the screens land, so foliate-js loads only with Preview.
-- **To reconcile in E13-6/7:** the MVP's `quality.ts` (`diffWords`) and the prototype's `diff.ts`; the prototype imports `foliate-js/view.js`, while ADR 0004/0009 keep the paginator-only import (`src/lib/foliate.ts`).
+- **To reconcile in E13-7:** the prototype imports `foliate-js/view.js`, while ADR 0004/0009 keep the paginator-only import (`src/lib/foliate.ts`).
+- **Review (E13-6):**
+  - **Paging:** each chapter section loads its blocks in pages of 200 when its placeholder comes within 1200 px of the screen (`IntersectionObserver`; a *Show more* button for the keyboard, *Try again* after a failure). The placeholder keeps room for the paragraphs not loaded yet, so the scroll bar and the chapter rail work before everything loads. Rows use `content-visibility: auto`; the prototype's per-row `layout` animations are dropped, since they measure every row on each render.
+  - **Filters ask the server:** *edited* and *failed* use `status`, *corrected* `revised=true`, *needs attention* merges `check=any` (dismissed findings left out) and `status=failed`. Filtered listings are small, so each chapter loads whole (pages of 500) as it comes into view; chapters that the book's counts rule out are not asked for. The same rules run in the browser, so a block a fix takes out of the filter stays until the selection moves (as in the prototype). *Failed* shows only when the book has failed blocks.
+  - **Search** runs in the browser over the loaded blocks; while a search is on, the rest of the chapters load one page after another.
+  - **Counts:** the rail's per-chapter issues come from `GET .../findings` (every open finding, paged) plus each document's `failed` count, kept up to date after each change. *Corrected* has no count (nothing in the API counts revised blocks without listing them).
+  - **Undo:** undoing a save or a retranslation sends `PATCH` with the earlier text, so the block ends up `edited` even if it was `done`, and its dismissals lapse. Nothing to undo to when the block had no translation. Dismissed findings stay in the selected block's details as "marked as fine", with *Undo* (`DELETE`), after the toast is gone.
+  - **Retranslate:** the popover has the note (≤ 2000 characters) and a model select (the book's model, or another from `GET /api/engines/{id}/models`); ⌥R retranslates at once, except for a block edited by hand, where it opens the popover, which warns and sends `force`.
+  - **Diff:** the MVP's `diffWords` in `src/lib/quality.ts` is the one implementation (the prototype's `diff.ts` was the same code; its tests are already in `quality.test.ts`). The diff compares the review's `old_text` with the current translation. The check labels are the prototype's ("Formatting" for placeholders). `qualityOptions`/`qualityQuery` (the MVP's quality dropdown) are no longer used: remove them in E13-9 unless another screen needs them.
+  - `RichText.tsx` and `ChipEditor.tsx` are in `src/features/review/` as in the prototype (the preview's side-by-side view imports `RichText` from there). Review-only API calls (retranslate with `note`/`model`, dismissals, models, all open findings) are in `src/features/review/reviewApi.ts` rather than in `api`.
+  - **Backend follow-ups (not changed here):**
+    - Undo needs a way to restore a block as it was (translation, status `done`, dismissals), e.g. `PATCH` with `status` or a `POST .../blocks/{id}/restore`.
+    - A text search in the blocks listing (`?q=`), so a search does not have to load the whole book.
+    - Per-document review counts (blocks with open findings, revised blocks) in `DocumentOut`, so the rail and the filter counts need no `/findings` scan, and *Corrected* can show its count.
+    - `status` on the blocks listing takes one value; *needs attention* needs two requests per chapter (`check=any` and `status=failed`).
+  - **UI follow-ups:** the sidebar's Review badge still counts failed blocks only (it could add `findings.blocks` from the project); an e2e spec for Review comes with E13-9.
