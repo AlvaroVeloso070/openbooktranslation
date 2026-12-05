@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from openbooktranslation.engines.base import EngineCapabilities, HealthStatus
 from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
@@ -59,6 +59,13 @@ class EngineHealthOut(BaseModel):
     checked_at: datetime
     cached: bool
     """``True`` when this is a cached result (health is checked at most every 30 s)."""
+
+
+class ApiKeyIn(_In):
+    """An API key to save in the OS keychain (ADR 0010). It is never echoed back."""
+
+    key: SecretStr
+    """20 to 400 printable ASCII characters, without spaces."""
 
 
 class PresetOut(BaseModel):

@@ -35,6 +35,7 @@ from openbooktranslation.server.routers import (
     quality,
     system,
 )
+from openbooktranslation.server.routers import credentials as credentials_router
 from openbooktranslation.server.routers import settings as settings_router
 from openbooktranslation.server.security import (
     LocalSecurityMiddleware,
@@ -125,7 +126,17 @@ def create_app(
     )
     app.state.obt = state
     install_error_handlers(app)
-    for module in (system, settings_router, projects, blocks, config, jobs, exports, quality):
+    for module in (
+        system,
+        credentials_router,
+        settings_router,
+        projects,
+        blocks,
+        config,
+        jobs,
+        exports,
+        quality,
+    ):
         app.include_router(module.router, prefix=API_PREFIX)
 
     index = None if opts.static_dir is None else opts.static_dir / "index.html"

@@ -26,11 +26,19 @@ for _name in ("FORCE_COLOR", "PY_COLORS", "TTY_COMPATIBLE", "TTY_INTERACTIVE"):
     os.environ.pop(_name, None)
 os.environ["NO_COLOR"] = "1"
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
+# Subprocesses started by tests (`obt serve`, packaging smoke tests) must not reach the real OS
+# keychain either: keyring's null backend is refused as "no keychain" (ADR 0010).
+os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
 
+import keyring  # noqa: E402
+import keyring.backend  # noqa: E402
+import keyring.core  # noqa: E402
 import pytest  # noqa: E402
 from hypothesis import settings as hypothesis_settings  # noqa: E402
 
+from openbooktranslation.engines import credentials  # noqa: E402
 from openbooktranslation.logging import shutdown_logging  # noqa: E402
+from tests.helpers.keychain import MEMORY_BACKEND_NAME, MemoryKeyring  # noqa: E402
 
 pytest_plugins = ["pytester"]
 
@@ -103,6 +111,30 @@ def _isolated_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         monkeypatch.delenv(name, raising=False)
     yield
     shutdown_logging()
+
+
+def _no_real_keychain(*_args: object, **_kwargs: object) -> object:
+    raise AssertionError("a test tried to load a real keyring backend (use memory_keyring)")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _session_keyring() -> Iterator[None]:
+    """For the whole run: an in-memory keyring, and loading a real backend fails."""
+    keyring.set_keyring(MemoryKeyring())
+    patcher = pytest.MonkeyPatch()
+    patcher.setattr(keyring.core, "init_backend", _no_real_keychain)
+    patcher.setattr(keyring.backend, "get_all_keyring", _no_real_keychain)
+    yield
+    patcher.undo()
+
+
+@pytest.fixture(autouse=True)
+def memory_keyring(_session_keyring: None, monkeypatch: pytest.MonkeyPatch) -> MemoryKeyring:
+    """A fresh, empty in-memory keychain for every test, accepted as a secure backend."""
+    backend = MemoryKeyring()
+    keyring.set_keyring(backend)
+    monkeypatch.setitem(credentials.SECURE_BACKENDS, MemoryKeyring.__module__, MEMORY_BACKEND_NAME)
+    return backend
 
 
 @pytest.fixture
