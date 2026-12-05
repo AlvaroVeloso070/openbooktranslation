@@ -401,7 +401,23 @@ def test_start_uninstall(tmp_path: Path) -> None:
 
 def test_base_interpreter_is_outside_a_virtual_environment() -> None:
     base = getattr(sys, "_base_executable", None) or sys.executable
-    assert updates.base_interpreter() == str(base)
+    assert updates.base_interpreter(platform="linux") == str(base)
+    assert updates.base_interpreter(platform="darwin") == str(base)
+
+
+def test_base_interpreter_on_windows_prefers_the_windowless_python(tmp_path: Path) -> None:
+    python = tmp_path / "python.exe"
+    python.write_bytes(b"")
+
+    assert updates.base_interpreter(platform="win32", base=str(python)) == str(python)
+    (tmp_path / "pythonw.exe").write_bytes(b"")
+    assert updates.base_interpreter(platform="win32", base=str(python)) == str(
+        tmp_path / "pythonw.exe"
+    )
+
+
+def test_base_interpreter_defaults_to_this_os() -> None:
+    assert updates.base_interpreter() == updates.base_interpreter(platform=sys.platform)
 
 
 # ---------------------------------------------------------------- the helper's report

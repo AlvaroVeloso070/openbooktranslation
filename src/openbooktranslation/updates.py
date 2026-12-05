@@ -317,17 +317,19 @@ def read_outcome(run_dir: Path) -> UpdateOutcome | None:
     )
 
 
-def base_interpreter() -> str:
+def base_interpreter(*, platform: str | None = None, base: str | None = None) -> str:
     """The Python the tool's environment was made from (outside it), or this one.
 
-    On Windows the windowless ``pythonw.exe`` next to it is preferred.
+    On Windows the windowless ``pythonw.exe`` next to it is preferred, so the update helper
+    opens no console window. ``platform`` and ``base`` (that Python) are for tests.
     """
-    base = getattr(sys, "_base_executable", None) or sys.executable
-    if sys.platform == "win32":  # pragma: no cover - Windows only
-        windowless = Path(base).with_name("pythonw.exe")
+    platform = sys.platform if platform is None else platform
+    python: str = base or getattr(sys, "_base_executable", None) or sys.executable
+    if platform == "win32":
+        windowless = Path(python).with_name("pythonw.exe")
         if windowless.is_file():
             return str(windowless)
-    return str(base)
+    return python
 
 
 def copy_helper(temp_root: Path | None = None) -> Path:
