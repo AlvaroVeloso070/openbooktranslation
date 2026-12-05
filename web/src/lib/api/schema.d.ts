@@ -989,6 +989,8 @@ export interface components {
             /** Setup Hint */
             setup_hint: string;
             capabilities: components["schemas"]["EngineCapabilities"];
+            /** Cli Name */
+            cli_name?: string | null;
         };
         /** EngineRef */
         EngineRef: {
@@ -996,6 +998,22 @@ export interface components {
             id: string;
             /** Model */
             model: string;
+        };
+        /**
+         * EngineSettingsIn
+         * @description New settings of one command-line engine.
+         */
+        EngineSettingsIn: {
+            /** Cli Path */
+            cli_path?: string | null;
+        };
+        /**
+         * EngineSettingsOut
+         * @description Settings of one command-line engine.
+         */
+        EngineSettingsOut: {
+            /** Cli Path */
+            cli_path?: string | null;
         };
         /**
          * EreaderConfig
@@ -1704,6 +1722,10 @@ export interface components {
             pipeline_defaults?: {
                 [key: string]: unknown;
             } | null;
+            /** Engines */
+            engines?: {
+                [key: string]: components["schemas"]["EngineSettingsIn"] | null;
+            } | null;
         };
         /**
          * SettingsOut
@@ -1728,6 +1750,10 @@ export interface components {
             /** Pipeline Defaults */
             pipeline_defaults: {
                 [key: string]: unknown;
+            };
+            /** Engines */
+            engines?: {
+                [key: string]: components["schemas"]["EngineSettingsOut"];
             };
             /** Overridden */
             overridden: string[];
