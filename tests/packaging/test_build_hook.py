@@ -12,13 +12,13 @@ from hatch_build import STATIC_DIR, CustomBuildHook, UIBuildError, ensure_ui, ui
 
 def make_web_sources(root: Path) -> None:
     (root / "web").mkdir()
-    (root / "web" / "package.json").write_text("{}")
+    (root / "web" / "package.json").write_text("{}", encoding="utf-8")
 
 
 def write_index(root: Path) -> None:
     static = root / STATIC_DIR
     static.mkdir(parents=True, exist_ok=True)
-    (static / "index.html").write_text("<!doctype html>")
+    (static / "index.html").write_text("<!doctype html>", encoding="utf-8")
 
 
 class FakeRun:

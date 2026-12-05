@@ -11,6 +11,7 @@ from openbooktranslation.storage.paths import (
     InvalidSlugError,
     ProjectPaths,
     is_valid_slug,
+    is_windows_reserved,
     projects_dir,
     slug_candidates,
     slugify,
@@ -154,3 +155,21 @@ def test_project_paths_cover(data_dir: Path) -> None:
     assert paths.cover == paths.root / "cover.jpg"
     with pytest.raises(ValueError, match="invalid cover suffix"):
         paths.cover_for(".gif")
+
+
+@pytest.mark.parametrize(
+    ("name", "reserved"),
+    [
+        ("CON", True),
+        ("con", True),
+        ("nul.txt", True),
+        ("LPT1.tar.gz", True),
+        ("aux .md", True),
+        ("com0", False),
+        ("console", False),
+        ("my-con", False),
+        ("book.con", False),
+    ],
+)
+def test_windows_reserved_names(name: str, reserved: bool) -> None:
+    assert is_windows_reserved(name) is reserved

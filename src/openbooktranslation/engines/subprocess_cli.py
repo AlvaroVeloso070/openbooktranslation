@@ -6,6 +6,11 @@ kills the whole process group on timeout or cancellation, so no vendor process (
 started) is left running. Each run gets an isolated, empty temporary working directory unless
 the caller passes its own (see :func:`isolated_workdir`).
 
+On Windows there are no process groups to signal: the child starts in a new console process
+group (``CREATE_NEW_PROCESS_GROUP``) and is killed with its whole process tree through
+``taskkill /T /F``. That matters because vendor tools installed with npm are ``.cmd`` shims:
+killing only the ``cmd.exe`` that runs the shim would leave ``node.exe`` running.
+
 The helpers below it are shared by the CLI engines: decoding JSONL events and reading a
 "retry in ..." delay out of a vendor's rate-limit message.
 
@@ -39,6 +44,9 @@ STDERR_KEEP = 64 * 1024
 """Only the last bytes of stderr are kept (enough for an error message)."""
 KILL_GRACE_SECONDS = 2.0
 """How long a killed process group gets to exit before we stop waiting for it."""
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+"""``subprocess.CREATE_NEW_PROCESS_GROUP`` (only defined on Windows)."""
+_WINDOWS_SUFFIXES = frozenset({".exe", ".cmd", ".bat", ".com"})
 
 
 class CliNotFound(EngineUnavailable):
@@ -70,23 +78,65 @@ class CliResult:
 
 @contextlib.contextmanager
 def isolated_workdir(prefix: str = "obt-cli-") -> Generator[Path]:
-    """A fresh, empty temporary directory, removed afterwards (with anything written into it)."""
-    with tempfile.TemporaryDirectory(prefix=prefix) as path:
+    """A fresh, empty temporary directory, removed afterwards (with anything written into it).
+
+    Removal is best effort: on Windows a process that is still exiting can keep the folder open
+    for a moment, and that must not hide the run's own result or error.
+    """
+    with tempfile.TemporaryDirectory(prefix=prefix, ignore_cleanup_errors=True) as path:
         yield Path(path)
+
+
+def _display_name(executable: str) -> str:
+    """``codex`` for ``/usr/bin/codex`` and for ``C:\\...\\npm\\codex.cmd``."""
+    path = Path(executable)
+    return path.stem if path.suffix.lower() in _WINDOWS_SUFFIXES else path.name
 
 
 def _spawn_options() -> dict[str, Any]:
     """Start the child in its own process group / session, so it can be killed as a whole."""
-    if sys.platform == "win32":  # pragma: no cover - CI runs on Linux and macOS
-        return {"creationflags": 0x00000200}  # CREATE_NEW_PROCESS_GROUP
+    if sys.platform == "win32":
+        return {"creationflags": CREATE_NEW_PROCESS_GROUP}
     return {"start_new_session": True}
 
 
-def _kill_group(process: asyncio.subprocess.Process) -> None:
+def _taskkill() -> str:
+    """The absolute path of ``taskkill.exe`` (never looked up on ``PATH``)."""
+    root = os.environ.get("SYSTEMROOT") or r"C:\Windows"  # Windows env names ignore case
+    return os.path.join(root, "System32", "taskkill.exe")
+
+
+async def _kill_tree_windows(process: asyncio.subprocess.Process) -> None:
+    """Kill ``process`` and every process it started (``taskkill /T /F``), then the process
+    itself in case ``taskkill`` could not run."""
+    if process.returncode is not None:
+        # The tree is walked from the leader: once it has exited, its children cannot be
+        # found any more (unlike a POSIX process group). Nothing left to do.
+        return
+    try:
+        killer = await asyncio.create_subprocess_exec(
+            _taskkill(),
+            "/T",
+            "/F",
+            "/PID",
+            str(process.pid),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await asyncio.wait_for(killer.wait(), KILL_GRACE_SECONDS)
+    except (OSError, TimeoutError) as exc:
+        logger.debug("taskkill failed for pid %d: %s", process.pid, exc)
+    with contextlib.suppress(ProcessLookupError):
+        process.kill()
+
+
+async def _kill_group(process: asyncio.subprocess.Process) -> None:
     """Kill the process and every process in its group; ignore those already gone."""
-    if sys.platform == "win32":  # pragma: no cover - CI runs on Linux and macOS
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
+    # A direct sys.platform check (not a helper), so type checkers on Windows skip the POSIX
+    # calls below, which do not exist there.
+    if sys.platform == "win32":
+        await _kill_tree_windows(process)
         return
     # With start_new_session the child leads its own group: pgid == pid. This also reaches
     # grandchildren that outlive the leader (e.g. helper processes the vendor tool started).
@@ -161,6 +211,7 @@ async def run_cli(
     - ``timeout`` bounds the whole run; on expiry the process group is killed and
       :class:`CliTimeout` is raised. ``None`` means no limit.
     - On cancellation the process group is killed before ``CancelledError`` propagates.
+      (Windows: the process tree, see the module docstring.)
     - ``cwd``: the working directory; ``None`` runs in a fresh temporary directory that is
       removed afterwards.
     - ``env``: the complete environment of the child (``None`` inherits ours).
@@ -189,8 +240,10 @@ async def run_cli(
             limit=STREAM_LIMIT,
             **_spawn_options(),
         )
-    except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
-        raise CliNotFound(f"Could not start `{Path(executable).name}`: {exc.strerror}") from exc
+    except OSError as exc:
+        # Missing, not executable, or not a program at all (ENOEXEC; WinError 193 on Windows).
+        message = f"Could not start `{_display_name(executable)}`: {exc.strerror or exc}"
+        raise CliNotFound(message) from exc
 
     lines: list[str] = []
     stderr = bytearray()
@@ -204,18 +257,18 @@ async def run_cli(
             )
             returncode = await process.wait()
     except TimeoutError:
-        _kill_group(process)
+        await _kill_group(process)
         await _reap(process)
         limit = timeout or 0.0
-        message = f"`{Path(executable).name}` did not finish within {limit:g} s"
+        message = f"`{_display_name(executable)}` did not finish within {limit:g} s"
         raise CliTimeout(message, timeout=limit) from None
     except BaseException:
         # Cancellation (or a failing on_line callback): leave nothing running behind us.
-        _kill_group(process)
+        await _kill_group(process)
         await _reap(process)
         raise
     # The leader exited; also stop anything it left behind in its group.
-    _kill_group(process)
+    await _kill_group(process)
     return CliResult(
         returncode=returncode,
         stdout_lines=lines,

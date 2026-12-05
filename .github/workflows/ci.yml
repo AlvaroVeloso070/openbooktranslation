@@ -14,13 +14,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Lint, types and the default test suite. Every supported Python on Linux; the oldest one on
+  # Windows and macOS, where the platform-specific code lives (process trees and Ctrl-Break on
+  # Windows, file locks, paths, encodings). pyright also checks each OS's `sys.platform` branches.
   python:
-    name: python (${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    name: python (${{ matrix.os }}, ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python-version: ["3.12", "3.13"]
+        include:
+          - os: windows-latest
+            python-version: "3.12"
+          - os: macos-latest
+            python-version: "3.12"
     env:
       HYPOTHESIS_PROFILE: ci
     steps:
@@ -68,10 +77,16 @@ jobs:
         run: pnpm build
 
   # Builds the sdist and wheel with the UI, checks their contents and smoke-tests the wheel
-  # in a clean venv (see scripts/check_dist.py and scripts/wheel_smoke.py).
+  # in a clean venv (see scripts/check_dist.py and scripts/wheel_smoke.py), on Linux and on
+  # Windows (console script .exe, Ctrl-Break to stop `obt serve`).
   package:
+    name: package (${{ matrix.os }})
     needs: [python, web]
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -99,7 +114,7 @@ jobs:
         run: uv run --no-project python scripts/wheel_smoke.py dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: dist
+          name: dist-${{ matrix.os }}
           path: dist/
           retention-days: 7
 

@@ -67,6 +67,11 @@ _WINDOWS_RESERVED = frozenset(
 )
 
 
+def is_windows_reserved(name: str) -> bool:
+    """Whether Windows refuses ``name`` as a file name: ``CON``, ``nul.txt``, ``LPT1.tar.gz``..."""
+    return name.split(".", 1)[0].rstrip(" ").lower() in _WINDOWS_RESERVED
+
+
 class InvalidSlugError(ValueError):
     """A string that is not a valid project slug."""
 

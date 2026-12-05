@@ -12,9 +12,11 @@ Steps (each one fails the run with a clear message):
 3. ``obt doctor --engine fake`` succeeds (no real engine is probed);
 4. ``obt serve --no-browser --engine-override fake`` starts; ``GET /api/health`` returns 200
    with the version, ``GET /`` returns the UI's HTML and one of its scripts loads;
-5. the server stops on SIGINT (Ctrl-C) with exit code 0.
+5. the server stops on SIGINT (Ctrl-C) with exit code 0. On Windows the server runs in its
+   own console process group and gets Ctrl-Break (``CTRL_BREAK_EVENT``) instead, the only
+   console signal that can be sent to one process group there.
 
-Only the standard library is used; ``uv`` must be on PATH.
+Only the standard library is used; ``uv`` must be on PATH. Runs on Linux, macOS and Windows.
 """
 
 from __future__ import annotations
@@ -64,8 +66,8 @@ def find_wheel(path: Path) -> Path:
     return wheels[0]
 
 
-def venv_executable(venv: Path, name: str) -> Path:
-    if os.name == "nt":
+def venv_executable(venv: Path, name: str, *, windows: bool = os.name == "nt") -> Path:
+    if windows:
         return venv / "Scripts" / f"{name}.exe"
     return venv / "bin" / name
 
@@ -128,7 +130,13 @@ def http_get(url: str, timeout: float = 10.0) -> HttpResponse:
 def run(args: Sequence[str | Path], env: dict[str, str]) -> str:
     print("$", " ".join(str(a) for a in args), flush=True)
     result = subprocess.run(  # noqa: S603 - fixed commands on paths we created
-        [str(a) for a in args], env=env, capture_output=True, text=True, check=False
+        [str(a) for a in args],
+        env=env,
+        capture_output=True,
+        # Whatever the console code page: the checks only look at ASCII text.
+        encoding="utf-8",
+        errors="replace",
+        check=False,
     )
     output = result.stdout + result.stderr
     print(output.rstrip(), flush=True)
@@ -169,7 +177,8 @@ def serve_and_check(obt: Path, version: str, env: dict[str, str]) -> None:
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         creationflags=creationflags,
     )
     lines: queue.Queue[str] = queue.Queue()

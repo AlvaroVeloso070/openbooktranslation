@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -19,6 +20,8 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 PROJECT = "openbooktranslation"
+# pip-licenses prints package metadata: UTF-8 whatever the console code page (Windows).
+UTF8_ENV = {**os.environ, "PYTHONUTF8": "1"}
 
 # Permissive licenses accepted in the core (ADR 0006). Matched against each part of the
 # license string reported by pip-licenses (SPDX expression, metadata or classifier).
@@ -109,7 +112,8 @@ def runtime_licenses() -> dict[str, str]:
         ],
         check=True,
         capture_output=True,
-        text=True,
+        env=UTF8_ENV,
+        encoding="utf-8",
     ).stdout
     return {canonicalize_name(row["Name"]): row["License"] for row in json.loads(output)}
 
@@ -238,7 +242,11 @@ def extra_closure(root: str, extra: str) -> set[str]:
 def licenses_of(packages: set[str]) -> dict[str, str]:
     command = [sys.executable, "-m", "piplicenses", "--format=json", "--from=mixed", "--packages"]
     output = subprocess.run(
-        [*command, *sorted(packages)], check=True, capture_output=True, text=True
+        [*command, *sorted(packages)],
+        check=True,
+        capture_output=True,
+        env=UTF8_ENV,
+        encoding="utf-8",
     ).stdout
     return {canonicalize_name(row["Name"]): row["License"] for row in json.loads(output)}
 

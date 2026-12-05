@@ -22,7 +22,7 @@ MINIMAL_OPF = "OEBPS/content.opf"
 
 
 def opf_without_nav() -> str:
-    text = (BOOKS / "minimal-epub3" / MINIMAL_OPF).read_text()
+    text = (BOOKS / "minimal-epub3" / MINIMAL_OPF).read_text(encoding="utf-8")
     nav = '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
     return text.replace(f"    {nav}\n", "")
 
@@ -131,7 +131,7 @@ def test_bom_is_tolerated(tmp_path: Path) -> None:
 def test_title_falls_back_to_file_name_and_skips_odd_spine_items(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    opf = (BOOKS / "minimal-epub3" / MINIMAL_OPF).read_text()
+    opf = (BOOKS / "minimal-epub3" / MINIMAL_OPF).read_text(encoding="utf-8")
     opf = opf.replace("<dc:title>A Minimal Book</dc:title>", "")
     opf = opf.replace(
         '<itemref idref="ch2"/>',
@@ -159,7 +159,7 @@ def test_title_falls_back_to_file_name_and_skips_odd_spine_items(
 
 
 def test_ncx_found_by_media_type_without_spine_toc(tmp_path: Path) -> None:
-    opf = (BOOKS / "minimal-epub2-ncx" / "OPS/content.opf").read_text()
+    opf = (BOOKS / "minimal-epub2-ncx" / "OPS/content.opf").read_text(encoding="utf-8")
     path = build_epub(
         "minimal-epub2-ncx",
         tmp_path / "b.epub",

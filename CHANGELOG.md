@@ -29,6 +29,7 @@ The first release (MVP). Rename this section to `## [0.1.0] - YYYY-MM-DD` before
 - **Web interface** (`obt serve`, on `127.0.0.1` only): Library, Configure (with an engine health check), Run (live progress, pause, resume, cancel), Review (side-by-side editor with placeholder chips, retranslate a block), Preview (in-browser reader) and Export. Fonts and scripts are bundled; nothing is fetched from the internet.
 - **Command line:** `obt translate`, `obt projects list|show|delete`, `obt export`, `obt analyze`, `obt qa`, `obt doctor`, `obt serve`, `obt version`.
 - **Packaging:** one command runs everything: `uvx openbooktranslation serve`. The wheel ships the built interface, so Node.js is not needed.
+- **Windows:** the tests and the wheel's install-and-serve check run on Windows in CI (and the tests on macOS). On Windows, a Codex or Gemini run that times out or is cancelled is stopped with its whole process tree, Ctrl-Break stops `obt serve` cleanly, and a busy port is never shared with another server.
 - **Documentation:** a [user guide](docs/user-guide.md).
 
 ### Security

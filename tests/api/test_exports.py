@@ -99,7 +99,10 @@ async def test_path_traversal_in_the_name_is_a_404(api: Api, tmp_path: Path, nam
 async def test_a_symlink_out_of_the_output_folder_is_not_served(api: Api, tmp_path: Path) -> None:
     project = await api.import_md(tmp_path)
     project.paths.output_dir.mkdir(exist_ok=True)
-    (project.paths.output_dir / "link.md").symlink_to(project.paths.pipeline)
+    try:
+        (project.paths.output_dir / "link.md").symlink_to(project.paths.pipeline)
+    except OSError:  # pragma: no cover - Windows without Developer Mode or admin rights
+        pytest.skip("this account cannot create symbolic links")
 
     response = await api.client.get(f"/api/projects/{project.slug}/exports/link.md")
 

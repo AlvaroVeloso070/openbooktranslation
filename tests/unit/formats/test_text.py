@@ -62,7 +62,9 @@ def test_txt_without_headings_is_one_document() -> None:
 
 def test_txt_custom_chapter_patterns(tmp_path: Path) -> None:
     path = tmp_path / "b.txt"
-    path.write_text("Intro.\n\n*** PART ONE ***\nText one.\n\n*** PART TWO ***\nText two.\n")
+    path.write_text(
+        "Intro.\n\n*** PART ONE ***\nText one.\n\n*** PART TWO ***\nText two.\n", encoding="utf-8"
+    )
 
     book = read_txt(path, FormatOptions(chapter_patterns=(r"^\*\*\* part",)))
 
@@ -87,7 +89,7 @@ def test_txt_prefix_translation(tmp_path: Path) -> None:
 
     write_txt(TEXTS / "chapters.txt", book, prefixed(book), out, "pt-BR")
 
-    lines = out.read_text().split("\n")
+    lines = out.read_text(encoding="utf-8").split("\n")
     assert lines[0].startswith("[xx] The Lantern Road A short tale")  # two lines became one
     assert lines[3] == "[xx] CHAPTER I"
     assert lines[6] == (
@@ -131,9 +133,9 @@ def test_txt_latin1_fallback(tmp_path: Path, caplog: pytest.LogCaptureFixture) -
 def test_txt_mismatch(tmp_path: Path) -> None:
     book = read_txt(TEXTS / "plain.txt")
     changed = tmp_path / "plain.txt"
-    changed.write_text("Different text.\n\nAnd more.\n")
+    changed.write_text("Different text.\n\nAnd more.\n", encoding="utf-8")
     shorter = tmp_path / "short.txt"
-    shorter.write_text("Only one paragraph.\n")
+    shorter.write_text("Only one paragraph.\n", encoding="utf-8")
 
     with pytest.raises(BookMismatchError):
         write_txt(changed, book, {}, tmp_path / "o.txt", "pt")
@@ -207,7 +209,7 @@ def test_md_prefix_translation(tmp_path: Path) -> None:
 
     assert report.untranslated == []
     assert report.invalid == []
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert "# \\[xx\\] The Garden Book\n" in text
     assert (
         "\\[xx\\] Plant the seeds in **early spring**, after the last frost. Water them every "
@@ -232,7 +234,8 @@ def test_md_rendering_details(tmp_path: Path) -> None:
         "Line one\\\nline two with `` a`b `` and `` `x` `` and [x](<a(b>).\n\n"
         "Plain paragraph.\n\n"
         "Another one.\n\n"
-        "*Emphasis* and __strong__.\n"
+        "*Emphasis* and __strong__.\n",
+        encoding="utf-8",
     )
     book = read_md(source)
     hard, plain, another, emphasis = book.iter_blocks()
@@ -247,7 +250,7 @@ def test_md_rendering_details(tmp_path: Path) -> None:
 
     write_md(source, book, translations, out, "pt")
 
-    assert out.read_text() == (
+    assert out.read_text(encoding="utf-8") == (
         "Linha um\\\nlinha dois com ``a`b`` e `` `x` `` e [x](<a(b>).\n\n"
         "1984\\. Um ano\n\n"
         "\\- não é lista \\& \\<tag\\> \\[x\\] \\*y\\*\n\n"

@@ -134,5 +134,5 @@ def test_credential_guard_blocks_credential_paths(credential_guard: list[str]) -
 
 def test_credential_guard_allows_other_paths(tmp_path: Path) -> None:
     path = tmp_path / "ok.txt"
-    path.write_text("fine")
-    assert path.read_text() == "fine"
+    path.write_text("fine", encoding="utf-8")
+    assert path.read_text(encoding="utf-8") == "fine"

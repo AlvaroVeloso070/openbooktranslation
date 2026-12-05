@@ -32,6 +32,7 @@ from openbooktranslation.storage.bookinfo import (
     project_cover,
 )
 from openbooktranslation.storage.errors import ProjectLockedError
+from openbooktranslation.storage.paths import is_windows_reserved
 from openbooktranslation.storage.project import DEFAULT_PRESET, Project
 from openbooktranslation.storage.repository import DocumentInfo, ProjectInfo, StatusCounts
 
@@ -232,7 +233,10 @@ def _safe_filename(name: str, suffix: str) -> str:
     project's ``original_filename``)."""
     base = name.replace("\\", "/").rsplit("/", 1)[-1]
     stem = _UNSAFE_NAME.sub("_", base[: -len(suffix)] if suffix else base).strip(" .")
-    return f"{stem[:120] or 'book'}{suffix}"
+    stem = stem[:120] or "book"
+    if is_windows_reserved(stem):  # "con.epub" would open the console device on Windows
+        stem = f"_{stem}"
+    return f"{stem}{suffix}"
 
 
 def check_magic(head: bytes, kind: str) -> bool:

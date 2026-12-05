@@ -82,7 +82,7 @@ uv run python scripts/wheel_smoke.py dist/ # clean venv: obt --version, doctor, 
 
 ## Releasing
 
-Releases are automated by [`.github/workflows/release.yml`](.github/workflows/release.yml), triggered by pushing a `v*` tag: full CI → build the UI → build the sdist and wheel → check their contents and that the version equals the tag → install the wheel into clean venvs (Linux and macOS, Python 3.12 and 3.13) and smoke-test `obt --version`, `obt doctor` and `obt serve` → publish with PyPI trusted publishing → create the GitHub release with the changelog section.
+Releases are automated by [`.github/workflows/release.yml`](.github/workflows/release.yml), triggered by pushing a `v*` tag: full CI → build the UI → build the sdist and wheel → check their contents and that the version equals the tag → install the wheel into clean venvs (Linux, macOS and Windows, Python 3.12 and 3.13) and smoke-test `obt --version`, `obt doctor` and `obt serve` → publish with PyPI trusted publishing → create the GitHub release with the changelog section.
 
 | Tag | Published to | GitHub release |
 |---|---|---|

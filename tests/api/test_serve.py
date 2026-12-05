@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +24,14 @@ from openbooktranslation.server import ServerOptions, create_app
 from openbooktranslation.server import serve as serve_module
 from openbooktranslation.server.fake_script import FAKE_SCRIPT_ENV
 from openbooktranslation.server.serve import (
+    SO_EXCLUSIVEADDRUSE,
     RemoteBindRefused,
     ServeConfig,
     _Server,  # pyright: ignore[reportPrivateUsage]
+    address_option,
     bind_socket,
     check_bind_host,
+    ctrl_break_as_ctrl_c,
     url_for,
 )
 from openbooktranslation.settings import Settings
@@ -218,7 +223,8 @@ def test_bind_socket_picks_a_free_port() -> None:
 @pytest.mark.allow_hosts(["127.0.0.1"])
 def test_obt_serve_answers_on_an_ephemeral_port(data_dir: Path, tmp_path: Path) -> None:
     """Start ``obt serve`` in a subprocess (loopback only), call ``/api/health``, run a job
-    and keep its event stream open, then stop the server with Ctrl-C (SIGINT)."""
+    and keep its event stream open, then stop the server with Ctrl-C (SIGINT; on Windows,
+    Ctrl-Break to the server's own process group)."""
     script = tmp_path / "fake.json"
     script.write_text(json.dumps({"latency": 60}), encoding="utf-8")  # the job keeps running
     book = tmp_path / "book.md"
@@ -238,7 +244,14 @@ def test_obt_serve_answers_on_an_ephemeral_port(data_dir: Path, tmp_path: Path) 
         "fake",
     ]
     process = subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=env,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
     )
     try:
         url = _wait_for_url(process)
@@ -253,7 +266,7 @@ def test_obt_serve_answers_on_an_ephemeral_port(data_dir: Path, tmp_path: Path) 
             with client.stream("GET", f"/api/projects/{slug}/jobs/{job['id']}/events") as events:
                 lines = events.iter_lines()
                 first = next(lines)
-                process.send_signal(signal.SIGINT)
+                process.send_signal(STOP_SIGNAL)
                 rest = list(lines)  # the server ends the stream on shutdown
         process.wait(timeout=15)
     finally:
@@ -273,6 +286,9 @@ def test_obt_serve_answers_on_an_ephemeral_port(data_dir: Path, tmp_path: Path) 
     assert "Stopped." in output
     assert "Traceback" not in output
     assert "graceful shutdown exceeded" not in output
+
+
+STOP_SIGNAL = getattr(signal, "CTRL_BREAK_EVENT", signal.SIGINT)
 
 
 def _wait_for_url(process: subprocess.Popen[str]) -> str:
@@ -326,7 +342,77 @@ def test_binding_a_busy_port_fails_and_closes_the_socket() -> None:
     busy = bind_socket("127.0.0.1", 0)
     busy.listen()
     try:
-        with pytest.raises(OSError, match="in use"):
+        # Linux/macOS: "Address already in use"; Windows: WinError 10048 ("Only one usage of
+        # each socket address ...") or 10013 ("... forbidden by its access permissions").
+        with pytest.raises(OSError, match=r"in use|Only one usage|access permissions") as info:
             bind_socket("127.0.0.1", busy.getsockname()[1])
     finally:
         busy.close()
+    # Windows: both sockets use SO_EXCLUSIVEADDRUSE, so the second bind fails too (WSAEADDRINUSE,
+    # or WSAEACCES), where SO_REUSEADDR would have let it share the port.
+    assert info.value.errno in {errno.EADDRINUSE, getattr(errno, "WSAEACCES", errno.EADDRINUSE)}
+
+
+def test_a_busy_port_is_never_shared() -> None:
+    assert address_option("linux") == (socket.SOL_SOCKET, socket.SO_REUSEADDR)
+    assert address_option("darwin") == (socket.SOL_SOCKET, socket.SO_REUSEADDR)
+    level, option = address_option("win32")
+    assert level == socket.SOL_SOCKET
+    assert option == getattr(socket, "SO_EXCLUSIVEADDRUSE", SO_EXCLUSIVEADDRUSE) == -5
+
+
+@pytest.fixture
+def sigbreak(monkeypatch: pytest.MonkeyPatch) -> int:
+    """Stand in SIGUSR1 for Windows' SIGBREAK (POSIX has none)."""
+    if sys.platform == "win32":
+        return signal.SIGBREAK
+    monkeypatch.setattr(signal, "SIGBREAK", signal.SIGUSR1, raising=False)
+    return signal.SIGUSR1
+
+
+def test_ctrl_break_raises_keyboard_interrupt_while_serving(sigbreak: int) -> None:
+    before = signal.getsignal(sigbreak)
+
+    with ctrl_break_as_ctrl_c():
+        assert signal.getsignal(sigbreak) is signal.default_int_handler
+        with pytest.raises(KeyboardInterrupt):
+            signal.raise_signal(sigbreak)  # what uvicorn does after its graceful shutdown
+
+    assert signal.getsignal(sigbreak) == before
+
+
+def test_ctrl_break_handler_is_restored_when_serving_ends_with_an_error(sigbreak: int) -> None:
+    before = signal.getsignal(sigbreak)
+
+    def serve() -> None:
+        with ctrl_break_as_ctrl_c():
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        serve()
+
+    assert signal.getsignal(sigbreak) == before
+
+
+def test_ctrl_break_handling_is_a_no_op_without_sigbreak(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delattr(signal, "SIGBREAK", raising=False)
+    handlers = {sig: signal.getsignal(sig) for sig in signal.valid_signals()}
+    with ctrl_break_as_ctrl_c():
+        assert {sig: signal.getsignal(sig) for sig in signal.valid_signals()} == handlers
+
+
+def test_ctrl_break_handling_is_a_no_op_off_the_main_thread(sigbreak: int) -> None:
+    before = signal.getsignal(sigbreak)
+    seen: list[object] = []
+
+    def serve_in_a_thread() -> None:
+        with ctrl_break_as_ctrl_c():  # signal.signal() would raise here
+            seen.append(signal.getsignal(sigbreak))
+
+    thread = threading.Thread(target=serve_in_a_thread)
+    thread.start()
+    thread.join()
+
+    assert seen == [before]

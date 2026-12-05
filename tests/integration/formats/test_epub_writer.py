@@ -188,7 +188,7 @@ def test_dc_language_is_updated(tmp_path: Path) -> None:
 
 
 def test_dc_language_is_added_when_missing(tmp_path: Path) -> None:
-    opf = (BOOKS / "minimal-epub3" / "OEBPS/content.opf").read_text()
+    opf = (BOOKS / "minimal-epub3" / "OEBPS/content.opf").read_text(encoding="utf-8")
     source = build_epub(
         "minimal-epub3",
         tmp_path / "in.epub",
@@ -204,7 +204,7 @@ def test_dc_language_is_added_when_missing(tmp_path: Path) -> None:
 def test_opf_without_metadata_is_left_alone(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    opf = (BOOKS / "minimal-epub3" / "OEBPS/content.opf").read_text()
+    opf = (BOOKS / "minimal-epub3" / "OEBPS/content.opf").read_text(encoding="utf-8")
     opf = re.sub(r"<metadata.*</metadata>", "", opf, flags=re.DOTALL)
     source = build_epub("minimal-epub3", tmp_path / "in.epub", {"OEBPS/content.opf": opf})
     out = tmp_path / "out.epub"

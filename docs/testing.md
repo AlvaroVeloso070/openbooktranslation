@@ -4,7 +4,7 @@
 
 ## Principles
 
-1. **Offline by default.** `uv run pytest` and `pnpm -C web test` never touch the network or a real LLM. A network guard fixture (`pytest-socket` or equivalent) fails any test that tries.
+1. **Offline by default.** `uv run pytest` and `pnpm -C web test` never touch the network or a real LLM. A network guard fixture (`pytest-socket` or equivalent) fails any test that tries. On Windows, `socket.socketpair()` is let through (`tests/helpers/socketpair.py`): Python emulates it there with two loopback TCP sockets, and asyncio's event loops need it.
 2. **Fakes over mocks** where we own the interface: use `FakeEngine` for pipeline and server tests. Mock only third-party boundaries, such as the `claude-agent-sdk` query function and the `anthropic` client.
 3. **Behaviour, not implementation.** Assert on outputs, files, database state and events, not on private calls.
 4. **Bug fixes start with a failing test.**
@@ -106,7 +106,7 @@ How the markers are enforced (`tests/conftest.py`):
 
 For `claude-subscription` and `anthropic-api`, these states come from a mocked SDK (`tests/engine_mocks.py`: a fake `claude_agent_sdk.query` and a fake `anthropic` client that use the SDKs' real message and exception types). For `fake`, they come from its modes. The factories live in `tests/contract/harnesses.py`.
 
-For `codex-cli` and `gemini-cli`, they come from **stub executables**: `tests/fixtures/bin/fake_cli.py` (stdlib only) behind a generated wrapper named `codex` or `gemini` (`tests/helpers/stub_cli.py`). The stub prints scripted JSONL (event builders in `tests/helpers/cli_events.py`, recorded error runs in `tests/fixtures/engines/{codex,gemini}/*.jsonl`), writes the given stderr, exits with the given status or hangs, and records its argv, stdin, working directory, the files in it and a whitelist of environment variables, so tests check the lockdown flags and the isolated temp directory. The real `codex` or `gemini` is never run. For `ollama`, they come from an `httpx2.MockTransport` (`tests/helpers/ollama_mock.py`); no socket is opened. `run_cli` itself is tested against the same stub (`tests/unit/engines/test_subprocess_cli.py`): streaming, verbatim arguments, temp cwd, non-zero exit with stderr, and the process group (the stub plus a child it spawned) killed on timeout and on cancel.
+For `codex-cli` and `gemini-cli`, they come from **stub executables**: `tests/fixtures/bin/fake_cli.py` (stdlib only) behind a generated wrapper named `codex` or `gemini` (`tests/helpers/stub_cli.py`). The stub prints scripted JSONL (event builders in `tests/helpers/cli_events.py`, recorded error runs in `tests/fixtures/engines/{codex,gemini}/*.jsonl`), writes the given stderr, exits with the given status or hangs, and records its argv, stdin, working directory, the files in it and a whitelist of environment variables, so tests check the lockdown flags and the isolated temp directory. The real `codex` or `gemini` is never run. For `ollama`, they come from an `httpx2.MockTransport` (`tests/helpers/ollama_mock.py`); no socket is opened. `run_cli` itself is tested against the same stub (`tests/unit/engines/test_subprocess_cli.py`): streaming, verbatim arguments, temp cwd, non-zero exit with stderr, and the process group (the stub plus a child it spawned) killed on timeout and on cancel. On Windows the wrapper is a `.cmd` batch file, like the shims npm installs, so the Windows CI job checks that the whole tree (`cmd.exe`, the stub and its child) is killed with `taskkill /T /F`; the Windows branch (`CREATE_NEW_PROCESS_GROUP`, the `taskkill` command) is also unit-tested on any OS by faking `sys.platform`.
 
 Every engine must pass these checks:
 - `translate` returns exactly the requested ids, and the texts pass placeholder validation
@@ -131,16 +131,18 @@ The opt-in smoke tests `test_live_claude_subscription_smoke` and `test_live_anth
 
 | Job | Steps |
 |---|---|
-| `python` | `uv sync` → `ruff check` → `ruff format --check` → `pyright` → `pytest` (coverage gate) on Ubuntu, with Python 3.12 and 3.13 |
+| `python` | `uv sync` → `ruff check` → `ruff format --check` → `pyright` → `pytest` (coverage gate) on Ubuntu with Python 3.12 and 3.13, and on Windows and macOS with Python 3.12 (pyright then checks each OS's `sys.platform` branches) |
 | `web` | `pnpm install` → `pnpm lint` (Prettier + oxlint) → `pnpm check` (`tsc -b`) → `vitest run` → `build` |
 | `e2e` | needs `python` and `web`; builds the UI, installs Chromium, then runs `playwright test` against `obt serve --engine-override fake`; uploads `web/test-results/` when it fails |
 | `epubcheck` | Java + epubcheck; `pytest -m epubcheck` |
 | `pdf` | `uv sync --extra pdf` (CPU PyTorch); `OBT_PDF_TESTS=1 pytest -m pdf` (with epubcheck); the license test with the extra installed; caches the Hugging Face models |
-| `package` | needs `python` and `web`; builds the UI, `uv build`, then `scripts/check_dist.py dist/` (the wheel has `server/static/index.html`, the scripts, styles and fonts it references, the console scripts; no `web/`, `node_modules`, tests or fixtures; the sdist has the `web/` sources and the built UI, and no local folders) and `scripts/wheel_smoke.py dist/` (clean venv: `obt --version`, `obt doctor --engine fake`, `obt serve --engine-override fake`, `GET /api/health` = 200 with the version, `GET /` = the UI's HTML, one of its scripts loads, Ctrl-C exits 0) |
+| `package` | needs `python` and `web`; on Ubuntu and Windows: builds the UI, `uv build`, then `scripts/check_dist.py dist/` (the wheel has `server/static/index.html`, the scripts, styles and fonts it references, the console scripts; no `web/`, `node_modules`, tests or fixtures; the sdist has the `web/` sources and the built UI, and no local folders) and `scripts/wheel_smoke.py dist/` (clean venv: `obt --version`, `obt doctor --engine fake`, `obt serve --engine-override fake`, `GET /api/health` = 200 with the version, `GET /` = the UI's HTML, one of its scripts loads, Ctrl-C exits 0; on Windows, Ctrl-Break to the server's process group) |
 
 `live` tests never run in CI.
 
-The release workflow (`.github/workflows/release.yml`, on `v*` tags) calls this CI workflow first, then repeats the packaging checks with `--version <tag>` and runs the smoke test on Linux and macOS with Python 3.12 and 3.13, with `--expect-version <tag>`, before publishing.
+The release workflow (`.github/workflows/release.yml`, on `v*` tags) calls this CI workflow first, then repeats the packaging checks with `--version <tag>` and runs the smoke test on Linux, macOS and Windows with Python 3.12 and 3.13, with `--expect-version <tag>`, before publishing.
+
+The e2e, epubcheck and pdf jobs run on Ubuntu only. Locally, `uv run pyright --pythonplatform Windows` (or `Darwin`) type-checks another OS's branches.
 
 A `detect` job looks for `web/e2e/*.spec.ts` and for `mark.epubcheck` in `tests/`, and skips the `e2e` and `epubcheck` jobs when there is nothing to run (both run since E06 and E01).
 

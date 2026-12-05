@@ -72,6 +72,7 @@ def test_explicit_env_mapping_is_used_instead_of_os_environ(platform_dir: Path) 
 
 def test_data_dir_expands_user(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what "~" means on Windows
 
     assert resolve_data_dir("~/books") == tmp_path / "books"
 

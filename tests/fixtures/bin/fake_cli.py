@@ -27,6 +27,7 @@ Only the standard library is used, so any Python can run it.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -44,7 +45,18 @@ def _files(root: Path) -> dict[str, str]:
     return found
 
 
+def _utf8_streams() -> None:
+    """Talk UTF-8 with plain ``\\n`` line endings, like the vendor tools (Node.js) do, whatever
+    the locale: on Windows, Python's pipes would use the ANSI code page and ``\\r\\n``."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", newline="\n")
+    if isinstance(sys.stdin, io.TextIOWrapper):
+        sys.stdin.reconfigure(encoding="utf-8")
+
+
 def main() -> int:
+    _utf8_streams()
     scenario = json.loads(Path(os.environ["OBT_STUB_SCENARIO"]).read_text("utf-8"))
     args = sys.argv[1:]
     responses = scenario["responses"]

@@ -18,7 +18,7 @@ OpenBookTranslation translates whole books on your own computer, with an LLM you
 
 ## 1. What you need
 
-- A computer running Linux or macOS. Windows should work but is not tested yet.
+- A computer running Linux, macOS or Windows. The automated tests run on all three, but Windows support is new: please report anything that does not work there.
 - [uv](https://docs.astral.sh/uv/), which installs Python and the app for you. You do not need to install Python or Node.js yourself.
 - One translation engine:
   - your **Claude subscription** (Pro or Max), through the official `claude` command-line tool, or
