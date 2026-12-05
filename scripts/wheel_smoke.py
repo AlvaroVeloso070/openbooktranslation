@@ -10,9 +10,11 @@ Steps (each one fails the run with a clear message):
    the package index, as for a user);
 2. ``obt --version`` prints ``obt <version>`` (and the expected version, when given);
 3. ``obt doctor --engine fake`` succeeds (no real engine is probed);
-4. ``obt serve --no-browser --engine-override fake`` starts; ``GET /api/health`` returns 200
+4. ``obt translate book.md --engine fake --format pdf`` translates a tiny Markdown book and
+   writes a PDF (the installed ``typst`` wheel renders it);
+5. ``obt serve --no-browser --engine-override fake`` starts; ``GET /api/health`` returns 200
    with the version, ``GET /`` returns the UI's HTML and one of its scripts loads;
-5. the server stops on SIGINT (Ctrl-C) with exit code 0. On Windows the server runs in its
+6. the server stops on SIGINT (Ctrl-C) with exit code 0. On Windows the server runs in its
    own console process group and gets Ctrl-Break (``CTRL_BREAK_EVENT``) instead, the only
    console signal that can be sent to one process group there.
 
@@ -167,6 +169,29 @@ def install(wheel: Path, workdir: Path, python: str | None, env: dict[str, str])
     return venv_executable(venv, "obt")
 
 
+SMOKE_BOOK = "# One\n\nThe first paragraph.\n\n# Two\n\nThe second paragraph.\n"
+
+
+def check_pdf(path: Path) -> None:
+    """Checks that ``path`` is a PDF file."""
+    if not path.is_file():
+        raise SmokeTestError(f"`obt translate --format pdf` did not write {path.name}")
+    with path.open("rb") as handle:
+        if handle.read(5) != b"%PDF-":
+            raise SmokeTestError(f"{path.name} is not a PDF")
+
+
+def translate_to_pdf(obt: Path, workdir: Path, env: dict[str, str]) -> None:
+    """Translate a tiny Markdown book with the fake engine and export it as a PDF."""
+    book = workdir / "book.md"
+    book.write_text(SMOKE_BOOK, encoding="utf-8")
+    out = workdir / "book.pdf"
+    args = [obt, "translate", book, "--to", "pt-BR", "--engine", "fake", "--format", "pdf"]
+    run([*args, "--out", out], env)
+    check_pdf(out)
+    print(f"Wrote {out.name} ({out.stat().st_size} bytes)", flush=True)
+
+
 def serve_and_check(obt: Path, version: str, env: dict[str, str]) -> None:
     args = [str(obt), "serve", "--no-browser", "--engine-override", "fake", "--port", "0"]
     print("$", " ".join(args), flush=True)
@@ -257,6 +282,7 @@ def smoke_test(wheel: Path, *, expect_version: str | None, python: str | None, k
         doctor = run([obt, "doctor", "--engine", "fake"], env)
         if not re.search(r"^\s+fake \(.*\): ok$", doctor, re.MULTILINE):
             raise SmokeTestError("`obt doctor --engine fake` did not report the fake engine ok")
+        translate_to_pdf(obt, workdir, env)
         serve_and_check(obt, version, env)
         return version
     finally:
