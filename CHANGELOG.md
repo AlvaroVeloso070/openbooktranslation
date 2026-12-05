@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-The first release (MVP). Rename this section to `## [0.1.0] - YYYY-MM-DD` before tagging `v0.1.0` (or `v0.1.0rc1` for a release candidate).
+## [0.1.0] - 2026-12-05
+
+The first release (MVP).
 
 ### Added
 
@@ -30,6 +32,7 @@ The first release (MVP). Rename this section to `## [0.1.0] - YYYY-MM-DD` before
 - **EPUB exports ready for Kindle and Kobo:** the cover shows in the device library and fills the screen; page numbers (about 1850 characters per page) make Kindle show "Page x of y" instead of locations; EPUB 2 books become EPUB 3; complete table of contents, landmarks and metadata, and an identifier of their own. Choose your own cover with **Choose cover** on the Export screen or `obt export --cover`. Settings under `output.ereader` in `pipeline.yaml`.
 - **PDF export** for every book ([ADR 0013](docs/adr/0013-pdf-export-with-typst.md)): `--format pdf`, or **PDF** on the Export screen. Made from the translated book with Typst (the `typst` package, about 30 MB more per install): a cover page (your chosen cover or the book's own, SVG covers included), a title page, a table of contents, justified and hyphenated text, page numbers, images, tables and notes. Page size A5, A4, Letter or 6×9 in (`output.pdf` in `pipeline.yaml`). Arabic, Hebrew, Indic and CJK text needs fonts installed on the system.
 - **Translated title and authors** ([ADR 0014](docs/adr/0014-translated-title-and-export-file-names.md)): at the start of a translation the engine suggests the book's title and authors in the target language (an established title when there is one; names kept or transliterated, never translated). Edit them, ask again or go back to the original on the Export screen, with `obt metadata` or through the API (`GET/PUT/DELETE /api/projects/{slug}/metadata`, `POST .../metadata/suggest`); your edit is never replaced by a suggestion. They go inside EPUB, Word and PDF exports.
+- **Export file names:** exports are named after the book's title and authors in the target language, `output/<Title> - <Authors>.<ext>` (for example `Três Fábulas de Esopo - Esopo.epub`; `.bilingual.epub` for the bilingual EPUB), the same name on disk and in the download. Text and Markdown books without a title are named after the file you imported. `--out` chooses another path.
 - **Resumable jobs:** every block is tracked in a per-project SQLite database. A usage or rate limit pauses the job (with the reset time when the engine reports it); resume it later without resending finished work. Crashes and restarts are recovered.
 - **Web interface** (`obt serve`, on `127.0.0.1` only): Library, Configure (with an engine health check), Run (live progress, pause, resume, cancel), Review (side-by-side editor with placeholder chips, retranslate a block), Preview (in-browser reader) and Export. Fonts and scripts are bundled; nothing is fetched from the internet.
 - **Command line:** `obt translate`, `obt projects list|show|delete`, `obt export`, `obt metadata`, `obt analyze`, `obt qa`, `obt doctor`, `obt serve`, `obt version`.
@@ -40,15 +43,11 @@ The first release (MVP). Rename this section to `## [0.1.0] - YYYY-MM-DD` before
 - **Updates, opt-in:** the setup assistant (or Settings → About, while there is no answer) asks once whether the app may check PyPI for new releases (at most daily, no identifier; see [ADR 0011](docs/adr/0011-opt-in-update-check.md)); **Check now** checks on demand. Installs made by the installer update with **Update and restart** (or at launch, with automatic checks on) and say "Updated to X" afterwards; other installs are shown the command to run.
 - **Documentation:** a [user guide](docs/user-guide.md).
 
-### Changed
-
-- **Export file names:** exports are named after the book's title and authors in the target language, `output/<Title> - <Authors>.<ext>` (for example `Três Fábulas de Esopo - Esopo.epub`; `.bilingual.epub` for the bilingual EPUB), the same name on disk and in the download, instead of `output/<slug>.<target>.<ext>` (`three-fables-of-aesop.pt-BR.epub`). Earlier exports keep their names. Scripts that relied on the old names should pass `--out`.
-- Text and Markdown books without a title are named after the file you imported, not after the project's stored copy (`source`).
-
 ### Security
 
 - The server binds to `127.0.0.1`, checks `Host` and `Origin`, limits upload sizes and sends a strict Content Security Policy. FastAPI's built-in OpenTelemetry support is switched off: there is no telemetry.
 - The app contacts nothing by itself unless you turn on the update check; then only `pypi.org`, once a day at most.
 - PDF exports are compiled in a temporary folder that holds only the book's checked images, with no Typst packages, so a book cannot make the PDF read other files or the network; book text never becomes Typst markup. SVG images lose their links to other files first.
 
-[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/commits/main
+[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/AlvaroVeloso070/openbooktranslation/releases/tag/v0.1.0
