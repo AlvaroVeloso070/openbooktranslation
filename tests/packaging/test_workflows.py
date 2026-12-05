@@ -65,7 +65,7 @@ def test_publishing_uses_trusted_publishing_after_the_smoke_test(
     release: dict[Any, Any], job: str, environment: str
 ) -> None:
     publish = release["jobs"][job]
-    assert publish["needs"] == ["build", "smoke"]
+    assert publish["needs"] == ["build", "smoke", "installer-e2e"]
     assert publish["environment"]["name"] == environment
     assert publish["permissions"] == {"id-token": "write"}
     assert "pypa/gh-action-pypi-publish@release/v1" in steps_text(publish)

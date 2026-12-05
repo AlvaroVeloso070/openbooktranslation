@@ -82,11 +82,23 @@ OpenBookTranslation is an independent project. It is not affiliated with or endo
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/) (it installs Python for you; no Node.js needed):
+Paste one line into a terminal. On **Linux and macOS**:
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh     # Linux and macOS; see the uv docs for Windows
+curl -LsSf https://github.com/AlvaroVeloso070/openbooktranslation/releases/latest/download/install.sh | sh
+```
 
+On **Windows** (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/AlvaroVeloso070/openbooktranslation/releases/latest/download/install.ps1 | iex"
+```
+
+The installer brings [uv](https://docs.astral.sh/uv/) (which installs Python for you; no Node.js needed), installs the app with `uv tool install`, adds **OpenBookTranslation** to your app menu and desktop, and opens it in your browser. Run it again to upgrade; `obt uninstall` removes it and keeps your books.
+
+Prefer the terminal? With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed you can run it without installing:
+
+```bash
 uvx openbooktranslation serve      # opens http://127.0.0.1:<port> in your browser
 # or, headless:
 uvx openbooktranslation translate my-book.epub --to pt-BR --engine claude-subscription

@@ -5,7 +5,7 @@ OpenBookTranslation translates whole books on your own computer, with an LLM you
 **Contents**
 
 1. [What you need](#1-what-you-need)
-2. [Install uv](#2-install-uv)
+2. [Install](#2-install)
 3. [Run the app](#3-run-the-app)
 4. [Choose an engine](#4-choose-an-engine)
 5. [Translate a book](#5-translate-a-book)
@@ -19,42 +19,73 @@ OpenBookTranslation translates whole books on your own computer, with an LLM you
 ## 1. What you need
 
 - A computer running Linux or macOS. Windows should work but is not tested yet.
-- [uv](https://docs.astral.sh/uv/), which installs Python and the app for you. You do not need to install Python or Node.js yourself.
+- Nothing else to install by hand: the installer brings [uv](https://docs.astral.sh/uv/), which installs Python and the app for you. You do not need Python or Node.js yourself.
 - One translation engine:
   - your **Claude subscription** (Pro or Max), through the official `claude` command-line tool, or
   - an **Anthropic API key**, or
   - nothing at all, if you only want to try the interface with the built-in **fake** engine.
 - A book: EPUB (without DRM), Word (`.docx`), PDF (with the optional [PDF support](#pdf-books)), plain text (`.txt`) or Markdown (`.md`).
 
-## 2. Install uv
+## 2. Install
 
-On Linux and macOS:
+Paste one line into a terminal.
+
+On **Linux and macOS**:
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+curl -LsSf https://github.com/AlvaroVeloso070/openbooktranslation/releases/latest/download/install.sh | sh
 ```
 
-On Windows (PowerShell):
+On **Windows** (PowerShell):
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/AlvaroVeloso070/openbooktranslation/releases/latest/download/install.ps1 | iex"
 ```
 
-Other ways to install it (Homebrew, WinGet, pipx) are listed in the [uv documentation](https://docs.astral.sh/uv/getting-started/installation/). Open a new terminal afterwards, so that `uv` and `uvx` are on your `PATH`.
+The installer:
 
-## 3. Run the app
+1. installs [uv](https://docs.astral.sh/uv/) with Astral's official installer, if you do not have it;
+2. installs the app with `uv tool install` (uv downloads its own Python, so nothing else on your computer changes);
+3. adds **OpenBookTranslation** to your app menu (Linux), `~/Applications` (macOS) or the Start menu (Windows), plus an icon on the desktop;
+4. opens the app in your browser.
+
+It takes a few minutes the first time (the app and its engines' libraries are about 500 MB). Run the same line again to upgrade; your books stay where they are.
+
+Options, for `install.sh` after `sh -s --` (for example `curl -LsSf … | sh -s -- --with pdf`) and for a downloaded `install.ps1` as `-With`, `-NoLaunch`, `-NoDesktop`:
+
+| Option | What it does |
+|---|---|
+| `--with pdf,qa` | Also install optional features: `pdf` ([PDF books](#pdf-books), about 1 GB more) and `qa` (language detection in the [quality checks](#quality-stages)) |
+| `--no-launch` | Do not open the app at the end |
+| `--no-desktop` | No icon on the desktop (the app menu entry is always added) |
+
+With the Windows one-liner, set `$env:OBT_INSTALL_WITH = "pdf"` (or `OBT_NO_LAUNCH=1`, `OBT_NO_DESKTOP=1`) in the same PowerShell window first. Some company computers block `irm … | iex`: download [`install.ps1`](https://github.com/AlvaroVeloso070/openbooktranslation/releases/latest/download/install.ps1) and run it with `powershell -ExecutionPolicy Bypass -File install.ps1`.
+
+**Uninstall.** `obt uninstall` removes the menu and desktop icons and the program, and keeps your books and translations in the [data folder](#8-where-your-data-lives-and-backups). `obt uninstall --purge` deletes the data folder too, after listing what it holds and asking you.
+
+### Without the installer
+
+If you prefer the terminal, install uv yourself (`curl -LsSf https://astral.sh/uv/install.sh | sh` on Linux and macOS, `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"` on Windows; other ways in the [uv documentation](https://docs.astral.sh/uv/getting-started/installation/)), open a new terminal, and run the app without installing it:
 
 ```bash
 uvx openbooktranslation serve
 ```
 
-The first run downloads the app and its dependencies, which takes a minute. Then it prints the address it listens on and opens it in your browser:
+## 3. Run the app
+
+Click **OpenBookTranslation** in your app menu (or on the desktop). The app starts in the background and opens in your browser; clicking the icon again brings you back to the running app instead of starting a second one. To stop it, choose **Quit** in the sidebar's menu (the **⋯** button next to Settings) or in the command palette (⌘/Ctrl+K). A translation that was running is recovered the next time you open the book; nothing already translated is lost. On Windows, if a small console window opens with it, keep it open while you use the app.
+
+From a terminal, `obt launch` does the same as the icon (`--no-browser` skips opening the browser). `obt shortcuts install` recreates the menu and desktop icons (`--no-desktop` skips the desktop one) and `obt shortcuts remove` deletes them.
+
+### In a terminal
+
+`obt serve` (or `uvx openbooktranslation serve` without installing) runs the app in the terminal instead. The first `uvx` run downloads the app and its dependencies, which takes a minute. Then it prints the address it listens on and opens it in your browser:
 
 ```
 OpenBookTranslation is running at http://127.0.0.1:53817/ (press Ctrl-C to stop)
 ```
 
-Press **Ctrl-C** in the terminal to stop it. A translation that was running is recovered the next time you open the book; nothing that was already translated is lost.
+Press **Ctrl-C** in the terminal (or **Quit** in the app) to stop it. A translation that was running is recovered the next time you open the book; nothing that was already translated is lost.
 
 Useful options:
 
@@ -65,14 +96,19 @@ Useful options:
 | `--auto-resume` | Resume paused translations by themselves when a usage limit resets (see [Usage limits](#usage-limits-and-rate-limits)) |
 | `--engine-override fake` | Demo mode: every translation runs on the fake engine, whatever the book is configured with |
 
-**Install it as a command** (optional). If you use it often, install it once; this puts `obt` on your `PATH`:
+### Updates
 
-```bash
-uv tool install openbooktranslation
-obt serve
-```
+**Settings → About** shows your version. The first time you open it, it asks whether the app may check for new releases by itself; the answer is stored in `settings.yaml` (`updates.auto`) and the switch there changes it. Until you say yes, the app never contacts anything to look for updates: **Check now** asks once, when you click it.
 
-**Update.** `uvx openbooktranslation@latest serve` runs the newest release. With `uv tool install`, run `uv tool upgrade openbooktranslation`.
+With automatic checks on, the app asks PyPI for the newest version at most once a day: when you open the app and when you open the About panel. The request carries no identifier, only a generic user agent; see [Privacy](#9-privacy).
+
+When a newer release exists:
+
+- **Installed with the installer**: **Update and restart** in Settings → About installs it with `uv tool upgrade` and reopens the app, which then shows "Updated to …". It is disabled while a translation is running. With automatic checks on, opening the app from its icon also updates it before it starts. If anything fails, the old version keeps running and the reason is in `logs/update.log` in the data folder.
+- **Run with uvx**: `uvx openbooktranslation@latest serve` runs the newest release.
+- **Other installs** (pip, a source checkout): the About panel shows the command to run.
+
+You can also run the installer line again, or `uv tool upgrade openbooktranslation`, at any time.
 
 **Check your setup** at any time with `obt doctor` (or `uvx openbooktranslation doctor`). It prints the version, your data folder, where the `claude`, `codex` and `gemini` commands were found (and whether that was your setting, your `PATH` or a standard install folder), and the health of every engine with a hint when something is missing. The Claude subscription and Gemini CLI checks send one tiny request; `obt doctor --engine anthropic-api` (or any other engine id: `codex-cli`, `gemini-cli`, `ollama`, `fake`) checks a single engine.
 
@@ -279,11 +315,11 @@ The gear at the bottom of the sidebar (or ⌘/Ctrl+,) opens one window for every
 - **Engines:** one card per engine, with how to set it up and its models. **Check now** checks it (a check may send one tiny request with your plan, so nothing is checked by itself); **Use for new books** makes it the default. The Claude, Codex and Gemini cards have **Use a different location…** for a tool the app does not find by itself (see [Engine health](#engine-health)). The **Anthropic API** card holds the [API key](#anthropic-api-key) field. The sidebar's footer shows the default engine and its last check.
 - **Translation**, **Quality checks** and **E-readers:** what new books get: the language to translate into, the approach (Quick or Careful), engine, model, effort, parallel requests, chunk size and context, the quality stages, the e-reader options. A book you already added keeps its own settings (change them in its **Book settings**).
 - **Advanced:** the library folder, the address and the port (shown with where they come from; change them with the command-line options), how much detail the log has, and the largest book you can add.
-- **About:** the version, and whether the server runs in demo mode.
+- **About:** the version, whether the server runs in demo mode, and [updates](#updates): the automatic check switch, **Check now**, and **Update and restart** when a newer release can be installed for you.
 
 ## 6. The command line
 
-Everything can also run without the browser. Use `obt` (after `uv tool install openbooktranslation`) or `uvx openbooktranslation`:
+Everything can also run without the browser. Use `obt` (after the installer or `uv tool install openbooktranslation`) or `uvx openbooktranslation`:
 
 ```bash
 # Translate a book: imports it (or reuses the project of the same book and language), runs, exports
@@ -308,6 +344,12 @@ obt qa my-book
 
 # Check the setup
 obt doctor
+
+# The app itself
+obt launch                    # start it in the background (or reuse the running one) and open it
+obt shortcuts install         # recreate the menu and desktop icons (--no-desktop: menu only)
+obt shortcuts remove
+obt uninstall                 # remove the icons and the program, keep your data (--purge: delete it too)
 ```
 
 `obt translate` options: `--engine` (`claude-subscription`, `anthropic-api`, `codex-cli`, `gemini-cli`, `ollama` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format` (`bilingual-epub` for EPUB and PDF books, `epub` for Word books), `--out`. With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
@@ -391,7 +433,10 @@ Inside it:
 
 ```
 settings.yaml              optional app settings (see below)
+install.json               written by the installer: how the app was installed (for updates)
 logs/obt.log               the log
+logs/update.log            what the last update or uninstall did
+run/                       the running app's address (instance.json) and its lock
 projects/<book>/           one folder per book
   source.epub              a copy of the original
   project.sqlite           every paragraph, its translation and the run history
@@ -401,9 +446,9 @@ projects/<book>/           one folder per book
   output/                  your exports
 ```
 
-**Backups.** Stop the app (Ctrl-C) and copy the data folder, or just one project folder, anywhere. To restore, copy it back. A project folder is self-contained, so you can also move it to another computer.
+**Backups.** Stop the app (**Quit**, or Ctrl-C in a terminal) and copy the data folder, or just one project folder, anywhere. To restore, copy it back. A project folder is self-contained, so you can also move it to another computer.
 
-**Settings.** `settings.yaml` in the data folder is optional; the [settings window](#settings) writes it for you. It accepts `log_level`, `host`, `port`, `default_engine` and `default_model` (the engine and model of new books), `default_target_language`, `default_preset`, `max_upload_mb` and `pipeline_defaults` (the book settings new books start from):
+**Settings.** `settings.yaml` in the data folder is optional; the [settings window](#settings) writes it for you. It accepts `log_level`, `host`, `port`, `default_engine` and `default_model` (the engine and model of new books), `default_target_language`, `default_preset`, `max_upload_mb`, `pipeline_defaults` (the book settings new books start from) and `updates` (`auto: true` or `false`, the [update check](#updates) answer; `last_check` is written by the app):
 
 ```yaml
 port: 8765
@@ -415,6 +460,7 @@ max_upload_mb: 400
 
 - The app runs only on your computer. Its server listens on `127.0.0.1`, so other devices on your network cannot reach it.
 - There is no telemetry and no analytics. The interface loads nothing from the internet.
+- The update check is off until you turn it on in Settings → About ([ADR 0011](adr/0011-opt-in-update-check.md)). When it is on, the app fetches `https://pypi.org/pypi/openbooktranslation/json` at most once a day, with a generic user agent and no identifier. **Check now** makes the same single request when you click it.
 - The only data that leaves your computer is the text sent to the engine you choose, under that engine's own terms.
 - Your credentials stay with the vendor's tools (`claude`, `ant`, `codex`, `gemini`, or variables such as `ANTHROPIC_API_KEY` and `GEMINI_API_KEY`); OpenBookTranslation never reads or stores them. The one exception is an Anthropic API key you choose to save: it goes to your system's keychain, never to the app's files or the browser ([ADR 0010](adr/0010-api-key-in-os-keychain.md)).
 - With Ollama, the text stays on your computer (unless you point `OLLAMA_HOST` at another machine).
