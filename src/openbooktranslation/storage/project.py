@@ -215,7 +215,9 @@ class ProjectStore:
                 shutil.copyfile(file, source)
             digest = file_sha256(file)
             book = read_book(source, options, format_id=format_id)
-            display_title = (title or book.title).strip() or file.stem
+            # Readers fall back to the file name, which here is ours ("source"), not the user's.
+            book_title = file.stem if book.title == source.stem else book.title
+            display_title = (title or book_title).strip() or file.stem
 
             save_config(staging / PIPELINE_FILENAME, config)
             save_glossary(staging / GLOSSARY_FILENAME, [])
