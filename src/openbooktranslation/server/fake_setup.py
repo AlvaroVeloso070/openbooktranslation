@@ -8,7 +8,10 @@ installing or opening anything. In fake mode only, :class:`FakeSetup`:
 - simulates the health of those engines: *not installed* until the fake install has run, then
   *needs sign-in* (Ollama: *no model*) until the fake sign-in (or model download), then *ok*;
 - makes the sign-in open nothing (the route still answers with the command);
-- downloads a model by yielding a few progress reports (:meth:`FakeSetup.pull`).
+- downloads a model by yielding a few progress reports (:meth:`FakeSetup.pull`);
+- answers the health of ``anthropic-api`` from whether a key is set (the environment or the
+  keychain) without asking the API, so the first-run assistant's status cards make no network
+  request in the end-to-end suite.
 
 None of this exists outside fake mode: :func:`~openbooktranslation.server.app.create_app`
 builds a :class:`FakeSetup` only for ``engine_override == "fake"``, and the routes take the fake
@@ -22,6 +25,7 @@ import sys
 from collections.abc import AsyncIterator
 from typing import Literal
 
+from openbooktranslation.engines import credentials
 from openbooktranslation.engines.base import EngineHealth, HealthStatus
 from openbooktranslation.engines.install.plan import InstallPlan, os_name
 from openbooktranslation.engines.install.recipes import RECIPES, InstallRecipe
@@ -34,6 +38,7 @@ FAKE_LINES = 5
 FAKE_LINE_DELAY = 0.2
 """Seconds between the fake installer's lines (so the UI shows a live log)."""
 FAKE_PULL_STEPS = 4
+API_ENGINE = "anthropic-api"
 
 
 def fake_installer_code(
@@ -106,6 +111,15 @@ class FakeSetup:
 
     def health(self, engine_id: str) -> EngineHealth | None:
         """The simulated health (``None``: the engine is not simulated)."""
+        if engine_id == API_ENGINE:
+            has_key = credentials.environment_has_key(engine_id)
+            if not has_key and credentials.load_api_key(engine_id) is None:
+                return EngineHealth(
+                    status=HealthStatus.AUTH_REQUIRED,
+                    message="Fake mode: no Anthropic API key is set.",
+                    hint="Save a key in the field above (the fake mode does not check it).",
+                )
+            return EngineHealth.ok("Fake mode: a key is set (it was not checked).")
         stage = self.stages.get(engine_id)
         if stage is None:
             return None
