@@ -6,13 +6,17 @@
  */
 import { createBrowserRouter, type RouteObject } from 'react-router'
 import { BookRoute } from '@/features/book/BookRoute'
-import { ExportPage } from '@/features/export/ExportPage'
 import { LibraryPage } from '@/features/library/LibraryPage'
-import { LazyPreviewPage as PreviewPage } from '@/features/preview/LazyPreviewPage'
-import { ReviewPage } from '@/features/review/ReviewPage'
-import { TranslatePage } from '@/features/translate/TranslatePage'
 import { AppShell } from './AppShell'
+import { lazyPage } from './lazyPage'
 import { NotFound, RouteError } from './RouteError'
+
+// The library is the first screen; a book's screens load on first use, each in its own chunk
+// (the reader brings foliate-js along).
+const TranslatePage = lazyPage(() => import('@/features/translate/TranslatePage').then((m) => m.TranslatePage), 'Loading the book')
+const ReviewPage = lazyPage(() => import('@/features/review/ReviewPage').then((m) => m.ReviewPage), 'Loading the review')
+const PreviewPage = lazyPage(() => import('@/features/preview/PreviewPage').then((m) => m.PreviewPage), 'Loading the preview')
+const ExportPage = lazyPage(() => import('@/features/export/ExportPage').then((m) => m.ExportPage), 'Loading the export')
 
 export const routes: RouteObject[] = [
   {

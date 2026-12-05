@@ -12,6 +12,8 @@ async function openSettings() {
   await screen.findByText('No books here yet')
   await app.user.keyboard('{Control>},{/Control}')
   const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+  // The panels load with the window's first opening.
+  await waitFor(() => expect(within(dialog).queryByLabelText('Loading the settings')).toBeNull())
   return { ...app, dialog }
 }
 

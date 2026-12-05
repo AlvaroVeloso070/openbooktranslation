@@ -1,29 +1,24 @@
 /**
  * The settings window (⌘, or the gear in the sidebar): a list of panels on the left, the chosen
- * panel on the right. Each panel is its own component in `./panels/`.
+ * panel on the right. Each panel is its own component in `./panels/`; they load with the window's
+ * first opening (`./SettingsPanel.tsx`, a chunk of its own).
  */
-import { Cpu, Info, Languages, Palette, ShieldCheck, TabletSmartphone, Wrench } from 'lucide-react'
+import { Cpu, Info, Languages, Loader2, Palette, ShieldCheck, TabletSmartphone, Wrench } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import type { ComponentType } from 'react'
+import { lazy, Suspense } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { useUi, type SettingsSection } from '@/stores/ui'
-import { AboutPanel } from './panels/AboutPanel'
-import { AdvancedPanel } from './panels/AdvancedPanel'
-import { AppearancePanel } from './panels/AppearancePanel'
-import { EnginesPanel } from './panels/EnginesPanel'
-import { EreadersPanel } from './panels/EreadersPanel'
-import { QualityPanel } from './panels/QualityPanel'
-import { TranslationPanel } from './panels/TranslationPanel'
+const SettingsPanel = lazy(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })))
 
-const SECTIONS: { id: SettingsSection; label: string; icon: typeof Palette; Panel: ComponentType }[] = [
-  { id: 'appearance', label: 'Appearance', icon: Palette, Panel: AppearancePanel },
-  { id: 'engines', label: 'Engines', icon: Cpu, Panel: EnginesPanel },
-  { id: 'translation', label: 'Translation', icon: Languages, Panel: TranslationPanel },
-  { id: 'quality', label: 'Quality checks', icon: ShieldCheck, Panel: QualityPanel },
-  { id: 'ereaders', label: 'E-readers', icon: TabletSmartphone, Panel: EreadersPanel },
-  { id: 'advanced', label: 'Advanced', icon: Wrench, Panel: AdvancedPanel },
-  { id: 'about', label: 'About', icon: Info, Panel: AboutPanel },
+const SECTIONS: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
+  { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'engines', label: 'Engines', icon: Cpu },
+  { id: 'translation', label: 'Translation', icon: Languages },
+  { id: 'quality', label: 'Quality checks', icon: ShieldCheck },
+  { id: 'ereaders', label: 'E-readers', icon: TabletSmartphone },
+  { id: 'advanced', label: 'Advanced', icon: Wrench },
+  { id: 'about', label: 'About', icon: Info },
 ]
 
 export function SettingsDialog() {
@@ -31,7 +26,6 @@ export function SettingsDialog() {
   const section = useUi((s) => s.settingsSection)
   const set = useUi((s) => s.set)
   const current = SECTIONS.find((s) => s.id === section) ?? SECTIONS[0]
-  const Panel = current.Panel
 
   return (
     <Dialog open={open} onOpenChange={(o) => set({ settingsOpen: o })}>
@@ -87,7 +81,15 @@ export function SettingsDialog() {
                 transition={{ duration: 0.16, ease: 'easeOut' }}
                 className="space-y-7 px-6 py-6"
               >
-                <Panel />
+                <Suspense
+                  fallback={
+                    <div className="grid place-items-center py-8 text-muted-foreground" role="status">
+                      <Loader2 className="size-5 animate-spin" aria-label="Loading the settings" />
+                    </div>
+                  }
+                >
+                  <SettingsPanel section={current.id} />
+                </Suspense>
               </motion.div>
             </AnimatePresence>
           </div>
