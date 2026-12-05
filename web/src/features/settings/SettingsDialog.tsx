@@ -50,7 +50,7 @@ export function SettingsDialog() {
                 onClick={() => set({ settingsSection: s.id })}
                 className={cn(
                   'relative flex h-8 items-center gap-2.5 rounded-md px-2 text-[0.92rem] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-                  active ? 'text-foreground' : 'text-foreground/70 hover:text-foreground',
+                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 {active && (

@@ -24,7 +24,7 @@ function ThemePreview({ mode }: { mode: 'dark' | 'light' }) {
   const c =
     mode === 'dark'
       ? { bg: '#2a2a2a', side: '#232323', line: '#4a4a48', accent: 'oklch(0.72 0.1 var(--accent-h))' }
-      : { bg: '#f3f0ea', side: '#e7e3da', line: '#d1ccc1', accent: 'oklch(0.56 0.11 var(--accent-h))' }
+      : { bg: '#f3f0ea', side: '#e7e3da', line: '#d1ccc1', accent: 'oklch(0.49 0.11 var(--accent-h))' }
   return (
     <div className="flex h-full w-full overflow-hidden rounded-md" style={{ background: c.bg }}>
       <div className="w-[30%] space-y-1 p-1.5" style={{ background: c.side }}>

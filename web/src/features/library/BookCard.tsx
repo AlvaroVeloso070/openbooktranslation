@@ -49,6 +49,8 @@ function StatusText({ book, status }: { book: LibraryBook; status: BookStatus })
       )}
     >
       {status === 'translating' && <span className="size-1.5 animate-pulse rounded-full bg-primary" />}
+      {/* The card's link is named by its text: say the status where only a number shows. */}
+      {(status === 'translating' || status === 'done' || status === 'attention') && <span className="sr-only">{STATUS_LABEL[status]}, </span>}
       {status === 'new'
         ? STATUS_LABEL.new
         : status === 'attention'
@@ -79,7 +81,7 @@ export function BookCard({ book, index, onDelete }: CardProps) {
         transition={{ type: 'spring', stiffness: 300, damping: 32 }}
         role="listitem"
       >
-        <Link to={bookPath(book.slug)} className="group block rounded-lg outline-none" aria-label={`${book.title}, ${STATUS_LABEL[status]}`}>
+        <Link to={bookPath(book.slug)} className="group block rounded-lg outline-none">
           <div className="relative transition-transform duration-300 ease-out group-hover:-translate-y-1 group-focus-visible:-translate-y-1">
             <CoverArt
               slug={book.slug}
@@ -135,7 +137,6 @@ export function BookRow({ book, index, onDelete }: CardProps) {
       >
         <Link
           to={bookPath(book.slug)}
-          aria-label={`${book.title}, ${STATUS_LABEL[status]}`}
           className={cn(
             'grid items-center gap-4 rounded-lg px-3 py-2 outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring',
             LIST_COLUMNS,

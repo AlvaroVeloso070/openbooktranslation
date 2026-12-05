@@ -9,6 +9,10 @@
  * white or black, borders are hairlines of the text colour, and surfaces step by a few percent of
  * lightness, the way Obsidian's default themes do. The accent is one hue (--accent-h) that each
  * theme renders at its own lightness and chroma.
+ *
+ * Low contrast stops at WCAG AA: every colour used for text (foreground, muted-foreground, faint,
+ * primary, ok, warn, destructive) keeps at least 4.5:1 against the surfaces it sits on, in both
+ * themes. The e2e accessibility spec (web/e2e/a11y.spec.ts) runs axe on every screen.
  */
 
 @theme inline {
@@ -68,22 +72,22 @@
   --raised: oklch(0.99 0.003 85);
   --popover: oklch(0.985 0.004 85);
   --popover-foreground: var(--foreground);
-  --primary: oklch(0.56 0.11 var(--accent-h));
+  --primary: oklch(0.49 0.11 var(--accent-h));
   --primary-foreground: oklch(0.98 0.005 var(--accent-h));
-  --tint: oklch(0.56 0.11 var(--accent-h) / 0.1);
+  --tint: oklch(0.49 0.11 var(--accent-h) / 0.1);
   --secondary: oklch(0.93 0.007 80);
   --secondary-foreground: var(--foreground);
   --muted: oklch(0.935 0.007 80);
-  --muted-foreground: oklch(0.55 0.01 70);
-  --faint: oklch(0.68 0.01 70);
+  --muted-foreground: oklch(0.47 0.01 70);
+  --faint: oklch(0.49 0.01 70);
   --accent: oklch(0.915 0.008 80);
   --accent-foreground: var(--foreground);
-  --destructive: oklch(0.56 0.13 25);
-  --ok: oklch(0.56 0.08 155);
-  --warn: oklch(0.62 0.1 70);
+  --destructive: oklch(0.5 0.13 25);
+  --ok: oklch(0.49 0.08 155);
+  --warn: oklch(0.5 0.1 70);
   --border: oklch(0.36 0.008 70 / 0.1);
   --input: oklch(0.36 0.008 70 / 0.14);
-  --ring: oklch(0.56 0.11 var(--accent-h) / 0.55);
+  --ring: oklch(0.49 0.11 var(--accent-h) / 0.55);
   --sidebar: oklch(0.935 0.008 82 / 0.82);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
@@ -112,11 +116,11 @@
   --secondary: oklch(0.29 0 0);
   --secondary-foreground: var(--foreground);
   --muted: oklch(0.28 0 0);
-  --muted-foreground: oklch(0.64 0.004 85);
-  --faint: oklch(0.5 0.004 85);
+  --muted-foreground: oklch(0.75 0.004 85);
+  --faint: oklch(0.7 0.004 85);
   --accent: oklch(0.3 0 0);
   --accent-foreground: var(--foreground);
-  --destructive: oklch(0.68 0.12 25);
+  --destructive: oklch(0.71 0.12 25);
   --ok: oklch(0.72 0.08 155);
   --warn: oklch(0.77 0.09 75);
   --border: oklch(1 0 0 / 0.07);

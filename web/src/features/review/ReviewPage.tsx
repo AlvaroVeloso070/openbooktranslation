@@ -108,7 +108,7 @@ function ReviewTools({ book, reload }: { book: ProjectOut; reload: () => Promise
     { value: 'all', label: 'All' },
     {
       value: 'attention',
-      label: <>Needs attention {attention > 0 && <span className="rounded-full bg-warn/20 px-1.5 text-[0.75rem] text-warn tabular">{attention}</span>}</>,
+      label: <>Needs attention {attention > 0 && <span className="rounded-full bg-warn/20 px-1.5 text-[0.75rem] text-foreground tabular">{attention}</span>}</>,
     },
     { value: 'corrected', label: 'Corrected' },
     { value: 'edited', label: <>Edited {count(edited)}</> },
@@ -426,8 +426,12 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
         <div
           ref={scroller}
           onScroll={onScroll}
-          className="min-w-0 flex-1 overflow-y-auto"
+          className="min-w-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           onClick={(e) => e.target === e.currentTarget && select(null)}
+          // Focusable, so the list scrolls with the keyboard before a paragraph is selected.
+          tabIndex={0}
+          role="region"
+          aria-label="Paragraphs"
           data-testid="review-list"
         >
           <div className="mx-auto max-w-[74rem] px-10 pb-24">
