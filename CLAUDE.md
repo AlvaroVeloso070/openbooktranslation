@@ -8,7 +8,7 @@ OpenBookTranslation is a local-first, open-source tool that translates whole boo
 
 - **Stack:**
   - Python 3.12+ with `uv`
-  - FastAPI backend serving a static frontend on `127.0.0.1`: SvelteKit until E13, then React + shadcn/ui ([ADR 0009](docs/adr/0009-frontend-react-shadcn.md))
+  - FastAPI backend serving a static React + shadcn/ui frontend (Vite) on `127.0.0.1` ([ADR 0009](docs/adr/0009-frontend-react-shadcn.md))
   - SQLite per project
   - EPUB handled with `zipfile` + `lxml`
 - **Engines** are pluggable adapters. The MVP engines are the user's Claude subscription (through `claude-agent-sdk`) and an Anthropic API key; E09 added the Codex CLI, the Gemini CLI (both driven through `engines/subprocess_cli.py`) and Ollama.
@@ -56,9 +56,11 @@ uv run obt --help                    # CLI
 uv run obt serve                     # web UI (after E05/E06)
 
 pnpm -C web install
-pnpm -C web check                    # svelte-check (types)
+pnpm -C web lint                     # prettier + oxlint
+pnpm -C web check                    # tsc (types)
 pnpm -C web test                     # Vitest
-pnpm -C web test:e2e                 # Playwright (starts `obt serve` with the fake engine, from E06)
+pnpm -C web test:e2e                 # Playwright (starts `obt serve` with the fake engine)
+pnpm -C web gen:api                  # regenerate API types from web/src/lib/api/openapi.json
 pnpm -C web build                    # builds into src/openbooktranslation/server/static
 uv build                             # sdist + wheel with the built UI (see CONTRIBUTING.md#building-the-package)
 uv run python scripts/check_dist.py dist/ && uv run python scripts/wheel_smoke.py dist/
