@@ -65,10 +65,16 @@ def run(command: list[str], env: dict[str, str], timeout: float = 1800) -> str:
 
 
 def installer_command(env: dict[str, str]) -> list[str]:
+    """The installer, told not to open the app: the check starts it itself. An app opened by the
+    installer would race the check's own launcher, which then starts a second app (holding
+    ``obt.exe`` on Windows) as soon as the first one stops for the update."""
     if WINDOWS:
         script = ROOT / "scripts" / "install" / "install.ps1"
         shell = shutil.which("pwsh", path=env.get("PATH")) or "powershell.exe"
-        return [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+        return [
+            *(shell, "-NoProfile", "-ExecutionPolicy", "Bypass"),
+            *("-File", str(script), "-NoLaunch"),
+        ]
     return ["sh", str(ROOT / "scripts" / "install" / "install.sh"), "--no-launch"]
 
 

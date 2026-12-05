@@ -4,6 +4,7 @@ clean for shellcheck (when it is installed here; CI always runs it)."""
 
 from __future__ import annotations
 
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -45,6 +46,27 @@ def test_the_release_runs_the_installer_e2e_before_publishing() -> None:
     assert jobs["installer-e2e"]["uses"] == "./.github/workflows/installer-e2e.yml"
     for job in ("publish-pypi", "publish-testpypi"):
         assert "installer-e2e" in jobs[job]["needs"]
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_the_installer_e2e_never_lets_the_installer_open_the_app(
+    windows: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check starts the app itself; one opened by the installer races it (the v0.1.0 release
+    run failed on Windows: a second app kept obt.exe busy during the update)."""
+    spec = importlib.util.spec_from_file_location(
+        "installer_e2e", ROOT / "scripts" / "installer_e2e.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "WINDOWS", windows)
+
+    command = module.installer_command({"PATH": ""})
+
+    assert command[-1] == ("-NoLaunch" if windows else "--no-launch")
+    assert command[-2].endswith("install.ps1" if windows else "install.sh")
 
 
 def test_the_installer_e2e_workflow() -> None:
