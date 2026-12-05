@@ -1,0 +1,122 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
+import { project } from '@/lib/testing/fixtures'
+import { MockXhr } from '@/lib/testing/mockXhr'
+import { useLibrary } from '@/stores/library'
+import { useUi } from '@/stores/ui'
+
+const epub = () => new File(['PK\u0003\u0004'], 'Three Fables.epub', { type: 'application/epub+zip' })
+
+beforeEach(() => {
+  resetStores()
+  MockXhr.reset()
+  vi.stubGlobal('XMLHttpRequest', MockXhr)
+  vi.spyOn(toast, 'error').mockImplementation(() => 1)
+  vi.stubGlobal('navigator', { ...navigator, language: 'de' })
+  mockApi({
+    'GET /api/projects': [],
+    'GET /api/presets': [
+      { name: 'fast', config: {} },
+      { name: 'quality', config: {} },
+    ],
+    'GET /api/projects/three-fables': project(),
+  })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+async function openSheet(file = epub()) {
+  const app = renderApp('/')
+  await screen.findByText('No books here yet')
+  act(() => useUi.getState().set({ importFile: file }))
+  const dialog = await screen.findByRole('dialog', { name: 'Add a book' })
+  return { ...app, dialog }
+}
+
+describe('Import sheet', () => {
+  it('opens for a book dropped anywhere in the window, but not for an image', async () => {
+    renderApp('/')
+    await screen.findByText('No books here yet')
+    const dropped = (file: File) => {
+      const dataTransfer = { types: ['Files'], files: [file], items: [{ type: file.type }] }
+      fireEvent.dragEnter(window, { dataTransfer })
+      fireEvent.drop(window, { dataTransfer })
+    }
+    dropped(new File(['x'], 'cover.png', { type: 'image/png' }))
+    expect(useUi.getState().importFile).toBeNull()
+    dropped(epub())
+    expect(await screen.findByRole('dialog', { name: 'Add a book' })).toHaveTextContent('Three Fables.epub')
+  })
+
+  it('opens for a file picked with "Add book"', async () => {
+    const { user } = renderApp('/')
+    await screen.findByText('No books here yet')
+    await user.upload(screen.getByLabelText('Book file'), epub())
+    expect(await screen.findByRole('dialog', { name: 'Add a book' })).toBeInTheDocument()
+  })
+
+  it('uploads with progress, adds the book to the library and opens it', async () => {
+    const { dialog, user, router } = await openSheet()
+    // The target defaults to the browser's language; the preset to the quick one.
+    expect(within(dialog).getByRole('combobox', { name: 'Translate into' })).toHaveTextContent('German')
+    expect(within(dialog).getByRole('radio', { name: /Quick/ })).toHaveAttribute('aria-checked', 'true')
+    await user.click(within(dialog).getByRole('radio', { name: /Careful/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Add to library' }))
+
+    const xhr = MockXhr.last
+    const form = xhr.body as FormData
+    expect(form.get('target_language')).toBe('de')
+    expect(form.get('preset')).toBe('quality')
+    expect(form.has('source_language')).toBe(false)
+    act(() => xhr.progress(30, 100))
+    expect(within(dialog).getByRole('progressbar', { name: 'Upload' })).toHaveAttribute('aria-valuenow', '30')
+    expect(within(dialog).getByRole('button', { name: 'Add to library' })).toBeDisabled()
+    act(() => xhr.progress(100, 100))
+    expect(within(dialog).getByText('Reading the book…')).toBeInTheDocument()
+
+    act(() => xhr.respond(201, project()))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/books/three-fables'))
+    expect(useLibrary.getState().books.map((b) => b.slug)).toEqual(['three-fables'])
+    expect(localStorage.getItem('obt.import.targetLanguage')).toBe('de')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a book' })).not.toBeInTheDocument())
+  })
+
+  it('sends the source language when one is chosen', async () => {
+    const { dialog, user } = await openSheet()
+    await user.click(within(dialog).getByRole('combobox', { name: 'Written in' }))
+    const options = await screen.findAllByRole('option')
+    await user.click(options.find((o) => o.textContent === 'Englishen')!)
+    await user.click(within(dialog).getByRole('button', { name: 'Add to library' }))
+    expect((MockXhr.last.body as FormData).get('source_language')).toBe('en')
+  })
+
+  it("shows the server's message and hint in the sheet, and can try again", async () => {
+    const pdf = new File(['%PDF-1.4'], 'Scan.pdf', { type: 'application/pdf' })
+    const { dialog, user } = await openSheet(pdf)
+    await user.click(within(dialog).getByRole('button', { name: 'Add to library' }))
+    act(() =>
+      MockXhr.last.respond(415, {
+        error: { code: 'missing_extra', message: 'PDF import needs the optional pdf extra.', hint: "uv tool install 'openbooktranslation[pdf]'" },
+      }),
+    )
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('PDF import needs the optional pdf extra.')
+    expect(alert).toHaveTextContent("uv tool install 'openbooktranslation[pdf]'")
+    expect(toast.error).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole('button', { name: 'Try again' }))
+    expect(MockXhr.instances).toHaveLength(2)
+  })
+
+  it('warns about a file that does not look like a book', async () => {
+    const { dialog } = await openSheet(new File(['x'], 'notes.odt'))
+    expect(within(dialog).getByText(/does not look like a book file/)).toBeInTheDocument()
+  })
+
+  it('closes with Cancel without uploading', async () => {
+    const { dialog, user } = await openSheet()
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(useUi.getState().importFile).toBeNull()
+    expect(MockXhr.instances).toHaveLength(0)
+  })
+})

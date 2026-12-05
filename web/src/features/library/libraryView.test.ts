@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest'
+import { counts, job, summary } from '@/lib/testing/fixtures'
+import { activeBooks, chaptersLabel, matchesQuery, statusOf, visibleBooks } from './libraryView'
+
+const fresh = summary({ slug: 'fresh', title: 'Zebra Tales', authors: ['Ann Lee'], updated_at: '2026-12-04T08:00:00Z' })
+const running = summary({
+  slug: 'running',
+  title: 'moby dick',
+  authors: ['Herman Melville'],
+  progress: counts({ done: 3, pending: 7 }),
+  latest_job: job({ status: 'running' }),
+  updated_at: '2026-12-04T11:00:00Z',
+})
+const done = summary({
+  slug: 'done',
+  title: 'Anna Karenina',
+  authors: ['Leo Tolstoy'],
+  original_filename: 'karenina.epub',
+  progress: counts({ done: 8, edited: 2, pending: 0 }),
+  latest_job: job({ status: 'completed' }),
+  updated_at: '2026-12-04T10:00:00Z',
+})
+const failed = summary({
+  slug: 'failed',
+  title: 'Dracula',
+  authors: ['Bram Stoker'],
+  progress: counts({ done: 5, failed: 1, pending: 4 }),
+  latest_job: job({ status: 'paused' }),
+  updated_at: '2026-12-04T09:00:00Z',
+})
+const books = [fresh, running, done, failed]
+const slugs = (list: { slug: string }[]) => list.map((b) => b.slug)
+
+describe('library view', () => {
+  it('derives each book status', () => {
+    expect(books.map(statusOf)).toEqual(['new', 'translating', 'done', 'paused'])
+  })
+
+  it('searches titles, authors and file names, word by word, ignoring case', () => {
+    expect(matchesQuery(running, 'MOBY')).toBe(true)
+    expect(matchesQuery(running, 'melville moby')).toBe(true)
+    expect(matchesQuery(running, 'melville tolstoy')).toBe(false)
+    expect(matchesQuery(done, 'karenina.epub')).toBe(true)
+    expect(matchesQuery(done, '  ')).toBe(true)
+  })
+
+  it('filters by status', () => {
+    const view = (filter: 'all' | 'progress' | 'done' | 'new') => slugs(visibleBooks(books, { query: '', filter, sort: 'title' }))
+    expect(view('all')).toEqual(['done', 'failed', 'running', 'fresh'])
+    expect(view('progress')).toEqual(['failed', 'running'])
+    expect(view('done')).toEqual(['done'])
+    expect(view('new')).toEqual(['fresh'])
+  })
+
+  it('sorts by recent change, title or progress', () => {
+    expect(slugs(visibleBooks(books, { query: '', filter: 'all', sort: 'recent' }))).toEqual(['running', 'done', 'failed', 'fresh'])
+    expect(slugs(visibleBooks(books, { query: '', filter: 'all', sort: 'progress' }))).toEqual(['done', 'failed', 'running', 'fresh'])
+  })
+
+  it('does not change the list it is given', () => {
+    const input = [...books]
+    visibleBooks(input, { query: '', filter: 'all', sort: 'title' })
+    expect(input).toEqual(books)
+  })
+
+  it('lists running and paused books as active', () => {
+    expect(slugs(activeBooks(books))).toEqual(['running', 'failed'])
+  })
+
+  it('labels chapters only when the server reports them', () => {
+    expect(chaptersLabel(fresh)).toBeNull()
+    expect(chaptersLabel({ ...fresh, chapters: 1 })).toBe('1 chapter')
+    expect(chaptersLabel({ ...fresh, chapters: 12 })).toBe('12 chapters')
+  })
+})
