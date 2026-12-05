@@ -5,7 +5,7 @@ import { counts, job, jsonResponse, project, summary } from '@/lib/testing/fixtu
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 
 const books = [
-  summary({ slug: 'zebra', title: 'Aesop Tales', authors: ['Ann Lee'], updated_at: '2026-12-04T08:00:00Z' }),
+  summary({ slug: 'zebra', title: 'Aesop Tales', authors: ['Ann Lee'], updated_at: '2026-12-04T08:00:00Z', chapters: 0 }),
   summary({
     slug: 'moby',
     title: 'Moby Dick',
@@ -51,7 +51,7 @@ describe('Library', () => {
     expect(within(moby).getByText('EN → PT-BR')).toBeInTheDocument()
     expect(within(moby).getByText('40%')).toBeInTheDocument()
 
-    // No chapters until the server reports them (E12-4), and a generated cover without cover_url.
+    // No chapter label for a book without chapters, and a generated cover without cover_url.
     const zebra = screen.getByRole('link', { name: 'Aesop Tales, Not started' })
     expect(within(zebra).getByText('EPUB')).toBeInTheDocument()
     expect(within(zebra).getByText('Not started')).toBeInTheDocument()

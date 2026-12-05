@@ -67,8 +67,8 @@ describe('library view', () => {
     expect(slugs(activeBooks(books))).toEqual(['running', 'failed'])
   })
 
-  it('labels chapters only when the server reports them', () => {
-    expect(chaptersLabel(fresh)).toBeNull()
+  it('labels chapters, and says nothing for a book without any', () => {
+    expect(chaptersLabel({ ...fresh, chapters: 0 })).toBeNull()
     expect(chaptersLabel({ ...fresh, chapters: 1 })).toBe('1 chapter')
     expect(chaptersLabel({ ...fresh, chapters: 12 })).toBe('12 chapters')
   })

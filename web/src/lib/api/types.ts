@@ -44,9 +44,5 @@ export type Severity = FindingOut['severity']
 export type CheckFilter = CheckName | 'any'
 export type BookFormat = ProjectSummaryOut['source_format']
 
-/**
- * A book as the library shows it. E12-4 adds `cover_url` and `chapters` to `ProjectSummaryOut`;
- * until the schema has them they are optional here. Once `pnpm gen:api` brings them in, the
- * generated fields win and nothing else has to change.
- */
-export type LibraryBook = ProjectSummaryOut & { cover_url?: string | null; chapters?: number | null }
+/** A book as the library shows it (`GET /api/projects`), with its cover and chapter count (E12-4). */
+export type LibraryBook = ProjectSummaryOut

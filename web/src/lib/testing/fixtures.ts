@@ -19,6 +19,9 @@ export function summary(overrides: Partial<LibraryBook> = {}): LibraryBook {
     updated_at: '2026-12-04T09:00:00Z',
     progress: counts(),
     latest_job: null,
+    cover_url: null,
+    cover: null,
+    chapters: 2,
     ...overrides,
   }
 }
@@ -53,6 +56,11 @@ export function project(overrides: Partial<ProjectOut> = {}): ProjectOut {
     updated_at: '2026-12-04T09:00:00Z',
     progress: counts,
     latest_job: null,
+    cover_url: null,
+    cover: null,
+    chapters: 2,
+    tokens: 1000,
+    tokens_done: 400,
     book_language: 'en',
     engine: { id: 'fake', model: 'm' },
     output_formats: ['epub'],
@@ -63,6 +71,8 @@ export function project(overrides: Partial<ProjectOut> = {}): ProjectOut {
         title: 'One',
         blocks: 5,
         progress: { ...counts, pending: 3, done: 2, total: 5 },
+        tokens: 500,
+        tokens_done: 200,
       },
       {
         idx: 1,
@@ -70,6 +80,8 @@ export function project(overrides: Partial<ProjectOut> = {}): ProjectOut {
         title: 'Two',
         blocks: 5,
         progress: { ...counts, pending: 3, done: 2, total: 5 },
+        tokens: 500,
+        tokens_done: 200,
       },
     ],
     usage: {

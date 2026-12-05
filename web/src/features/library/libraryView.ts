@@ -59,9 +59,9 @@ export function activeBooks(books: readonly LibraryBook[]): LibraryBook[] {
   return books.filter((b) => b.latest_job?.status === 'running' || b.latest_job?.status === 'paused')
 }
 
-/** "12 chapters", or null when the server does not report chapters (before E12-4). */
+/** "12 chapters", or null for a book without chapters. */
 export function chaptersLabel(book: LibraryBook): string | null {
   const n = book.chapters
-  if (typeof n !== 'number') return null
+  if (n <= 0) return null
   return n === 1 ? '1 chapter' : `${n} chapters`
 }

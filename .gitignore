@@ -21,7 +21,6 @@ htmlcov/
 
 # Node / web
 node_modules/
-web/.svelte-kit/
 web/build/
 web/test-results/
 web/playwright-report/
@@ -43,3 +42,6 @@ src/openbooktranslation/server/static/
 .vscode/*
 !.vscode/extensions.json
 .DS_Store
+
+# Claude Code agent worktrees
+.claude/worktrees/
