@@ -14,11 +14,12 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -26,6 +27,7 @@ from openbooktranslation.formats.base import FormatOptions, detect_format, get_f
 from openbooktranslation.pipeline.config import (
     AUTO_LANGUAGE,
     PipelineConfig,
+    apply_pipeline_defaults,
     format_options_for,
     load_config,
     load_preset,
@@ -136,6 +138,7 @@ class ProjectStore:
         source_language: str | None = None,
         format_options: FormatOptions | None = None,
         progress: Callable[[int, int], None] | None = None,
+        defaults: Mapping[str, Any] | None = None,
     ) -> Project:
         """Import ``file`` as a new project.
 
@@ -151,6 +154,9 @@ class ProjectStore:
 
         Formats that are converted at import (PDF → EPUB) store the converted file; the
         conversion runs in the worker thread and reports ``progress(done, total)`` there.
+
+        ``defaults`` (the app's :meth:`~openbooktranslation.settings.Settings.project_defaults`,
+        a partial pipeline config) is applied over the preset.
         """
         paths = await asyncio.to_thread(
             self._create,
@@ -161,6 +167,7 @@ class ProjectStore:
             source_language,
             format_options,
             progress,
+            defaults,
         )
         return Project(paths, Repository(paths.db))
 
@@ -173,6 +180,7 @@ class ProjectStore:
         source_language: str | None,
         format_options: FormatOptions | None,
         progress: Callable[[int, int], None] | None = None,
+        defaults: Mapping[str, Any] | None = None,
     ) -> ProjectPaths:
         # Validate the cheap things before touching the disk.
         config = load_preset(
@@ -180,6 +188,7 @@ class ProjectStore:
             target_language=target_language,
             source_language=source_language or AUTO_LANGUAGE,
         )
+        config = apply_pipeline_defaults(config, defaults or {})
         if not file.is_file():
             raise FileNotFoundError(f"no such book file: {file}")
         handler = get_format(detect_format(file))

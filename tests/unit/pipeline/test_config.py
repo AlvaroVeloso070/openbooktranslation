@@ -14,17 +14,21 @@ from openbooktranslation.pipeline.config import (
     ConfigError,
     EreaderConfig,
     PipelineConfig,
+    PipelineDefaultsError,
     SegmentationConfig,
     UnknownPresetError,
+    apply_pipeline_defaults,
     available_presets,
     format_options_for,
     format_validation_error,
     is_language_tag,
     load_config,
     load_preset,
+    merge_config_data,
     pipeline_json_schema,
     save_config,
     valid_output_formats,
+    validate_pipeline_defaults,
 )
 from openbooktranslation.pipeline.glossary import GlossaryEntry, load_glossary, save_glossary
 
@@ -272,3 +276,67 @@ def test_ereader_section_defaults_and_limits() -> None:
             EreaderConfig(chars_per_page=value)
     with pytest.raises(ValidationError):
         EreaderConfig.model_validate({"page_numbers": "print"})
+
+
+# ---------------------------------------------------------------- app-wide defaults (E12)
+
+
+def test_merge_config_data_merges_mappings_and_replaces_the_rest() -> None:
+    base = {"a": {"b": 1, "c": [1, 2]}, "d": 4}
+    overrides = {"a": {"c": [3], "e": 5}, "f": {"g": 6}}
+
+    assert merge_config_data(base, overrides) == {
+        "a": {"b": 1, "c": [3], "e": 5},
+        "d": 4,
+        "f": {"g": 6},
+    }
+    assert base == {"a": {"b": 1, "c": [1, 2]}, "d": 4}  # not modified
+
+
+def test_valid_pipeline_defaults_are_returned_as_given() -> None:
+    defaults = {"engine": {"effort": "high"}, "stages": {"review": {"enabled": True}}}
+
+    assert validate_pipeline_defaults(defaults) == defaults
+
+
+def test_invalid_pipeline_defaults_list_every_problem_with_its_path() -> None:
+    with pytest.raises(PipelineDefaultsError) as info:
+        validate_pipeline_defaults(
+            {"target_language": "de", "engine": {"id": "fake", "model": "m"}}
+        )
+    assert [path for path, _, _ in info.value.errors] == [
+        "target_language",
+        "engine.id",
+        "engine.model",
+    ]
+
+    with pytest.raises(PipelineDefaultsError) as info:
+        validate_pipeline_defaults(
+            {"stages": {"translate": {"chunk_tokenz": 5, "max_retries": -1}}}
+        )
+    errors = {path: (message, kind) for path, message, kind in info.value.errors}
+    assert errors["stages.translate.chunk_tokenz"][1] == "extra_forbidden"
+    assert "did you mean 'chunk_tokens'" in errors["stages.translate.chunk_tokenz"][0]
+    assert errors["stages.translate.max_retries"][1] == "greater_than_equal"
+    assert "invalid pipeline_defaults" in str(info.value)
+
+
+def test_apply_pipeline_defaults_over_a_preset() -> None:
+    preset = load_preset("fast", target_language="pt-BR")
+
+    config = apply_pipeline_defaults(
+        preset, {"engine": {"id": "fake"}, "output": {"ereader": {"page_numbers": "off"}}}
+    )
+
+    assert config.engine.id == "fake"
+    assert config.engine.effort == preset.engine.effort
+    assert config.output.ereader.page_numbers == "off"
+    assert config.target_language == "pt-BR"
+    assert apply_pipeline_defaults(preset, {}) is preset
+
+
+def test_apply_pipeline_defaults_that_do_not_fit_is_a_config_error() -> None:
+    preset = load_preset("fast", target_language="pt-BR")
+
+    with pytest.raises(ConfigError, match="pipeline_defaults"):
+        apply_pipeline_defaults(preset, {"engine": {"id": "nope"}})

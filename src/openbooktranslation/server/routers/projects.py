@@ -135,23 +135,37 @@ async def list_projects(state: StateDep) -> list[ProjectSummaryOut]:
 async def import_project(
     state: StateDep,
     file: UploadFile,
-    target_language: Annotated[str, Form()],
-    preset: Annotated[str, Form()] = DEFAULT_PRESET,
+    target_language: Annotated[str | None, Form()] = None,
+    preset: Annotated[str | None, Form()] = None,
     source_language: Annotated[str | None, Form()] = None,
     title: Annotated[str | None, Form()] = None,
 ) -> ProjectOut:
     """Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.
 
+    ``target_language`` and ``preset`` default to the settings' ``default_target_language``
+    and ``default_preset`` (then ``fast``); the settings' ``default_engine``,
+    ``default_model`` and ``pipeline_defaults`` are applied over the preset.
+
     PDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are
     converted to EPUB during the request, which can take minutes for a long book.
     """
+    settings = state.settings
     fields: list[FieldError] = []
-    if not is_language_tag(target_language):
+    target_language = target_language or settings.default_target_language
+    if target_language is None:
+        fields.append(
+            FieldError(
+                path="target_language",
+                message="a target language is needed (there is no default_target_language)",
+                type="missing",
+            )
+        )
+    elif not is_language_tag(target_language):
         fields.append(_language_error("target_language", target_language))
     source = None if source_language in (None, "", AUTO_LANGUAGE) else source_language
     if source is not None and not is_language_tag(source):
         fields.append(_language_error("source_language", source))
-    if fields:
+    if fields or target_language is None:
         raise ApiError(422, "validation_error", fields[0].message, fields=fields)
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in BOOK_SUFFIXES:
@@ -163,8 +177,8 @@ async def import_project(
     if BOOK_SUFFIXES[suffix] == "pdf" and not pdf_format.pdf_support_available():
         raise ApiError(415, "missing_extra", PDF_EXTRA_MESSAGE)
 
-    uploads = state.settings.data_dir / "tmp"
-    limit = state.options.max_upload_bytes or state.settings.max_upload_mb * 1024 * 1024
+    uploads = settings.data_dir / "tmp"
+    limit = state.options.max_upload_bytes or settings.max_upload_mb * 1024 * 1024
     folder = await asyncio.to_thread(_make_upload_dir, uploads)
     try:
         path = folder / _safe_filename(file.filename or "", suffix)
@@ -172,9 +186,10 @@ async def import_project(
         project = await state.store.create_project(
             path,
             target_language,
-            preset,
+            preset or settings.default_preset or DEFAULT_PRESET,
             title=title.strip() if title and title.strip() else None,
             source_language=source,
+            defaults=settings.project_defaults(),
         )
     finally:
         await asyncio.to_thread(shutil.rmtree, folder, True)

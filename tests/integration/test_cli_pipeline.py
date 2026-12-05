@@ -110,6 +110,46 @@ def test_translate_uses_the_default_engine_from_settings(data_dir: Path, epub: P
     assert "with fake" in result.stderr
 
 
+def test_translate_applies_the_settings_defaults_to_new_projects_only(
+    data_dir: Path, epub: Path, tmp_path: Path
+) -> None:
+    other = build_epub("minimal-epub3", tmp_path / "in" / "Other.epub")
+    assert obt(data_dir, "translate", str(other), "--to", "fr", "--engine", "fake").exit_code == 0
+    existing = next(p for p in (data_dir / "projects").iterdir()) / "pipeline.yaml"
+    before = existing.read_text("utf-8")
+    (data_dir / "settings.yaml").write_text(
+        "default_engine: fake\n"
+        "default_model: fake-model\n"
+        "default_target_language: de\n"
+        "default_preset: quality\n"
+        "pipeline_defaults:\n"
+        "  stages: {translate: {chunk_tokens: 777}, review: {enabled: false}}\n",
+        encoding="utf-8",
+    )
+
+    result = obt(data_dir, "translate", str(epub))
+
+    assert result.exit_code == 0, result.output
+    assert "into de with fake (fake-model)" in result.stderr
+    config = yaml.safe_load((project_dir(data_dir) / "pipeline.yaml").read_text("utf-8"))
+    assert config["target_language"] == "de"
+    assert config["stages"]["translate"]["chunk_tokens"] == 777
+    assert config["stages"]["review"]["enabled"] is False  # pipeline_defaults over the preset
+    assert config["stages"]["analyze"]["enabled"] is True  # the quality preset
+    assert existing.read_text("utf-8") == before
+    resumed = obt(data_dir, "translate", "--resume", SLUG)
+    assert resumed.exit_code == 0, resumed.output
+
+
+def test_translate_without_to_or_a_default_target_language_is_a_usage_error(
+    data_dir: Path, epub: Path
+) -> None:
+    result = obt(data_dir, "translate", str(epub), "--engine", "fake")
+
+    assert result.exit_code == 2
+    assert "default_target_language" in result.stderr
+
+
 def test_rate_limit_exits_75_and_resume_continues(
     data_dir: Path, epub: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

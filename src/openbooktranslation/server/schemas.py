@@ -14,6 +14,7 @@ from openbooktranslation.pipeline.config import OutputFormat
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.qa import CheckName, Severity
+from openbooktranslation.settings import LogLevel, SettingSource
 from openbooktranslation.storage.repository import (
     BlockRecord,
     FindingRecord,
@@ -64,6 +65,68 @@ class PresetOut(BaseModel):
     name: str
     config: dict[str, Any]
     """The preset's pipeline configuration without the languages (they stay the project's)."""
+
+
+# ---------------------------------------------------------------- settings (E12)
+
+
+class TextSetting(BaseModel):
+    """A read-only setting and where its value came from."""
+
+    value: str
+    source: SettingSource
+    """``flag`` (command line), ``env`` (``OBT_*`` variable), ``file`` (``settings.yaml``) or
+    ``default``."""
+
+
+class NumberSetting(BaseModel):
+    """A read-only numeric setting and where its value came from."""
+
+    value: int
+    source: SettingSource
+
+
+class SettingsOut(BaseModel):
+    """The app's resolved settings. The first group is editable with ``PUT /api/settings``."""
+
+    default_engine: str | None
+    """Engine of new projects (``None``: the preset's)."""
+    default_model: str | None
+    """Model of new projects (``None``: the preset's)."""
+    default_target_language: str | None
+    """Target language used when an import names none."""
+    default_preset: str | None
+    """Preset used when an import names none (``None``: ``fast``)."""
+    max_upload_mb: int
+    log_level: LogLevel
+    pipeline_defaults: dict[str, Any]
+    """A partial pipeline config applied over the preset of new projects (existing projects
+    keep their ``pipeline.yaml``)."""
+    overridden: list[str]
+    """Editable settings whose value comes from a flag or an environment variable, so an edit
+    is saved but has no effect until it is removed there."""
+    data_dir: TextSetting
+    host: TextSetting
+    port: NumberSetting
+    """The configured port (``0``: a free port was picked at start)."""
+    restart_required: bool = False
+    """Whether the last change only takes effect after a restart (none of the editable
+    settings needs one today)."""
+
+
+class SettingsIn(BaseModel):
+    """New values of the editable settings. Keys left out keep their value, ``null`` resets
+    one to its default, and unknown keys are ignored (never written)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    default_engine: str | None = None
+    default_model: str | None = None
+    default_target_language: str | None = None
+    default_preset: str | None = None
+    max_upload_mb: int | None = None
+    log_level: LogLevel | None = None
+    pipeline_defaults: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------- projects

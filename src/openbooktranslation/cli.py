@@ -93,9 +93,9 @@ app.add_typer(projects_app, name="projects")
 class CliState:
     data_dir: Path | None = None
 
-    def settings(self) -> Settings:
+    def settings(self, *, host: str | None = None, port: int | None = None) -> Settings:
         try:
-            return load_settings(self.data_dir)
+            return load_settings(self.data_dir, host=host, port=port)
         except SettingsError as exc:
             typer.echo(f"Error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
@@ -275,12 +275,16 @@ async def _open_for_translate(
 
     try:
         project = await store.create_project(
-            file, to, preset or DEFAULT_PRESET, progress=on_progress if converting else None
+            file,
+            to,
+            preset or settings.default_preset or DEFAULT_PRESET,
+            progress=on_progress if converting else None,
+            defaults=settings.project_defaults(),
         )
     except UnknownPresetError as exc:
         _fail(str(exc), EXIT_USAGE)
     err.print(f"Created project [bold]{project.slug}[/] in {project.paths.root}")
-    return project, engine or settings.default_engine
+    return project, engine
 
 
 async def _follow(
@@ -438,7 +442,11 @@ def translate(
     ] = None,
     to: Annotated[
         str | None,
-        typer.Option("--to", help="Target language (BCP 47, e.g. pt-BR).", show_default=False),
+        typer.Option(
+            "--to",
+            help="Target language (BCP 47, e.g. pt-BR; default: default_target_language).",
+            show_default=False,
+        ),
     ] = None,
     engine: Annotated[
         str | None,
@@ -453,7 +461,11 @@ def translate(
     ] = None,
     preset: Annotated[
         str | None,
-        typer.Option("--preset", help="fast or quality (new projects only).", show_default=False),
+        typer.Option(
+            "--preset",
+            help="fast or quality (new projects only; default: default_preset, else fast).",
+            show_default=False,
+        ),
     ] = None,
     format: Annotated[
         str | None,
@@ -482,13 +494,14 @@ def translate(
     """
     if (file is None) == (resume is None):
         _fail("give either FILE (with --to) or --resume SLUG", EXIT_USAGE)
-    if file is not None:
-        if to is None:
-            _fail("--to LANG is required with FILE", EXIT_USAGE)
-        if not is_language_tag(to):
-            _fail(f"--to: not a language tag: {to!r}", EXIT_USAGE)
     output_format = _output_format(format)
     settings = _state(ctx).settings()
+    if file is not None:
+        to = to or settings.default_target_language
+        if to is None:
+            _fail("--to LANG is required with FILE (or set default_target_language)", EXIT_USAGE)
+        if not is_language_tag(to):
+            _fail(f"--to: not a language tag: {to!r}", EXIT_USAGE)
     configure_logging(settings.log_level, settings.data_dir)
 
     run = _TranslateRun()
@@ -799,11 +812,11 @@ def serve(
     from openbooktranslation.server.serve import serve as run_server
     from openbooktranslation.server.state import ServerOptions
 
-    settings = _state(ctx).settings()
+    settings = _state(ctx).settings(host=host, port=port)
     configure_logging(settings.log_level, settings.data_dir)
     config = ServeConfig(
-        host=host or settings.host,
-        port=settings.port if port is None else port,
+        host=settings.host,
+        port=settings.port,
         open_browser=not no_browser,
         allow_remote=remote,
         options=ServerOptions(engine_override=engine_override, auto_resume=auto_resume),
