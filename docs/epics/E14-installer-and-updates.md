@@ -16,7 +16,7 @@ A reader on Linux, macOS or Windows pastes one line, or downloads one script, an
 
 ## Prerequisites (finish E10 first)
 
-- Add `windows-latest` to the `python` and `package` jobs of `ci.yml` and to the smoke-test matrix of `release.yml`; fix what breaks (likely `engines/subprocess_cli.py::run_cli` process groups, signals in `scripts/wheel_smoke.py`, paths). Update `tests/packaging/test_workflows.py`.
+- **Done:** add `windows-latest` to the `python` and `package` jobs of `ci.yml` and to the smoke-test matrix of `release.yml`; fix what breaks (likely `engines/subprocess_cli.py::run_cli` process groups, signals in `scripts/wheel_smoke.py`, paths). Update `tests/packaging/test_workflows.py`. Done; see the Windows item in [E10's follow-ups](E10-packaging-and-release.md#notes--follow-ups) for what changed and what only a green Windows CI run confirms.
 - Publish `v0.1.0rc1` to TestPyPI, try it on clean machines, then publish `v0.1.0` to PyPI. The installer installs from PyPI.
 
 ## Scope
