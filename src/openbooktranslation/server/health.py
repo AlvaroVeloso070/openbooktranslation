@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from openbooktranslation.engines.base import EngineHealth, HealthStatus
 from openbooktranslation.engines.registry import EngineRegistry
@@ -38,8 +39,12 @@ class HealthCache:
         timeout: float = DEFAULT_TIMEOUT,
         monotonic: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        engine_options: Callable[[str], Mapping[str, Any]] | None = None,
     ) -> None:
+        """``engine_options(engine_id)``: options for building the engine (its ``cli_path``
+        setting), asked at every check."""
         self.registry = registry
+        self.engine_options = engine_options
         self.ttl = ttl
         self.timeout = timeout
         self._monotonic = monotonic
@@ -75,12 +80,15 @@ class HealthCache:
             return result
 
     def invalidate(self, engine_id: str) -> None:
-        """Forget the cached result (the engine's credentials changed)."""
+        """Forget the cached result (the engine's credentials or tool location changed)."""
         self._results.pop(engine_id, None)
 
     async def _probe(self, engine_id: str) -> EngineHealth:
         try:
-            engine = self.registry.create(engine_id)
+            options: Mapping[str, Any] = (
+                {} if self.engine_options is None else self.engine_options(engine_id)
+            )
+            engine = self.registry.create(engine_id, **options)
             return await asyncio.wait_for(engine.health(), self.timeout)
         except TimeoutError:
             return EngineHealth(status=HealthStatus.ERROR, message="health check timed out")

@@ -22,7 +22,7 @@ from fastapi.telemetry import TelemetryConfig
 from openbooktranslation import __version__
 from openbooktranslation.engines.registry import EngineRegistry
 from openbooktranslation.pipeline.events import EventBus
-from openbooktranslation.pipeline.jobs import JobManager, default_engine_factory
+from openbooktranslation.pipeline.jobs import JobManager, settings_engine_factory
 from openbooktranslation.server.errors import ApiError, install_error_handlers
 from openbooktranslation.server.fake_script import override_factory
 from openbooktranslation.server.health import HealthCache
@@ -89,8 +89,17 @@ def create_app(
     """
     opts = options or ServerOptions()
     registry = engine_registry or EngineRegistry()
+
+    # Read at every use: the engines' cli_path can change through PUT /api/settings.
+    def cli_path_for(engine_id: str) -> str | None:
+        return state.settings.cli_path(engine_id)
+
+    def engine_options(engine_id: str) -> dict[str, Any]:
+        cli_path = cli_path_for(engine_id)
+        return {} if cli_path is None else {"cli_path": cli_path}
+
     if job_manager is None:
-        factory = override_factory(opts.engine_override) or default_engine_factory
+        factory = override_factory(opts.engine_override) or settings_engine_factory(cli_path_for)
         job_manager = JobManager(
             EventBus(history_size=EVENT_HISTORY),
             engine_factory=factory,
@@ -102,7 +111,8 @@ def create_app(
         store=ProjectStore(settings.data_dir),
         manager=job_manager,
         registry=registry,
-        health=health_cache or HealthCache(registry, ttl=opts.health_ttl),
+        health=health_cache
+        or HealthCache(registry, ttl=opts.health_ttl, engine_options=engine_options),
         run_id=secrets.token_hex(4),
         sleep=sleep,
     )

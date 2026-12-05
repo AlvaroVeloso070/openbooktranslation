@@ -34,6 +34,7 @@ async def list_engines(state: StateDep) -> list[EngineOut]:
             subscription_based=info.subscription_based,
             setup_hint=info.setup_hint,
             capabilities=info.capabilities,
+            cli_name=info.cli_name,
         )
         for info in state.registry.list()
     ]

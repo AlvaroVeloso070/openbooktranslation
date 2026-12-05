@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import shutil
 from collections.abc import Callable, Mapping, Sequence
@@ -52,6 +51,7 @@ from openbooktranslation.engines.errors import (
     InvalidOutputReason,
     RateLimited,
 )
+from openbooktranslation.engines.locate import LocatedTool, child_env, find_cli
 from openbooktranslation.engines.output import parse_json_output, parse_translation_output
 from openbooktranslation.engines.subprocess_cli import (
     CliNotFound,
@@ -72,9 +72,11 @@ AUTH_HINT = (
     "sign-ins no longer work with the Gemini CLI."
 )
 INSTALL_HINT = (
-    "Install the Gemini CLI (https://geminicli.com, e.g. `npm install -g @google/gemini-cli`) "
-    "and make sure `gemini` is on your PATH. " + AUTH_HINT
+    "Install the Gemini CLI (https://geminicli.com, e.g. `npm install -g @google/gemini-cli`). "
+    "If `gemini` is installed outside your PATH and the standard install folders, set its "
+    "location in Settings → Engines. " + AUTH_HINT
 )
+NOT_FOUND = "The `gemini` command was not found on PATH or in the standard install folders."
 MODEL_HINT = "Pick a Gemini model (e.g. `flash` or `pro`), or set the model to `auto`."
 PROBE_MODEL = "flash-lite"
 PROBE_SYSTEM = "You are a health check. Reply with the single word OK."
@@ -263,6 +265,7 @@ class GeminiCliEngine:
         default_model: str | None = None,
         probe_model: str = PROBE_MODEL,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        cli_path: str | None = None,
         which: Callable[[str], str | None] = shutil.which,
         env: Mapping[str, str] | None = None,
     ) -> None:
@@ -273,18 +276,22 @@ class GeminiCliEngine:
         """``None``: the Gemini CLI's default (``auto``)."""
         self.probe_model = probe_model
         self.timeout = timeout
+        self.cli_path = cli_path
+        """The ``cli_path`` setting: where the user says ``gemini`` is (``None``: look)."""
         self._which = which
         self._env = env
         self._semaphore = asyncio.Semaphore(concurrency)
 
     # ---------------------------------------------------------------- protocol
 
+    def locate(self) -> LocatedTool | None:
+        """Where the ``gemini`` command is (``engines/locate.py``), or ``None``."""
+        return find_cli(GEMINI_CLI, self.cli_path, which=self._which, env=self._env)
+
     async def health(self) -> EngineHealth:
-        if self._which(GEMINI_CLI) is None:
+        if self.locate() is None:
             return EngineHealth(
-                status=HealthStatus.NOT_INSTALLED,
-                message="The `gemini` command was not found on PATH.",
-                hint=INSTALL_HINT,
+                status=HealthStatus.NOT_INSTALLED, message=NOT_FOUND, hint=INSTALL_HINT
             )
         try:
             await self._complete(
@@ -341,16 +348,16 @@ class GeminiCliEngine:
     async def _complete(
         self, *, system: str, user: str, model: str | None, time_limit: float
     ) -> _Completion:
-        executable = self._which(GEMINI_CLI)
-        if executable is None:
-            raise EngineUnavailable("The `gemini` command was not found on PATH. " + INSTALL_HINT)
+        tool = self.locate()
+        if tool is None:
+            raise EngineUnavailable(f"{NOT_FOUND} {INSTALL_HINT}")
         async with self._semaphore:
             with isolated_workdir(prefix="obt-gemini-") as workdir:
-                env = dict(os.environ if self._env is None else self._env)
+                env = child_env(tool.path, env=self._env, which=self._which)
                 env.update(prepare_workdir(workdir, system))
                 try:
                     result = await run_cli(
-                        build_args(executable=executable, model=model),
+                        build_args(executable=tool.path, model=model),
                         stdin=user,
                         timeout=time_limit,
                         cwd=workdir,

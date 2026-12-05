@@ -19,7 +19,11 @@ These come from ``settings.yaml`` only (the settings window of the web UI edits 
 - ``pipeline_defaults``: a partial pipeline config (``quality.*``-like sections such as
   ``stages.review``, ``output.ereader``, ``stages.translate.concurrency``, ``engine.effort``)
   applied over the preset of every new project. Existing projects keep their ``pipeline.yaml``;
-- ``max_upload_mb``: the largest book the web UI accepts (default 200 MB).
+- ``max_upload_mb``: the largest book the web UI accepts (default 200 MB);
+- ``engines``: per-engine settings, today only ``engines.<id>.cli_path``, where the vendor tool of
+  a command-line engine (``claude``, ``codex``, ``gemini``) is when it is not found on ``PATH``
+  or in a standard install folder (``engines/locate.py``, ADR 0012). An absolute path to the
+  executable or to its folder.
 
 ``settings.yaml`` never holds a credential: :func:`save_settings_file` refuses any key or value
 that looks like one (the Anthropic API key lives in the OS keychain, ADR 0010).
@@ -78,6 +82,7 @@ EDITABLE_FIELDS = (
     "max_upload_mb",
     "log_level",
     "pipeline_defaults",
+    "engines",
 )
 """Settings the web UI may change (``PUT /api/settings``); none of them needs a restart."""
 RESTART_FIELDS: frozenset[str] = frozenset()
@@ -169,6 +174,43 @@ def _check_pipeline_defaults(value: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(str(exc)) from None
 
 
+def _check_cli_path(value: str | None) -> str | None:
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    if "\0" in value:
+        raise ValueError("not a valid path")
+    expanded = os.path.expanduser(value)
+    if not os.path.isabs(expanded):
+        raise ValueError(f"must be an absolute path (got {value!r})")
+    return expanded
+
+
+class EngineSettings(BaseModel):
+    """Settings of one engine (``engines.<id>`` in ``settings.yaml``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cli_path: str | None = Field(default=None, max_length=4096)
+    """Where the engine's vendor tool is: an absolute path to the executable or its folder.
+    ``None``: look on ``PATH`` and in the standard install folders."""
+
+    _cli_path = field_validator("cli_path")(_check_cli_path)
+
+
+def _check_engines(value: dict[str, EngineSettings]) -> dict[str, EngineSettings]:
+    for engine_id in value:
+        try:
+            info = get_engine_info(engine_id)
+        except UnknownEngineError as exc:
+            raise ValueError(str(exc)) from None
+        if info.cli_name is None:
+            raise ValueError(f"{engine_id!r} runs no command-line tool, so it has no settings here")
+    return {engine_id: entry for engine_id, entry in value.items() if entry.cli_path is not None}
+
+
 class FileSettings(BaseModel):
     """The optional ``settings.yaml`` file. Unknown keys are rejected."""
 
@@ -189,8 +231,11 @@ class FileSettings(BaseModel):
     """The largest book file the web UI accepts, in MB."""
     pipeline_defaults: dict[str, Any] = Field(default_factory=dict[str, Any])
     """A partial pipeline config applied over the preset of every new project."""
+    engines: dict[str, EngineSettings] = Field(default_factory=dict[str, EngineSettings])
+    """Per-engine settings, by engine id (only command-line engines have any)."""
 
     _engine = field_validator("default_engine")(_check_engine)
+    _engines = field_validator("engines")(_check_engines)
     _language = field_validator("default_target_language")(_check_language)
     _preset = field_validator("default_preset")(_check_preset)
     _defaults = field_validator("pipeline_defaults")(_check_pipeline_defaults)
@@ -211,6 +256,7 @@ class Settings(BaseModel):
     default_preset: str | None = None
     max_upload_mb: int = Field(default=DEFAULT_MAX_UPLOAD_MB, ge=1)
     pipeline_defaults: dict[str, Any] = Field(default_factory=dict[str, Any])
+    engines: dict[str, EngineSettings] = Field(default_factory=dict[str, EngineSettings])
     sources: dict[str, SettingSource] = Field(default_factory=dict[str, SettingSource])
     """Where each value came from; fields missing here have their built-in default."""
 
@@ -224,6 +270,11 @@ class Settings(BaseModel):
 
     def source(self, name: str) -> SettingSource:
         return self.sources.get(name, "default")
+
+    def cli_path(self, engine_id: str) -> str | None:
+        """The ``cli_path`` set for ``engine_id`` (``None``: the tool is looked for)."""
+        entry = self.engines.get(engine_id)
+        return None if entry is None else entry.cli_path
 
     def project_defaults(self) -> dict[str, Any]:
         """What new projects get over their preset: ``pipeline_defaults`` plus the default
@@ -282,8 +333,9 @@ def save_settings_file(path: Path, settings: FileSettings) -> None:
     """Write ``settings.yaml`` atomically (temporary file + rename), with only the values that
     are set. Raises :class:`SettingsError` if anything in it looks like a credential."""
     data = settings.model_dump(mode="json", exclude_none=True)
-    if not data.get("pipeline_defaults"):
-        data.pop("pipeline_defaults", None)
+    for name in ("pipeline_defaults", "engines"):
+        if not data.get(name):
+            data.pop(name, None)
     offending = credential_paths(data)
     if offending:
         raise SettingsError(

@@ -35,7 +35,8 @@ from openbooktranslation.engines.credentials import (
     KeychainUnavailable,
 )
 from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
-from openbooktranslation.engines.registry import create_engine, list_engines
+from openbooktranslation.engines.locate import find_cli
+from openbooktranslation.engines.registry import EngineInfo, create_engine, list_engines
 from openbooktranslation.formats.base import detect_format
 from openbooktranslation.formats.errors import BookError
 from openbooktranslation.formats.pdf import require_pdf_support
@@ -50,7 +51,11 @@ from openbooktranslation.pipeline.config import (
     valid_output_formats,
 )
 from openbooktranslation.pipeline.events import Event, EventBus, Subscription
-from openbooktranslation.pipeline.jobs import JobAlreadyRunning, JobManager
+from openbooktranslation.pipeline.jobs import (
+    JobAlreadyRunning,
+    JobManager,
+    settings_engine_factory,
+)
 from openbooktranslation.pipeline.stages.analyze import AnalysisOutcome
 from openbooktranslation.pipeline.stages.rebuild import (
     CoverError,
@@ -71,8 +76,6 @@ from openbooktranslation.storage.repository import (
     JobRecord,
     JobStatus,
 )
-
-CLAUDE_CLI = "claude"
 
 EXIT_FAILURE = 1
 EXIT_USAGE = 2
@@ -183,9 +186,10 @@ def version() -> None:
     typer.echo(f"obt {__version__}")
 
 
-async def _check_engine(engine_id: str) -> EngineHealth:
+async def _check_engine(engine_id: str, cli_path: str | None = None) -> EngineHealth:
     try:
-        engine = create_engine(engine_id)
+        options: dict[str, Any] = {} if cli_path is None else {"cli_path": cli_path}
+        engine = create_engine(engine_id, **options)
         return await asyncio.wait_for(engine.health(), HEALTH_TIMEOUT_SECONDS)
     except TimeoutError:
         return EngineHealth(status=HealthStatus.ERROR, message="health check timed out")
@@ -193,8 +197,30 @@ async def _check_engine(engine_id: str) -> EngineHealth:
         return EngineHealth(status=HealthStatus.ERROR, message=f"{type(exc).__name__}: {exc}")
 
 
-async def _check_engines(engine_ids: list[str]) -> list[EngineHealth]:
-    return [await _check_engine(engine_id) for engine_id in engine_ids]
+async def _check_engines(engine_ids: list[str], settings: Settings) -> list[EngineHealth]:
+    return [
+        await _check_engine(engine_id, settings.cli_path(engine_id)) for engine_id in engine_ids
+    ]
+
+
+def _tool_lines(infos: list[EngineInfo], settings: Settings) -> list[str]:
+    """Where each command-line engine's tool was found (ADR 0012), and from where."""
+    lines: list[str] = []
+    for info in infos:
+        if info.cli_name is None:
+            continue
+        override = settings.cli_path(info.id)
+        tool = find_cli(info.cli_name, override, which=shutil.which)
+        if tool is not None:
+            lines.append(f"{info.cli_name} CLI: found at {tool.path} ({tool.source_label})")
+        else:
+            lines.append(
+                f"{info.cli_name} CLI: not found on PATH or in the standard install folders "
+                f"(needed for the {info.id} engine)"
+            )
+        if override is not None and (tool is None or tool.source != "settings"):
+            lines.append(f"  the configured path {override} is not an executable file or folder")
+    return lines
 
 
 @app.command()
@@ -211,25 +237,23 @@ def doctor(
     `codex login status`; ollama lists the installed models.
     """
     settings = _state(ctx).settings()
-    claude_path = shutil.which(CLAUDE_CLI)
-
-    typer.echo(f"obt {__version__}")
-    typer.echo(f"Python: {platform.python_version()} ({sys.executable})")
-    exists = "exists" if settings.data_dir.is_dir() else "will be created on first use"
-    typer.echo(f"Data dir: {settings.data_dir} ({exists})")
-    if claude_path is not None:
-        typer.echo(f"claude CLI: found at {claude_path}")
-    else:
-        typer.echo("claude CLI: not found on PATH (needed for the claude-subscription engine)")
-
     infos = list_engines()
     if engine is not None:
         infos = [info for info in infos if info.id == engine]
         if not infos:
             known = ", ".join(info.id for info in list_engines())
             _fail(f"unknown engine {engine!r}; known engines: {known}", EXIT_USAGE)
+
+    typer.echo(f"obt {__version__}")
+    typer.echo(f"Python: {platform.python_version()} ({sys.executable})")
+    exists = "exists" if settings.data_dir.is_dir() else "will be created on first use"
+    typer.echo(f"Data dir: {settings.data_dir} ({exists})")
+    for line in _tool_lines(infos, settings):
+        typer.echo(line)
+
     typer.echo("Engines:")
-    for info, health in zip(infos, asyncio.run(_check_engines([i.id for i in infos])), strict=True):
+    healths = asyncio.run(_check_engines([i.id for i in infos], settings))
+    for info, health in zip(infos, healths, strict=True):
         line = f"  {info.id} ({info.display_name}): {health.status.value}"
         if health.message:
             line += f": {health.message}"
@@ -457,7 +481,7 @@ async def _translate(
         _fail(f"--format {output_format} is not valid for a {info.source_format} book ({valid})")
 
     bus = EventBus()
-    manager = JobManager(bus)
+    manager = JobManager(bus, engine_factory=settings_engine_factory(settings.cli_path))
     with bus.subscribe(project=project.slug) as subscription:
         job = await manager.resume(project)
         err.print(
@@ -733,7 +757,8 @@ def analyze(
 
     async def run() -> tuple[Project, AnalysisOutcome]:
         project = await ProjectStore(settings.data_dir).open_project(slug)
-        return project, await JobManager(EventBus()).analyze(project)
+        manager = JobManager(EventBus(), engine_factory=settings_engine_factory(settings.cli_path))
+        return project, await manager.analyze(project)
 
     project, outcome = _run_engine_task(run())
     typer.echo(
@@ -763,7 +788,8 @@ def qa(
 
     async def run() -> tuple[QASummary, FindingSummary, list[FindingRecord]]:
         project = await ProjectStore(settings.data_dir).open_project(slug)
-        summary = await JobManager(EventBus()).run_qa(project)
+        manager = JobManager(EventBus(), engine_factory=settings_engine_factory(settings.cli_path))
+        summary = await manager.run_qa(project)
         findings, _total = await project.repo.findings(limit=limit)
         return summary, await project.repo.finding_summary(), findings
 

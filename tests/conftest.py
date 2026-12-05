@@ -36,7 +36,7 @@ import keyring.core  # noqa: E402
 import pytest  # noqa: E402
 from hypothesis import settings as hypothesis_settings  # noqa: E402
 
-from openbooktranslation.engines import credentials  # noqa: E402
+from openbooktranslation.engines import credentials, locate  # noqa: E402
 from openbooktranslation.logging import shutdown_logging  # noqa: E402
 from tests.helpers.keychain import MEMORY_BACKEND_NAME, MemoryKeyring  # noqa: E402
 
@@ -111,6 +111,20 @@ def _isolated_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         monkeypatch.delenv(name, raising=False)
     yield
     shutdown_logging()
+
+
+@pytest.fixture(autouse=True)
+def _no_standard_tool_locations(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tool lookup (``engines/locate.py``) must not find the developer's own ``claude``,
+    ``codex`` or ``gemini`` outside ``PATH``: the standard locations point into an empty tree.
+    Tests of those locations inject their own ``home``/``root``/``env``."""
+    empty = tmp_path_factory.getbasetemp() / "no-standard-tools"
+    monkeypatch.setattr(locate, "default_home", lambda: empty / "home")
+    monkeypatch.setattr(locate, "default_root", lambda: empty / "root")
+    for name in locate.LOOKUP_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
 
 
 def _no_real_keychain(*_args: object, **_kwargs: object) -> object:

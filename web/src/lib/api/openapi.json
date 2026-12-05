@@ -4339,6 +4339,17 @@
           },
           "capabilities": {
             "$ref": "#/components/schemas/EngineCapabilities"
+          },
+          "cli_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli Name"
           }
         },
         "type": "object",
@@ -4368,6 +4379,42 @@
           "model"
         ],
         "title": "EngineRef"
+      },
+      "EngineSettingsIn": {
+        "properties": {
+          "cli_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli Path"
+          }
+        },
+        "type": "object",
+        "title": "EngineSettingsIn",
+        "description": "New settings of one command-line engine."
+      },
+      "EngineSettingsOut": {
+        "properties": {
+          "cli_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli Path"
+          }
+        },
+        "type": "object",
+        "title": "EngineSettingsOut",
+        "description": "Settings of one command-line engine."
       },
       "EreaderConfig": {
         "properties": {
@@ -6000,6 +6047,27 @@
               }
             ],
             "title": "Pipeline Defaults"
+          },
+          "engines": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EngineSettingsIn"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engines"
           }
         },
         "type": "object",
@@ -6071,6 +6139,13 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Pipeline Defaults"
+          },
+          "engines": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EngineSettingsOut"
+            },
+            "type": "object",
+            "title": "Engines"
           },
           "overridden": {
             "items": {

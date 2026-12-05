@@ -151,16 +151,32 @@ class RecoveryReport:
     """Jobs moved from ``running`` to ``interrupted``."""
 
 
-def default_engine_factory(config: PipelineConfig) -> Engine:
+def default_engine_factory(config: PipelineConfig, *, cli_path: str | None = None) -> Engine:
     """Build the configured engine with :func:`create_engine`.
 
     The ``fake`` engine runs in ``prefix`` mode (``"[<target>] "``), so that demos and the
-    end-to-end tests produce visibly "translated" output.
+    end-to-end tests produce visibly "translated" output. ``cli_path`` (the engine's
+    ``engines.<id>.cli_path`` setting) is passed to command-line engines.
     """
     options: dict[str, Any] = {"concurrency": config.engine.concurrency}
     if config.engine.id == "fake":
         options.update(mode="prefix", prefix=f"[{config.target_language}] ")
+    if cli_path is not None:
+        options["cli_path"] = cli_path
     return create_engine(config.engine.id, **options)
+
+
+def settings_engine_factory(cli_path_for: Callable[[str], str | None]) -> EngineFactory:
+    """:func:`default_engine_factory` with each engine's ``cli_path`` from the settings.
+
+    ``cli_path_for(engine_id)`` is asked every time an engine is built, so a path changed in
+    the settings applies to the next job.
+    """
+
+    def factory(config: PipelineConfig) -> Engine:
+        return default_engine_factory(config, cli_path=cli_path_for(config.engine.id))
+
+    return factory
 
 
 def _utcnow() -> datetime:
