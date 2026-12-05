@@ -249,6 +249,9 @@ class EpubInspection:
     cover_page: str | None = None
     """Archive path of the book's own cover page: a page that shows only the cover image
     (``None`` when there is none). Found even when the image cannot be used as ``cover``."""
+    cover_image: str | None = None
+    """Archive path of the book's own cover image (``None``: no cover found). Found even when
+    the image cannot be used as ``cover``, such as an SVG cover (the PDF export shows it)."""
 
 
 def inspect_epub(source: Path) -> EpubInspection:
@@ -505,6 +508,7 @@ class _Optimizer:
             cover=cover,
             linear=self._linear(),
             cover_page=found.page if found is not None else None,
+            cover_image=found.path if found is not None else None,
         )
 
     def _load_documents(self) -> None:

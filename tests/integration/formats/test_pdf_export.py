@@ -39,6 +39,12 @@ HEADINGS = {
         "III. The Boy Who Cried Wolf",
     ],
 }
+COVERS = {  # public-domain-short's cover is an SVG image: Typst draws it
+    "minimal-epub3": "none",
+    "minimal-epub2-ncx": "none",
+    "inline-heavy": "none",
+    "public-domain-short": "found",
+}
 BODY = {
     "minimal-epub3": "Chapter One",
     "minimal-epub2-ncx": "The First Chapter",
@@ -98,7 +104,9 @@ def test_fixture_books_become_pdfs(tmp_path: Path, tree: str) -> None:
     assert reader.metadata.author == "Esopo, Outro Autor"
     assert outline(reader) == HEADINGS[tree]
     assert BODY[tree] in text(reader)
-    assert report.cover == "none"
+    assert report.cover == COVERS[tree]
+    mathml = ["EPUB/text/chapter.xhtml: MathML formulas are not supported and were left out"]
+    assert report.warnings == (mathml if tree == "inline-heavy" else [])
 
 
 def test_the_first_page_is_the_title_page_without_a_cover(tmp_path: Path) -> None:
@@ -108,6 +116,39 @@ def test_the_first_page_is_the_title_page_without_a_cover(tmp_path: Path) -> Non
 
     assert text(reader, 0) == "Três Fábulas de Esopo Esopo, Outro Autor"
     assert not reader.pages[0].images
+
+
+def test_the_books_svg_cover_is_the_first_page(tmp_path: Path) -> None:
+    epub = build_epub("public-domain-short", tmp_path / "in.epub")
+
+    reader, report = render(epub, tmp_path / "book.pdf")
+
+    assert report.cover == "found"
+    assert text(reader, 0).strip() == ""  # the cover, drawn as vector graphics
+    assert reader.pages[0].get_contents() is not None
+    assert text(reader, 1) == "Três Fábulas de Esopo Esopo, Outro Autor"
+
+
+def test_svg_links_outside_the_book_do_not_break_the_pdf(tmp_path: Path) -> None:
+    """Typst fails the whole PDF on a link it cannot follow; the links are removed first."""
+    (tmp_path / "secret.png").write_bytes(png((10, 10)))
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"'
+        ' width="60" height="80"><rect width="60" height="80" fill="#336"/>'
+        '<image xlink:href="../../secret.png" width="10" height="10"/>'
+        f'<image href="{tmp_path / "secret.png"}" width="10" height="10"/>'
+        '<image href="https://example.com/a.png" width="10" height="10"/></svg>'
+    )
+    epub = build_epub("public-domain-short", tmp_path / "in.epub", {"OEBPS/cover.svg": svg})
+
+    reader, report = render(epub, tmp_path / "book.pdf")
+
+    assert report.cover == "found"
+    assert report.warnings == [
+        "the image OEBPS/cover.svg: 3 link(s) to other files were removed from the SVG image"
+    ]
+    assert not reader.pages[0].images  # nothing was read from outside the book
+    assert "Slow and steady wins the race." in text(reader)
 
 
 def test_a_chosen_cover_is_the_first_page(tmp_path: Path) -> None:
@@ -135,7 +176,9 @@ def test_page_size_and_table_of_contents(tmp_path: Path) -> None:
     assert (round(float(box.width)), round(float(box.height))) == (595, 842)
     box = letter.pages[0].mediabox
     assert (round(float(box.width)), round(float(box.height))) == (612, 792)
-    assert "I. The Fox and the Grapes" in text(a4, 1)  # the table of contents
+    # the SVG cover, the title page, then the table of contents
+    assert text(a4, 1) == "Três Fábulas de Esopo Esopo, Outro Autor"
+    assert "I. The Fox and the Grapes" in text(a4, 2)
     assert len(letter.pages) == len(a4.pages) - 1
 
 

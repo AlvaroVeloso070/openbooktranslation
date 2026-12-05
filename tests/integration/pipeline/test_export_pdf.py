@@ -111,6 +111,14 @@ async def pdf_book(store: ProjectStore, tmp_path: Path, mp: pytest.MonkeyPatch) 
     )
 
 
+COVERS = {  # Fables' cover is SVG (the EPUB export finds it too); the others have none
+    "epub3": "found",
+    "epub2": "none",
+    "md": "none",
+    "txt": "none",
+    "docx": "none",
+    "pdf": "none",
+}
 SOURCES: dict[str, ProjectFactory] = {
     "epub3": epub3,
     "epub2": epub2,
@@ -152,7 +160,9 @@ async def test_every_source_format_exports_as_pdf(
     assert counts(report) == counts(reference)
     assert report.untranslated == 1
     assert report.pages is None
-    assert report.cover in ("found", "none")
+    assert report.cover == COVERS[source]
+    if source == "epub3":
+        assert reference.cover == report.cover
     reader = read_pdf(report.path)
     assert reader.metadata is not None
     assert reader.metadata.title == metadata.title == info.title
@@ -177,7 +187,8 @@ async def test_a_translated_title_names_and_titles_the_pdf(epub_project: Project
     assert reader.metadata is not None
     assert reader.metadata.title == "Três Fábulas de Esopo"
     assert reader.metadata.author == "Esopo, Outro"
-    assert "Três Fábulas de Esopo" in reader.pages[0].extract_text()
+    assert reader.pages[0].extract_text() == ""  # the book's SVG cover
+    assert "Três Fábulas de Esopo" in reader.pages[1].extract_text()
 
 
 # ---------------------------------------------------------------- cover
@@ -237,7 +248,8 @@ async def test_page_size_and_contents_come_from_pipeline_yaml(epub_project: Proj
     assert report.format == "pdf"
     with_contents = read_pdf(report.path)
     assert round(float(with_contents.pages[0].mediabox.width)) == 595  # A4: 210 mm
-    assert "I. The Fox and the Grapes" in with_contents.pages[1].extract_text()
+    # the contents come after the cover and the title page
+    assert "I. The Fox and the Grapes" in with_contents.pages[2].extract_text()
 
     configure_pdf(epub_project, page_size="a4", toc=False)
     without = read_pdf((await export(epub_project)).path)
