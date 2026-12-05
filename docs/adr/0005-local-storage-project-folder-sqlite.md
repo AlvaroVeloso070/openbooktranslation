@@ -1,6 +1,6 @@
 # ADR 0005: One folder plus one SQLite database per project
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [0014](0014-translated-title-and-export-file-names.md) (exports in `output/` are named after the translated title and authors)
 - **Date:** 2026-12-04
 
 ## Context

@@ -2,13 +2,16 @@
 
 :func:`epub_to_typst` reads a (translated) EPUB and writes the Typst source of the PDF plus
 the images it shows. Images are checked with Pillow and copied under neutral names
-(``img-0001.png``): paths from the book never reach Typst.
+(``img-0001.png``): paths from the book never reach Typst. SVG images are kept as SVG
+(Typst draws them), without their links to other files: Typst would read those relative to
+the compilation root, and fails the whole PDF on a link it cannot follow.
 """
 
 from __future__ import annotations
 
 import io
 import logging
+import re
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -21,7 +24,12 @@ from PIL import Image, UnidentifiedImageError
 
 from openbooktranslation.formats.epub.cover import MAX_PIXELS
 from openbooktranslation.formats.epub.ereader import CoverStatus, inspect_epub
-from openbooktranslation.formats.epub.reader import open_archive, open_package, resolve_href
+from openbooktranslation.formats.epub.reader import (
+    EpubPackage,
+    open_archive,
+    open_package,
+    resolve_href,
+)
 from openbooktranslation.formats.errors import UnsafeBookError
 from openbooktranslation.formats.pdf_export.typst_markup import (
     Converter,
@@ -37,6 +45,8 @@ logger = logging.getLogger(__name__)
 PageSize = Literal["a5", "a4", "us-letter", "6x9in"]
 
 MAX_IMAGE_SIDE = 3000
+MAX_SVG_BYTES = 10_000_000
+"""Larger SVG images are left out (bytes)."""
 """Longer images are scaled down (pixels): a PDF page does not need more."""
 JPEG_QUALITY = 90
 FONTS = ("Libertinus Serif", "New Computer Modern")
@@ -44,6 +54,8 @@ FONTS = ("Libertinus Serif", "New Computer Modern")
 MM_TO_PT = 72 / 25.4
 _SVG_UNITS = {"": 1.0, "px": 1.0, "pt": 4 / 3, "pc": 16.0, "in": 96.0, "cm": 96 / 2.54}
 _SVG_UNITS["mm"] = _SVG_UNITS["cm"] / 10
+_XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+_EMBEDDED_BITMAP = re.compile(r"data:image/(png|jpeg|jpg|gif|webp)[;,]", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -168,24 +180,61 @@ def _svg_size(root: Element) -> tuple[int | None, int | None]:
     return round(width), round(height)
 
 
-def prepare_image(data: bytes) -> tuple[bytes, str, int | None, int | None]:
+def confine_svg(root: Element) -> int:
+    """Remove the links of an SVG to other files; returns how many were removed.
+
+    A ``href`` (or ``xlink:href``) may point into the SVG itself (``#id``) or embed a bitmap
+    (``data:image/png;…``); any other value (a file, a URL, an embedded SVG, which Typst
+    does not draw) is removed.
+    """
+    removed = 0
+    for node in root.iter():
+        if not isinstance(node.tag, str):
+            continue
+        for name in ("href", _XLINK_HREF):
+            value = (node.get(name) or "").strip()
+            if name not in node.attrib or value.startswith("#") or _EMBEDDED_BITMAP.match(value):
+                continue
+            del node.attrib[name]
+            removed += 1
+    return removed
+
+
+def _prepare_svg(data: bytes, notes: list[str]) -> tuple[bytes, str, int | None, int | None]:
+    if len(data) > MAX_SVG_BYTES:
+        raise _ImageError(f"the SVG image is too large ({len(data)} bytes)")
+    try:
+        root = parse_xml(data)
+    except etree.XMLSyntaxError as exc:
+        raise _ImageError(f"not a valid SVG image ({exc})") from exc
+    if local_name(root) != "svg":
+        raise _ImageError("not an image")
+    tree = root.getroottree()
+    dtd = tree.docinfo.internalDTD
+    if dtd is not None and any(entity.system_url for entity in dtd.iterentities()):
+        raise _ImageError("the SVG image includes other files (external entities)")
+    removed = confine_svg(root)
+    if removed:
+        notes.append(f"{removed} link(s) to other files were removed from the SVG image")
+        data = etree.tostring(tree, xml_declaration=True, encoding="utf-8")
+    width, height = _svg_size(root)
+    return data, ".svg", width, height
+
+
+def prepare_image(
+    data: bytes, notes: list[str] | None = None
+) -> tuple[bytes, str, int | None, int | None]:
     """Check an image and make it one Typst reads well.
 
     Returns the bytes, their extension and the natural size in pixels. PNG, JPEG, GIF and
-    SVG are kept as they are; other formats (WebP, TIFF, BMP…) become PNG; images with a
-    side over :data:`MAX_IMAGE_SIDE` are scaled down. Raises :class:`ValueError` for data
-    that is not a usable image.
+    SVG are kept as they are (an SVG loses its links to other files, see
+    :func:`confine_svg`); other formats (WebP, TIFF, BMP…) become PNG; images with a side
+    over :data:`MAX_IMAGE_SIDE` are scaled down. What was changed is appended to ``notes``.
+    Raises :class:`ValueError` for data that is not a usable image.
     """
     head = data[:2048].lstrip(b"\xef\xbb\xbf \t\r\n")
     if head.startswith(b"<"):
-        try:
-            root = parse_xml(data)
-        except etree.XMLSyntaxError as exc:
-            raise _ImageError(f"not a valid SVG image ({exc})") from exc
-        if local_name(root) != "svg":
-            raise _ImageError("not an image")
-        width, height = _svg_size(root)
-        return data, ".svg", width, height
+        return _prepare_svg(data, notes if notes is not None else [])
     try:
         image = Image.open(io.BytesIO(data))
         if image.width * image.height > MAX_PIXELS:
@@ -227,11 +276,13 @@ class ImageStore:
 
     def add(self, data: bytes, label: str) -> ImageRef | None:
         """Store ``data``; ``None`` (with a warning naming ``label``) if it is not an image."""
+        notes: list[str] = []
         try:
-            stored, extension, width, height = prepare_image(data)
+            stored, extension, width, height = prepare_image(data, notes)
         except ValueError as exc:
             self.warnings.append(f"{label} was left out: {exc}")
             return None
+        self.warnings.extend(f"{label}: {note}" for note in notes)
         self._count += 1
         name = f"img-{self._count:04d}{extension}"
         self.assets_dir.mkdir(parents=True, exist_ok=True)
@@ -248,13 +299,25 @@ class ImageStore:
         except UnsafeBookError:
             self.warnings.append(f"{document}: the image {src!r} is not in the book; left out")
             return None
+        if path not in self._cache and path not in self.names:
+            self.warnings.append(f"{document}: the image {path} is missing; left out")
+            self._cache[path] = None
+        return self.load(path)
+
+    def load(self, path: str) -> ImageRef | None:
+        """The image at archive path ``path`` (which must exist), stored once."""
         if path not in self._cache:
-            if path in self.names:
-                self._cache[path] = self.add(self.archive.read(path), f"the image {path}")
-            else:
-                self.warnings.append(f"{document}: the image {path} is missing; left out")
-                self._cache[path] = None
+            self._cache[path] = self.add(self.archive.read(path), f"the image {path}")
         return self._cache[path]
+
+
+def _svg_cover(package: EpubPackage, path: str | None) -> str | None:
+    """``path`` if it is an SVG image of the book (by its manifest media type or name)."""
+    if path is None or path not in package.names:
+        return None
+    media_types = {item.media_type for item in package.manifest.values() if item.path == path}
+    svg = "image/svg+xml" in media_types or path.lower().endswith(".svg")
+    return path if svg else None
 
 
 def _body(root: Element) -> Element | None:
@@ -290,6 +353,10 @@ def epub_to_typst(
             report.cover = "custom" if cover_image is not None else "none"
         if cover_image is None and inspection.cover is not None:
             cover_image = store.add(inspection.cover.data, "the book's cover")
+            report.cover = "found" if cover_image is not None else "none"
+        elif cover_image is None and (svg := _svg_cover(package, inspection.cover_image)):
+            # e-readers cannot show an SVG cover (``inspection.cover`` is None); Typst can
+            cover_image = store.load(svg)
             report.cover = "found" if cover_image is not None else "none"
         skipped = {package.nav_path, package.ncx_path}
         if cover_image is not None:

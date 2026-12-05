@@ -200,6 +200,73 @@ def test_broken_svg_is_rejected() -> None:
         prepare_image(b"<html/>")
 
 
+SVG_OPEN = (
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"'
+    ' width="40" height="30">'
+)
+
+
+def test_svg_links_to_other_files_are_removed() -> None:
+    kept = [
+        '<use href="#dot"/>',
+        '<use xlink:href=" #dot"/>',
+        '<image href="data:image/png;base64,AAAA"/>',
+        '<image xlink:href="DATA:image/JPEG,xyz"/>',
+    ]
+    removed = [
+        '<image href="../../outside.png"/>',
+        '<image xlink:href="img-0002.png"/>',  # another asset in the compilation root
+        '<image href="/etc/passwd"/>',
+        '<image href="file:///etc/passwd"/>',
+        '<feImage href="https://example.com/a.png"/>',
+        '<image href="data:image/svg+xml;base64,AAAA"/>',  # Typst does not draw nested SVG
+        '<use href="other.svg#dot"/>',
+        '<a href=""/>',
+    ]
+    svg = f"{SVG_OPEN}<!-- note --><g id='dot'/>{''.join(kept + removed)}</svg>".encode()
+    notes: list[str] = []
+
+    data, extension, width, height = prepare_image(svg, notes)
+
+    assert (extension, width, height) == (".svg", 40, 30)
+    assert notes == ["8 link(s) to other files were removed from the SVG image"]
+    assert data.startswith(b"<?xml version='1.0' encoding='utf-8'?>")
+    text = data.decode()
+    for href in ('"#dot"', '" #dot"', "data:image/png;base64,AAAA", "DATA:image/JPEG,xyz"):
+        assert href in text
+    for href in ("outside.png", "img-0002", "passwd", "example.com", "svg+xml", "other.svg"):
+        assert href not in text
+    assert text.count("<image") == 7  # the elements stay, without their links
+
+
+def test_an_svg_without_links_is_kept_byte_for_byte() -> None:
+    svg = (BOOKS / FABLES / "OEBPS/cover.svg").read_bytes()
+    notes: list[str] = []
+
+    assert prepare_image(svg, notes) == (svg, ".svg", 60, 80)
+    assert notes == []
+
+
+def test_svg_with_external_entities_or_too_large_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entity = (
+        b'<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]>'
+        b'<svg xmlns="http://www.w3.org/2000/svg"><text>&x;</text></svg>'
+    )
+    internal = (
+        b'<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY ns "http://www.w3.org/2000/svg">]>'
+        b'<svg xmlns="&ns;" width="2" height="2"/>'
+    )
+    with pytest.raises(ValueError, match="external entities"):
+        prepare_image(entity)
+    assert prepare_image(internal) == (internal, ".svg", 2, 2)  # Typst reads internal ones
+
+    monkeypatch.setattr(document, "MAX_SVG_BYTES", len(internal) - 1)
+    with pytest.raises(ValueError, match=f"too large \\({len(internal)} bytes\\)"):
+        prepare_image(internal)
+
+
 def test_image_store(tmp_path: Path) -> None:
     epub = tmp_path / "b.epub"
     with zipfile.ZipFile(epub, "w") as archive:
@@ -314,6 +381,69 @@ def test_a_chosen_cover_wins_and_a_bad_one_falls_back(tmp_path: Path) -> None:
     assert fallback.cover == "found"
     assert fallback.warnings[0].startswith("the chosen cover was left out: ")
     assert "#page(margin: 0pt" in markup
+
+
+def test_an_svg_cover_is_the_cover_page(tmp_path: Path) -> None:
+    """public-domain-short's own cover is SVG: e-readers cannot use it, Typst can."""
+    epub = build_epub(FABLES, tmp_path / "b.epub")
+
+    markup, report = to_typst(epub, tmp_path)
+
+    assert report.cover == "found"
+    assert report.warnings == []
+    cover = (
+        '#page(margin: 0pt, numbering: none)[#align(center + horizon, image("assets/img-0001.svg"'
+    )
+    assert markup.count(cover) == 1
+    # the title page shows the same image, stored once; it is not a cover page (it has text)
+    assert markup.count('"assets/img-0001.svg"') == 2
+    assert "Three Fables of Aesop" in markup
+    svg = (BOOKS / FABLES / "OEBPS/cover.svg").read_bytes()
+    assert sorted(p.name for p in (tmp_path / "assets").iterdir()) == ["img-0001.svg"]
+    assert (tmp_path / "assets" / "img-0001.svg").read_bytes() == svg
+
+
+def test_an_svg_cover_page_is_left_out_and_its_links_removed(tmp_path: Path) -> None:
+    opf = (BOOKS / FABLES / "OEBPS/content.opf").read_text(encoding="utf-8")
+    svg = f'{SVG_OPEN}<image href="../../../etc/hostname" width="4" height="4"/></svg>'
+    page = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Cover</title></head>'
+        '<body><div><img src="cover.svg" alt="Cover"/></div></body></html>'
+    )
+    epub = build_epub(
+        FABLES,
+        tmp_path / "b.epub",
+        {
+            "OEBPS/content.opf": opf.replace(
+                '<item id="ncx"',
+                '<item id="coverpage" href="cover.xhtml" media-type="application/xhtml+xml"/>'
+                '\n    <item id="ncx"',
+            ).replace(
+                '<itemref idref="title"/>', '<itemref idref="coverpage"/><itemref idref="title"/>'
+            ),
+            "OEBPS/cover.svg": svg,
+            "OEBPS/cover.xhtml": page,
+        },
+    )
+
+    markup, report = to_typst(epub, tmp_path)
+
+    assert report.cover == "found"
+    assert 'alt: "Cover"' not in markup  # the book's own cover page is left out
+    assert report.warnings == [
+        "the image OEBPS/cover.svg: 1 link(s) to other files were removed from the SVG image"
+    ]
+    assert b"hostname" not in (tmp_path / "assets" / "img-0001.svg").read_bytes()
+
+
+def test_an_unusable_svg_cover_is_none(tmp_path: Path) -> None:
+    epub = build_epub(FABLES, tmp_path / "b.epub", {"OEBPS/cover.svg": b"<svg"})
+
+    markup, report = to_typst(epub, tmp_path)
+
+    assert report.cover == "none"
+    assert "#page(margin: 0pt" not in markup
+    assert report.warnings[0].startswith("the image OEBPS/cover.svg was left out: not a valid SVG")
 
 
 def test_without_a_cover_the_cover_page_stays(tmp_path: Path) -> None:

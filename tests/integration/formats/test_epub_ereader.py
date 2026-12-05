@@ -866,6 +866,7 @@ def test_inspect_finds_the_cover_and_the_linear_spine(tmp_path: Path) -> None:
         640,
     )
     assert found.cover.data == cover  # a clean PNG is kept as it is
+    assert found.cover_image == "OEBPS/cover.png"
     assert found.linear == [  # nav.xhtml is linear="no"
         "OEBPS/title.xhtml",
         "OEBPS/fable1.xhtml",
@@ -895,6 +896,7 @@ def test_inspect_finds_the_cover_page_of_an_unusable_cover(tmp_path: Path) -> No
 
     assert found.cover is None
     assert found.cover_page == "OEBPS/cover.xhtml"
+    assert found.cover_image == "OEBPS/cover.jpg"
 
 
 def test_inspect_ignores_svg_and_unreadable_covers(tmp_path: Path) -> None:
@@ -906,3 +908,7 @@ def test_inspect_ignores_svg_and_unreadable_covers(tmp_path: Path) -> None:
     assert inspect_epub(broken).cover is None
     assert inspect_epub(none).cover is None
     assert inspect_epub(none).linear
+    # the path is reported all the same: the PDF export shows SVG covers
+    assert inspect_epub(svg).cover_image == "OEBPS/cover.svg"
+    assert inspect_epub(svg).cover_page is None  # the title page shows text, too
+    assert inspect_epub(none).cover_image is None

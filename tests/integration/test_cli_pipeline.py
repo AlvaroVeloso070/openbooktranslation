@@ -387,7 +387,7 @@ def test_translate_and_export_as_pdf(data_dir: Path, epub: Path, tmp_path: Path)
     assert translated.exit_code == 0, translated.output
     pdf = project_dir(data_dir) / "output" / f"{NAME}.pdf"
     assert pdf.read_bytes().startswith(b"%PDF-")
-    assert "PDF cover: none" in translated.stdout  # its own cover is an SVG
+    assert "PDF cover: found" in translated.stdout  # its own cover, an SVG image
     assert "Optimized for e-readers" not in translated.stdout
 
     cover = tmp_path / "cover.png"
@@ -404,7 +404,7 @@ def test_translate_and_export_as_pdf(data_dir: Path, epub: Path, tmp_path: Path)
 
     forgotten = obt(data_dir, "export", SLUG, "--format", "pdf", "--no-cover")
     assert forgotten.exit_code == 0, forgotten.output
-    assert "PDF cover: none" in forgotten.stdout  # the book's own (SVG) again
+    assert "PDF cover: found" in forgotten.stdout  # the book's own (SVG) again
 
 
 def test_translate_refuses_a_project_another_process_works_on(data_dir: Path, epub: Path) -> None:
