@@ -254,7 +254,7 @@ async def test_migration_0004_upgrades_an_e11_era_project(tmp_path: Path) -> Non
         assert schema_version(conn) == 3
 
     with closing(open_db(path)) as conn:
-        assert schema_version(conn) == latest_version() == 4
+        assert schema_version(conn) == latest_version()
         assert "qa_dismissals" in _tables(conn)
 
     repo = Repository(path)
@@ -263,6 +263,41 @@ async def test_migration_0004_upgrades_an_e11_era_project(tmp_path: Path) -> Non
     assert old.message.startswith("the translation is much shorter")
     assert await repo.dismiss_finding("0000-00000", "length_ratio") is True
     assert (await repo.finding_summary()).total == 0
+
+
+async def test_migration_0005_adds_book_metadata_to_an_e15_era_project(tmp_path: Path) -> None:
+    """A project written before E16 (schema 4) keeps its rows and gets an empty
+    ``book_metadata`` table: its exports use the original title until one is stored."""
+    assert load_migrations()[4].name == "0005_book_metadata.sql"
+    assert latest_version() == 5
+    path = tmp_path / "p.sqlite"
+    _v1_project_database(path)
+    with closing(connect(path)) as conn:
+        migrate(conn, load_migrations()[:4])
+        assert schema_version(conn) == 4
+        assert "book_metadata" not in _tables(conn)
+
+    with closing(open_db(path)) as conn:
+        assert schema_version(conn) == 5
+        assert "book_metadata" in _tables(conn)
+        assert conn.execute("SELECT count(*) FROM book_metadata").fetchone() == (0,)
+
+    repo = Repository(path)
+    assert (await repo.get_block("0000-00000")).translation == "Hallo."
+    assert await repo.book_metadata("de") is None
+    saved = await repo.save_book_metadata("de", "Titel", ["Autorin"], origin="user", mode="insert")
+    assert saved is not None
+    assert (saved.title, saved.authors, saved.origin) == ("Titel", ["Autorin"], "user")
+
+
+def test_book_metadata_origin_is_constrained(tmp_path: Path) -> None:
+    path = tmp_path / "p.sqlite"
+    _v1_project_database(path)
+    with closing(open_db(path)) as conn, pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO book_metadata (language, title, authors, origin, updated_at)"
+            " VALUES ('de', 't', '[]', 'robot', 'now')"
+        )
 
 
 def test_qa_findings_severity_is_constrained(tmp_path: Path) -> None:

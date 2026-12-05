@@ -38,7 +38,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, computed_field
 
@@ -283,6 +283,26 @@ class UsageSummary(BaseModel):
     """Sum of the reported costs; ``None`` if no call reported one."""
 
 
+MetadataOrigin = Literal["engine", "user"]
+"""Who wrote a :class:`BookMetadataRecord`: the engine's suggestion or the user's edit."""
+MetadataSaveMode = Literal["insert", "keep_edit", "replace"]
+
+
+class BookMetadataRecord(BaseModel):
+    """The book's title and authors in one target language (E16)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    language: str
+    title: str
+    authors: list[str]
+    origin: MetadataOrigin
+    engine: str | None = None
+    """The engine that suggested it (``None`` for an edit)."""
+    model: str | None = None
+    updated_at: datetime
+
+
 _SPANS = TypeAdapter(list[InlineSpan])
 _STRINGS = TypeAdapter(list[str])
 _CONFIG = TypeAdapter(dict[str, Any])
@@ -306,6 +326,42 @@ def _parse_ts(value: str | None) -> datetime | None:
 
 def _placeholders(count: int) -> str:
     return ", ".join("?" * count)
+
+
+_INSERT_METADATA = (
+    "INSERT INTO book_metadata (language, title, authors, origin, engine, model, updated_at)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (language) DO "
+)
+_SAVE_METADATA: dict[str, str] = {
+    "insert": _INSERT_METADATA + "NOTHING",
+    "keep_edit": _INSERT_METADATA + "UPDATE SET title = excluded.title,"
+    " authors = excluded.authors, origin = excluded.origin, engine = excluded.engine,"
+    " model = excluded.model, updated_at = excluded.updated_at"
+    " WHERE book_metadata.origin <> 'user'",
+    "replace": _INSERT_METADATA + "UPDATE SET title = excluded.title,"
+    " authors = excluded.authors, origin = excluded.origin, engine = excluded.engine,"
+    " model = excluded.model, updated_at = excluded.updated_at",
+}
+"""The upsert of each :data:`MetadataSaveMode`."""
+
+
+def _book_metadata(conn: sqlite3.Connection, language: str) -> BookMetadataRecord | None:
+    row = conn.execute(
+        "SELECT language, title, authors, origin, engine, model, updated_at FROM book_metadata"
+        " WHERE language = ?",
+        (language,),
+    ).fetchone()
+    if row is None:
+        return None
+    return BookMetadataRecord(
+        language=row[0],
+        title=row[1],
+        authors=_STRINGS.validate_json(row[2]),
+        origin=row[3],
+        engine=row[4],
+        model=row[5],
+        updated_at=datetime.fromisoformat(row[6]),
+    )
 
 
 _BLOCK_COLUMNS = (
@@ -1400,11 +1456,74 @@ class Repository:
 
         return await self._read(query)
 
+    # ------------------------------------------------------------ book metadata (E16)
+
+    async def book_metadata(self, language: str) -> BookMetadataRecord | None:
+        """The title and authors stored for ``language``, or ``None``."""
+
+        def query(conn: sqlite3.Connection) -> BookMetadataRecord | None:
+            return _book_metadata(conn, language)
+
+        return await self._read(query)
+
+    async def save_book_metadata(
+        self,
+        language: str,
+        title: str,
+        authors: Sequence[str],
+        *,
+        origin: MetadataOrigin,
+        engine: str | None = None,
+        model: str | None = None,
+        mode: MetadataSaveMode,
+    ) -> BookMetadataRecord | None:
+        """Store the title and authors for ``language``; returns the stored row, or ``None``
+        when nothing was written.
+
+        ``mode``: ``insert`` writes only when ``language`` has no row yet (the job's
+        suggestion); ``keep_edit`` also replaces an engine row, but never a user's edit;
+        ``replace`` always writes.
+        """
+        stamp = _ts(self.clock())
+        values = (
+            language,
+            title,
+            json.dumps(list(authors), ensure_ascii=False),
+            origin,
+            engine,
+            model,
+            stamp,
+        )
+        sql = _SAVE_METADATA[mode]
+
+        def update(conn: sqlite3.Connection) -> BookMetadataRecord | None:
+            cursor = conn.execute(sql, values)
+            if cursor.rowcount == 0:
+                return None
+            self._touch(conn, stamp)
+            return _book_metadata(conn, language)
+
+        return await self._write(update)
+
+    async def delete_book_metadata(self, language: str) -> bool:
+        """Forget the title and authors of ``language``; ``False`` if there were none."""
+        stamp = _ts(self.clock())
+
+        def update(conn: sqlite3.Connection) -> bool:
+            cursor = conn.execute("DELETE FROM book_metadata WHERE language = ?", (language,))
+            if cursor.rowcount == 0:
+                return False
+            self._touch(conn, stamp)
+            return True
+
+        return await self._write(update)
+
 
 __all__ = [
     "ANY_CHECK",
     "TERMINAL_JOB_STATUSES",
     "BlockRecord",
+    "BookMetadataRecord",
     "DocumentInfo",
     "DocumentProgress",
     "FindingLike",
@@ -1412,6 +1531,8 @@ __all__ = [
     "FindingSummary",
     "JobRecord",
     "JobStatus",
+    "MetadataOrigin",
+    "MetadataSaveMode",
     "Progress",
     "ProjectInfo",
     "Repository",
