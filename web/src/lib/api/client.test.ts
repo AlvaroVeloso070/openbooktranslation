@@ -80,6 +80,29 @@ describe('api calls', () => {
     expect(new URL(request.url).pathname).toBe('/api/projects/three-fables')
   })
 
+  it('reads, saves, suggests and resets the title and authors', async () => {
+    const fetch = vi.fn(async (request: Request) =>
+      request.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonResponse(200, { title: 'Fábulas', authors: ['Esopo'] }),
+    )
+    vi.stubGlobal('fetch', fetch)
+    await api.metadata('three-fables')
+    await api.saveMetadata('three-fables', { title: 'Fábulas', authors: ['Esopo'] })
+    await api.suggestMetadata('three-fables')
+    await api.suggestMetadata('three-fables', true)
+    await api.resetMetadata('three-fables')
+    const requests = fetch.mock.calls.map(([r]) => r)
+    expect(requests.map((r) => `${r.method} ${new URL(r.url).pathname}`)).toEqual([
+      'GET /api/projects/three-fables/metadata',
+      'PUT /api/projects/three-fables/metadata',
+      'POST /api/projects/three-fables/metadata/suggest',
+      'POST /api/projects/three-fables/metadata/suggest',
+      'DELETE /api/projects/three-fables/metadata',
+    ])
+    expect(await requests[1].json()).toEqual({ title: 'Fábulas', authors: ['Esopo'] })
+    expect(await requests[2].json()).toEqual({ replace_edit: false })
+    expect(await requests[3].json()).toEqual({ replace_edit: true })
+  })
+
   it('rejects with an ApiError and shows the server message as a toast', async () => {
     vi.stubGlobal('fetch', async () => jsonResponse(409, { error: { code: 'job_running', message: 'a job is already running' } }))
     const error = await api.startJob('book').catch((e: unknown) => e)

@@ -219,6 +219,29 @@ describe('Export: report and earlier exports', () => {
     expect(app.router.state.location.search).toBe(`?export=${EPUB_NAME}`)
   })
 
+  it('encodes names with spaces and accents in the download and reader links', async () => {
+    const name = 'Três Fábulas de Esopo - Esopo.bilingual.epub'
+    // The server gives the URL already encoded.
+    const url = `${BASE}/exports/Tr%C3%AAs%20F%C3%A1bulas%20de%20Esopo%20-%20Esopo.bilingual.epub`
+    setup({}, { [`POST ${BASE}/exports`]: () => jsonResponse(201, report({ name, url, format: 'bilingual-epub' })) })
+    files = [{ ...file(name), url }]
+    const { user, router } = await openExport()
+    const list = await screen.findByRole('list', { name: 'Earlier exports' })
+    const download = within(list).getByRole('link', { name: `Download ${name}` })
+    expect(download).toHaveAttribute('href', `${url}?download=1`)
+    expect(download).toHaveAttribute('download', name)
+
+    await user.click(exportButton())
+    const card = await screen.findByRole('region', { name: 'Export report' })
+    expect(within(card).getByRole('link', { name: /Download/ })).toHaveAttribute('href', `${url}?download=1`)
+    const reader = `/books/three-fables/preview?export=${encodeURIComponent(name)}`
+    expect(reader).toContain('?export=Tr%C3%AAs%20F%C3%A1bulas%20de%20Esopo%20-%20Esopo.bilingual.epub')
+    expect(within(card).getByRole('link', { name: 'Open in reader' })).toHaveAttribute('href', reader)
+    await user.click(within(list).getByRole('link', { name: `Open ${name} in the reader` }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/books/three-fables/preview'))
+    expect(new URLSearchParams(router.state.location.search).get('export')).toBe(name)
+  })
+
   it('says when nothing was exported yet', async () => {
     setup()
     await openExport()
