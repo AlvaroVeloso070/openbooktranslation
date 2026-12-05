@@ -28,6 +28,7 @@ from openbooktranslation.pipeline.jobs import (
     JobNotRunning,
     RetranslateTimeout,
 )
+from openbooktranslation.pipeline.stages.metadata import MetadataEditedError
 from openbooktranslation.pipeline.stages.rebuild import ExportError
 from openbooktranslation.placeholders import PlaceholderProblem
 from openbooktranslation.storage.errors import (
@@ -120,6 +121,7 @@ _DOMAIN_ERRORS: list[tuple[type[Exception], int, str]] = [
     (JobNotRunning, 409, "job_not_running"),
     (ProjectLockedError, 409, "project_locked"),
     (BlockEditedError, 409, "block_edited"),
+    (MetadataEditedError, 409, "metadata_edited"),
     (InvalidTransition, 409, "invalid_transition"),
     (RetranslateTimeout, 504, "timeout"),
     (ExportError, 400, "export_error"),
