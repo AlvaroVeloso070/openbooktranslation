@@ -27,6 +27,11 @@ These come from ``settings.yaml`` only (the settings window of the web UI edits 
 - ``updates``: the opt-in update check (ADR 0011). ``updates.auto`` is ``true``, ``false`` or
   ``null`` (not asked yet, the default); only ``true`` allows automatic checks.
   ``updates.last_check`` is the time of the last check, written by the app.
+- ``onboarding_completed``: whether the first-run assistant of the web UI was finished or
+  dismissed (E15-6). Without a value in the file it counts as ``true`` for an install that is
+  already in use, so upgrading users are not interrupted: one with at least one project
+  (``<data_dir>/projects/<slug>/project.sqlite``) or with ``default_engine`` set in the file
+  (:func:`already_in_use`). Otherwise it is ``false`` and the assistant opens on the next start.
 
 ``settings.yaml`` never holds a credential: :func:`save_settings_file` refuses any key or value
 that looks like one (the Anthropic API key lives in the OS keychain, ADR 0010).
@@ -61,6 +66,7 @@ from openbooktranslation.pipeline.config import (
     is_language_tag,
     validate_pipeline_defaults,
 )
+from openbooktranslation.storage.paths import DB_FILENAME, projects_dir
 
 APP_NAME = "openbooktranslation"
 SETTINGS_FILENAME = "settings.yaml"
@@ -88,6 +94,7 @@ EDITABLE_FIELDS = (
     "pipeline_defaults",
     "engines",
     "updates",
+    "onboarding_completed",
 )
 """Settings the web UI may change (``PUT /api/settings``); none of them needs a restart."""
 RESTART_FIELDS: frozenset[str] = frozenset()
@@ -256,6 +263,9 @@ class FileSettings(BaseModel):
     """Per-engine settings, by engine id (only command-line engines have any)."""
     updates: UpdateSettings = Field(default_factory=UpdateSettings)
     """The opt-in update check (ADR 0011)."""
+    onboarding_completed: bool | None = None
+    """Whether the first-run assistant was finished or dismissed (``None``: not written; see
+    :func:`already_in_use`)."""
 
     _engine = field_validator("default_engine")(_check_engine)
     _engines = field_validator("engines")(_check_engines)
@@ -281,6 +291,9 @@ class Settings(BaseModel):
     pipeline_defaults: dict[str, Any] = Field(default_factory=dict[str, Any])
     engines: dict[str, EngineSettings] = Field(default_factory=dict[str, EngineSettings])
     updates: UpdateSettings = Field(default_factory=UpdateSettings)
+    onboarding_completed: bool = False
+    """Whether the web UI's first-run assistant is done (finished, dismissed, or not needed
+    because the install was already in use)."""
     sources: dict[str, SettingSource] = Field(default_factory=dict[str, SettingSource])
     """Where each value came from; fields missing here have their built-in default."""
 
@@ -407,6 +420,24 @@ def load_settings(
         raise SettingsError(f"Invalid settings:\n{_format_errors(exc)}") from exc
 
 
+def already_in_use(data_dir: Path, file_settings: FileSettings) -> bool:
+    """Whether an install whose ``settings.yaml`` has no ``onboarding_completed`` was in use
+    before the first-run assistant existed: ``settings.yaml`` names a ``default_engine``, or the
+    data directory holds at least one project (a ``projects/<slug>/`` folder with its
+    ``project.sqlite``; the hidden staging and trash folders do not count)."""
+    if file_settings.default_engine is not None:
+        return True
+    root = projects_dir(data_dir)
+    try:
+        folders = list(root.iterdir())
+    except OSError:  # no projects folder yet (or unreadable: the projects list will say so)
+        return False
+    return any(
+        folder.is_dir() and not folder.name.startswith(".") and (folder / DB_FILENAME).is_file()
+        for folder in folders
+    )
+
+
 def apply_file_settings(settings: Settings, file_settings: FileSettings) -> Settings:
     """``settings`` with the values of ``settings.yaml`` re-applied (after an edit). Values
     that came from a flag or the environment win, as at startup."""
@@ -422,6 +453,8 @@ def apply_file_settings(settings: Settings, file_settings: FileSettings) -> Sett
         else:
             values[name] = value
             sources[name] = "file"
+    if file_settings.onboarding_completed is None:
+        values["onboarding_completed"] = already_in_use(settings.data_dir, file_settings)
     values["sources"] = sources
     return Settings.model_validate(values)
 

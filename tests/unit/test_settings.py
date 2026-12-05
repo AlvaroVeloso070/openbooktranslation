@@ -448,3 +448,64 @@ def test_apply_file_settings_keeps_flag_and_env_values(
     assert (updated.max_upload_mb, updated.source("max_upload_mb")) == (5, "file")
     reset = apply_file_settings(updated, FileSettings())
     assert (reset.max_upload_mb, reset.source("max_upload_mb")) == (200, "default")
+
+
+# ------------------------------------------------------------------ onboarding_completed (E15-6)
+
+
+def _project(data_dir: Path, slug: str, *, db: bool = True) -> None:
+    folder = data_dir / "projects" / slug
+    folder.mkdir(parents=True)
+    if db:
+        (folder / "project.sqlite").write_bytes(b"")
+
+
+def test_onboarding_is_not_completed_on_a_fresh_install(data_dir: Path) -> None:
+    settings = load_settings(data_dir)
+
+    assert settings.onboarding_completed is False
+    assert settings.source("onboarding_completed") == "default"
+
+
+def test_an_install_with_projects_counts_as_onboarded(data_dir: Path) -> None:
+    _project(data_dir, "three-fables")
+
+    assert load_settings(data_dir).onboarding_completed is True
+
+
+def test_an_install_with_a_default_engine_counts_as_onboarded(data_dir: Path) -> None:
+    (data_dir / "settings.yaml").write_text("default_engine: ollama\n", encoding="utf-8")
+
+    assert load_settings(data_dir).onboarding_completed is True
+
+
+def test_staging_trash_and_empty_folders_are_not_projects(data_dir: Path) -> None:
+    _project(data_dir, ".staging-x1")
+    _project(data_dir, ".trash-x2")
+    _project(data_dir, "half-imported", db=False)
+    (data_dir / "projects" / "stray.txt").write_text("", encoding="utf-8")
+
+    assert load_settings(data_dir).onboarding_completed is False
+
+
+def test_the_file_value_wins_over_the_upgrade_rule(data_dir: Path) -> None:
+    _project(data_dir, "three-fables")
+    path = data_dir / "settings.yaml"
+    path.write_text("default_engine: fake\nonboarding_completed: false\n", encoding="utf-8")
+
+    settings = load_settings(data_dir)
+    assert settings.onboarding_completed is False
+    assert settings.source("onboarding_completed") == "file"
+
+    path.write_text("onboarding_completed: true\n", encoding="utf-8")
+    assert load_settings(data_dir).onboarding_completed is True
+
+
+def test_onboarding_completed_is_written_and_reapplied(data_dir: Path) -> None:
+    path = data_dir / "settings.yaml"
+    save_settings_file(path, FileSettings(onboarding_completed=True))
+
+    assert "onboarding_completed: true" in path.read_text(encoding="utf-8")
+    settings = load_settings(data_dir)
+    assert apply_file_settings(settings, FileSettings()).onboarding_completed is False
+    assert apply_file_settings(settings, load_settings_file(path)).onboarding_completed is True

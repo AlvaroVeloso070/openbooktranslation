@@ -1,6 +1,6 @@
 # E15: Guided engine setup and first-run assistant
 
-**Status:** In progress (E15-1 to E15-5 done; E15-6 open) · **Depends on:** E09, E13 (E15-1 can start right away; E14 needs it) · **MVP:** no
+**Status:** In progress (every story done; the clean-machine demonstration and the opt-in live test on a VM are open) · **Depends on:** E09, E13 (E15-1 can start right away; E14 needs it) · **MVP:** no
 
 ## Goal
 
@@ -85,7 +85,7 @@ As a user, I want to click **Install** and see it happen, so that I know what th
 - `obt engines install <id> [--yes]` does the same from the terminal, printing the command and asking first.
 
 ### E15-4 Sign in through a terminal window
-**Status:** Done (2026-12-05), except the UI polling (E15-6)
+**Status:** Done (2026-12-05; the UI polling with E15-6)
 
 As a user, I want a **Sign in** button, so that I do not have to find a terminal and the right command myself.
 
@@ -100,7 +100,7 @@ As a user, I want a **Sign in** button, so that I do not have to find a terminal
 - `obt engines login <id>` prints the command and, with `--open`, opens the terminal.
 
 ### E15-5 Ollama model download
-**Status:** Done (2026-12-05), except the UI (E15-6)
+**Status:** Done (2026-12-05; the UI with E15-6)
 
 As a user of Ollama, I want to download a model from the app, so that I do not need `ollama pull`.
 
@@ -109,6 +109,8 @@ As a user of Ollama, I want to download a model from the app, so that I do not n
 - `POST /api/engines/ollama/models/pull` with `{"name": …}` plus SSE progress (same stricter `Origin` rule). The Engines panel and the assistant offer a recommended small model by default.
 
 ### E15-6 First-run assistant and setup actions
+**Status:** Done (2026-12-05)
+
 As a first-time user, I want the app to walk me through getting an engine ready, so that I can translate my first book without reading the guide.
 
 **Acceptance criteria**
@@ -135,9 +137,9 @@ As a first-time user, I want the app to walk me through getting an engine ready,
 - [x] API: install, login and pull routes refuse a missing or foreign `Origin` (403) and a stale `recipe_id` (409); a finished install drops the cached health.
 - [x] **Credential guard:** `tests/credential_guard.py` runs over the new modules; the login route never captures the terminal's output; no new code reads `~/.claude`, `~/.codex` or `~/.gemini`.
 - [x] Ollama `pull_model` with a mocked HTTP stream: progress, error, Ollama not running.
-- [ ] `onboarding_completed` defaults and the upgrade rule (existing projects or a working engine → `true`).
-- [ ] Vitest: each assistant step and state; `EngineSetupActions` in the Engines panel; polling stops on `ok` and on cancel.
-- [ ] Playwright (`--engine-override fake`, plus a fake recipe that only exists in fake mode): first start shows the assistant; install log streams; sign-in waits then turns *Ready*; the updates answer is saved; the assistant does not reappear.
+- [x] `onboarding_completed` defaults and the upgrade rule (existing projects or a working engine → `true`).
+- [x] Vitest: each assistant step and state; `EngineSetupActions` in the Engines panel; polling stops on `ok` and on cancel.
+- [x] Playwright (`--engine-override fake`, plus a fake recipe that only exists in fake mode): first start shows the assistant; install log streams; sign-in waits then turns *Ready*; the updates answer is saved; the assistant does not reappear.
 - [ ] Opt-in `-m live`: install and detect one real tool on a throwaway VM (not in default CI).
 
 ## Deliverables
@@ -148,7 +150,7 @@ As a first-time user, I want the app to walk me through getting an engine ready,
 - tests; user guide (engine sections lead with the buttons, commands stay as the fallback), architecture §5 and §7, CHANGELOG
 
 ## Definition of Done
-- [ ] Global [Definition of Done](README.md#definition-of-done)
+- [x] Global [Definition of Done](README.md#definition-of-done) (screenshots of the assistant: see the notes)
 - [x] Every install command in `recipes.py` checked against the vendor's documentation, with the date recorded.
 - [ ] Demonstrated on clean machines: from a fresh install (E14), the assistant installs and signs in to Claude on Linux, macOS and Windows; Ollama with a pulled model on at least one OS; an app started from the menu icon finds a tool installed in a standard location.
 
@@ -167,7 +169,14 @@ As a first-time user, I want the app to walk me through getting an engine ready,
   - Fake mode (`--engine-override fake`, `server/fake_setup.py`) gives the E15-6 Playwright specs a full flow: `fake.<engine>` recipes (the server's Python prints six lines), simulated health (`not_installed` → `auth_required`/Ollama `error` → `ok`), a sign-in that opens nothing (`terminal: "fake"`) and a simulated model download. It is built only for that override; the CLI never uses it.
   - The test suite refuses to start any installer but its own `python -c` fakes, to open a real terminal, or to run `obt engines install`'s foreground installer (`tests/conftest.py`).
   - Recommended Ollama model: `gemma3:4b` (about 3.4 GB, 128K context, 140+ languages); `gemma4:e4b` is newer but 6.6 GB or more. Revisit when a small translation-tuned model fits the JSON output contract.
-- Left for E15-6: the onboarding assistant, `EngineSetupActions`, the 5-second health polling while signing in, `onboarding_completed`, the Vitest and Playwright items, and replacing the registry's `setup_hint` texts with actions.
-- E15-1 leaves the setup hints of the registry (`setup_hint`) as text; E15-6 replaces them with actions.
+- E15-6 decisions (2026-12-05):
+  - **Upgrade rule:** `onboarding_completed` is only written by the assistant (finished or closed). Without a value in `settings.yaml` it counts as `true` when the install is already in use: `settings.yaml` names a `default_engine`, or `projects/` holds a project (a folder with its `project.sqlite`; the hidden staging and trash folders do not count). A *working* default engine is not required, since telling would need a health check at load time (a request with the user's plan for `claude-subscription`); a configured one is the signal. `PUT /api/settings` with `onboarding_completed: null` removes the value again.
+  - **Sign-in polling:** `GET /api/engines/{id}/health?fresh=true` skips the server's 30-second cache, otherwise a 5-second poll would only see a new answer every 30 seconds. Concurrent checks of an engine still share one probe. The wait lives in the component (`useSignIn`): it stops on `ok`, on Cancel, after 10 minutes, or when the step or card goes away. A probe while the user is not signed in yet spends nothing; the first successful one ends the wait.
+  - **Actions per state** (`EngineSetupActions`): *Not checked* → Check now; *Not installed* → **Install…** (the consent in a dialog: the exact `command`, the vendor, the documentation link, a terminal-mode note; then the live log with Cancel; a prerequisite's success fetches the plan again; a manual plan links to the vendor's instructions); *Needs sign-in* (Claude, Codex, Gemini) → the sign-in, which stays on the card and says "Signed in" once ready; Ollama's `error` → the model download (or "Ollama is not running"); every state but *Ready* → **Show command**, which holds the vendor's `documented_command` and the registry's `setup_hint` (or the health hint): the text that used to be always visible is now the fallback. The Anthropic API card keeps its key field.
+  - **The assistant** (`features/onboarding/`): steps that do not apply are passed over (Install only for *Not installed*, Sign in for any other status but *Ready*, Updates only while `updates.auto` is `null`); a footer button reads **Continue** once the step's goal is reached and **Skip this step** before; **Back** returns. The ready engine preselected is the default engine if ready, else the first ready card. **Finish** sets `onboarding_completed` and, unless switched off, the engine as `default_engine` with its default model (for Ollama, the model just downloaded); closing (✕, Escape, **Not now**) sets `onboarding_completed` only. Clicking outside does not close it. The update answer is saved when given; About keeps asking while there is none (an install from before the assistant, or a skipped question) and otherwise shows its switch.
+  - **Fake mode** also answers `anthropic-api`'s health from whether a key is set (environment or keychain), without the API, so the e2e assistant's status cards make no network request.
+  - **E2E:** the main and rate-limit servers start with `onboarding_completed: true` in `settings.yaml`; `onboarding.spec.ts` has a server of its own on a fresh data directory, and its three specs share its simulated state (Claude installed and signed in, then Ollama with a model, then Codex). axe runs on every step in Graphite and Paper; the dark run covers the Claude flow, the light runs the Ollama download and the Codex sign-in.
+  - The user-guide screenshots were not regenerated: the opt-in screenshot spec (`screenshots.spec.ts`) captures the main screens on the main server, where the assistant stays closed. Add the assistant (and the new Engines card) to it when the guide gets images of them.
+- E15-1 leaves the setup hints of the registry (`setup_hint`) as text; E15-6 moves them behind **Show command**.
 - The Gemini CLI's distribution is changing (Homebrew formula deprecated); revisit the `gemini-cli` engine and its recipe when Google settles on a successor.
 - A private Node.js runtime for npm-based CLIs was rejected (ADR 0012); revisit if installing Node through the OS package manager proves to be a common failure.

@@ -19,6 +19,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from openbooktranslation.engines import credentials
 from openbooktranslation.engines.install import plan as plan_module
 from openbooktranslation.engines.install.plan import InstallPlan
 from openbooktranslation.engines.install.recipes import InstallRecipe
@@ -703,6 +704,28 @@ async def test_fake_mode_leaves_other_engines_alone(fake_client: httpx.AsyncClie
 
     assert api["status"] == "not_needed"
     assert api["simulated"] is False
+    assert await health(fake_client, "fake") == "ok"
+
+
+async def test_fake_mode_answers_the_api_key_health_without_the_api(
+    fake_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    body = (await fake_client.get("/api/engines/anthropic-api/health")).json()
+    assert (body["status"], body["message"]) == (
+        "auth_required",
+        "Fake mode: no Anthropic API key is set.",
+    )
+
+    credentials.save_api_key("anthropic-api", "sk-ant-api03-e2e-not-a-real-key-0000")
+    try:
+        saved = (await fake_client.get("/api/engines/anthropic-api/health?fresh=true")).json()
+    finally:
+        credentials.delete_api_key("anthropic-api")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-e2e-not-a-real-key-0000")
+    env = (await fake_client.get("/api/engines/anthropic-api/health?fresh=true")).json()
+
+    assert (saved["status"], env["status"]) == ("ok", "ok")
 
 
 async def test_without_fake_mode_there_is_no_simulation(setup: Setup) -> None:

@@ -1,14 +1,17 @@
 /**
- * Engines: one card per engine with its status (checked on demand), how to set it up, its models
- * and which one new books use (`default_engine`/`default_model`). The Anthropic API card holds the
- * API key field; subscription and CLI engines only say how to sign in with the vendor's own tool,
- * since OpenBookTranslation never handles their credentials (ADR 0002). Engines that run a
- * command-line tool can be told where it is ("Use a different location…", ADR 0012).
+ * Engines: one card per engine with its status (checked on demand), the actions that set it up,
+ * its models and which one new books use (`default_engine`/`default_model`). The setup actions
+ * (`EngineSetupActions`, E15-6) install the vendor's tool after showing its command, open the
+ * vendor's sign-in in a terminal window, download an Ollama model, and show the commands to run by
+ * hand; OpenBookTranslation never handles the credentials of subscription and CLI engines
+ * (ADR 0002, ADR 0012). The Anthropic API card holds the API key field. "Set up an engine…"
+ * opens the first-run assistant again.
  */
-import { ChevronDown, Loader2 } from 'lucide-react'
+import { ChevronDown, Loader2, Sparkles } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
+import { EngineSetupActions } from '@/features/engineSetup/EngineSetupActions'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -19,9 +22,8 @@ import { useEngines } from '@/stores/engines'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import { ApiKeyField } from '../ApiKeyField'
-import { CliPathField } from '../CliPathField'
 import { engineKind, HEALTH_TEXT } from '../labels'
-import { Alert, Lead, SettingsGate, WithCommands } from '../parts'
+import { Alert, Lead, SettingsGate } from '../parts'
 import { useSettingsPanel, type SettingsPanel } from '../useSettingsPanel'
 
 export function EnginesPanel() {
@@ -45,7 +47,12 @@ export function EnginesPanel() {
 
   return (
     <>
-      <Lead>Engines are the AI services that do the translating. Use the ones you already pay for, or run models on this computer.</Lead>
+      <div className="flex items-start justify-between gap-4">
+        <Lead>Engines are the AI services that do the translating. Use the ones you already pay for, or run models on this computer.</Lead>
+        <Button size="sm" variant="outline" className="shrink-0" onClick={() => useUi.getState().set({ settingsOpen: false, onboardingOpen: true })}>
+          <Sparkles /> Set up an engine…
+        </Button>
+      </div>
       <SettingsGate panel={panel}>
         {status === 'error' && engines.length === 0 ? (
           <Alert>
@@ -111,11 +118,6 @@ function EngineCard({
   const pill = health ? HEALTH_TEXT[health.status] : { label: 'Not checked', tone: 'text-faint bg-foreground/[0.04]' }
   const bodyId = `engine-${engine.id}`
 
-  const check = async () => {
-    const result = await useEngines.getState().check(engine.id)
-    if (result?.status === 'ok') toast(`${engine.display_name} is ready`)
-  }
-
   return (
     <div data-testid={`engine-card-${engine.id}`}>
       <button
@@ -148,30 +150,9 @@ function EngineCard({
             className="overflow-hidden"
           >
             <div className="space-y-4 px-4 pb-4">
-              <p className="text-[0.85rem] leading-relaxed text-muted-foreground">
-                <WithCommands text={engine.setup_hint} />
-              </p>
               {engine.id === 'anthropic-api' && <ApiKeyField />}
-              {/* The API key field shows its own "Test connection" result. */}
-              {health && health.status !== 'ok' && engine.id !== 'anthropic-api' && (
-                <Alert tone="warn">
-                  <p>{health.message ?? HEALTH_TEXT[health.status].label}</p>
-                  {health.hint && (
-                    <p className="mt-1 text-muted-foreground">
-                      <WithCommands text={health.hint} />
-                    </p>
-                  )}
-                </Alert>
-              )}
+              <EngineSetupActions engine={engine} panel={panel} />
               <ModelRow engine={engine} isDefault={isDefault} defaultModel={defaultModel} onUse={onUse} />
-              {engine.cli_name && <CliPathField engine={engine} panel={panel} />}
-              {engine.id !== 'anthropic-api' && (
-                <div className="flex justify-end">
-                  <Button size="sm" variant="outline" onClick={() => void check()} disabled={checking}>
-                    {checking && <Loader2 className="animate-spin" />} Check now
-                  </Button>
-                </div>
-              )}
             </div>
           </motion.div>
         )}

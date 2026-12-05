@@ -18,6 +18,8 @@ interface UiState {
   quitConfirmOpen: boolean
   /** Set once the server was asked to stop: the shell shows a closing screen instead of the app. */
   stopped: Stopped | null
+  /** The first-run assistant (E15-6): opened on first start, from Settings → Engines or the command palette. */
+  onboardingOpen: boolean
   openSettings: (section?: SettingsSection, engine?: string) => void
   set: (patch: Partial<Omit<UiState, 'set' | 'openSettings'>>) => void
 }
@@ -30,6 +32,7 @@ export const useUi = create<UiState>()((set) => ({
   importFile: null,
   quitConfirmOpen: false,
   stopped: null,
+  onboardingOpen: false,
   openSettings: (section = 'appearance', engine) => set({ settingsOpen: true, settingsSection: section, settingsEngine: engine ?? null }),
   set: (patch) => set(patch),
 }))

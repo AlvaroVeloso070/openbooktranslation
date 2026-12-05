@@ -51,6 +51,11 @@ describe('engines store', () => {
     await check(HEALTH_TTL_MS)
     expect(server.calls('GET /api/engines/anthropic-api/health')).toHaveLength(3)
 
+    // A fresh check asks the server to skip its cache too.
+    await useEngines.getState().check('anthropic-api', 0, true)
+    const asked = server.calls('GET /api/engines/anthropic-api/health').map((r) => new URL(r.url).search)
+    expect(asked).toEqual(['', '', '', '?fresh=true'])
+
     useEngines.getState().forget('anthropic-api')
     expect(useEngines.getState().health['anthropic-api']).toBeUndefined()
   })

@@ -120,6 +120,8 @@ export interface paths {
          * @description Check whether an engine is ready. Runs only when called; cached for 30 s.
          *
          *     For ``claude-subscription`` the check sends one tiny request with the user's plan.
+         *     ``fresh=true`` skips the cache: the web UI asks so every 5 s while it waits for the user
+         *     to sign in (E15-4), so the answer comes as soon as the sign-in is done.
          */
         get: operations["engine_health"];
         put?: never;
@@ -2128,6 +2130,8 @@ export interface components {
                 [key: string]: components["schemas"]["EngineSettingsIn"] | null;
             } | null;
             updates?: components["schemas"]["UpdateSettingsIn"] | null;
+            /** Onboarding Completed */
+            onboarding_completed?: boolean | null;
         };
         /**
          * SettingsOut
@@ -2158,6 +2162,8 @@ export interface components {
                 [key: string]: components["schemas"]["EngineSettingsOut"];
             };
             updates?: components["schemas"]["UpdateSettingsOut"];
+            /** Onboarding Completed */
+            onboarding_completed: boolean;
             /** Overridden */
             overridden: string[];
             data_dir: components["schemas"]["TextSetting"];
@@ -2824,7 +2830,10 @@ export interface operations {
     };
     engine_health: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Check again even when a result is cached (sign-in polling). */
+                fresh?: boolean;
+            };
             header?: never;
             path: {
                 engine_id: string;

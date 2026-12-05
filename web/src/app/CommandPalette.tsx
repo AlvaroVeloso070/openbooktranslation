@@ -1,4 +1,4 @@
-import { BookOpen, Download, FilePlus2, Languages, Library, Moon, PenLine, Power, Settings, Sun } from 'lucide-react'
+import { BookOpen, Download, FilePlus2, Languages, Library, Moon, PenLine, Power, Settings, Sparkles, Sun } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useMatch, useNavigate } from 'react-router'
 import { CoverArt } from '@/components/CoverArt'
@@ -74,6 +74,12 @@ export function CommandPalette() {
             </CommandItem>
             <CommandItem onSelect={() => run(() => useUi.getState().openSettings())}>
               <Settings /> Open settings <CommandShortcut>{mod},</CommandShortcut>
+            </CommandItem>
+            <CommandItem
+              value="Set up an engine assistant install sign in onboarding"
+              onSelect={() => run(() => useUi.getState().set({ onboardingOpen: true }))}
+            >
+              <Sparkles /> Set up an engine…
             </CommandItem>
             <CommandItem onSelect={() => run(() => switchTheme(theme === 'dark' ? 'light' : 'dark'))}>
               {theme === 'dark' ? <Sun /> : <Moon />} Switch to the {theme === 'dark' ? 'Paper' : 'Graphite'} theme

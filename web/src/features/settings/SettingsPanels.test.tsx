@@ -171,8 +171,10 @@ describe('Engines', () => {
     expect(claude).toHaveTextContent('Default')
     expect(within(claude).getByTestId('engine-health')).toHaveTextContent('Not checked')
     expect(server.calls('GET /api/engines/claude-subscription/health')).toHaveLength(0)
-    // Sign-in steps only: no credential field for a subscription engine.
-    expect(within(claude).getAllByText('claude', { selector: 'code' }).length).toBeGreaterThan(0)
+    expect(within(claude).getByText('Not checked yet.')).toBeInTheDocument()
+    // The commands stay available as text ("Show command"); no credential field for a subscription engine.
+    await user.click(within(claude).getByRole('button', { name: 'Show command' }))
+    expect(within(within(claude).getByTestId('setup-fallback')).getAllByText('claude', { selector: 'code' }).length).toBeGreaterThan(0)
     expect(within(claude).queryByLabelText('Anthropic API key')).toBeNull()
     // The fake engine is only listed when it is in use.
     expect(within(dialog).queryByTestId('engine-card-fake')).toBeNull()
@@ -180,6 +182,9 @@ describe('Engines', () => {
     await user.click(within(claude).getByRole('button', { name: 'Check now' }))
     expect(await within(claude).findByText('The claude CLI is not logged in.')).toBeInTheDocument()
     expect(within(claude).getByTestId('engine-health')).toHaveTextContent('Needs sign-in')
+    // Needs sign-in: the matching action, and the server's hint as the fallback text.
+    expect(within(claude).getByRole('button', { name: 'Open sign-in window' })).toBeInTheDocument()
+    expect(within(claude).getByTestId('setup-fallback')).toHaveTextContent('Run claude, then /login.')
 
     await pick(user, within(claude).getByRole('combobox', { name: 'Model for new books' }), 'Claude Sonnet 5.5')
     await waitFor(async () => expect(await puts()).toEqual([{ default_engine: 'claude-subscription', default_model: 'claude-sonnet-5-5' }]))

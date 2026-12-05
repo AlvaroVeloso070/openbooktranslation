@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { isTranslating } from '@/features/system/quit'
-import { systemApi, type UpdateOut } from '@/features/system/systemApi'
+import { systemApi, UPDATE_PRIVACY, type UpdateOut } from '@/features/system/systemApi'
 import type { ApiError } from '@/lib/api/client'
 import { formatRelative } from '@/lib/format'
 import { useAppSettings } from '@/stores/appSettings'
@@ -12,9 +12,13 @@ import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import { Alert, Cmd, Group, Row } from '../parts'
 
-const PRIVACY = 'The app asks PyPI (pypi.org) for the newest version at most once a day. It sends no identifier and nothing about you or your books.'
+const PRIVACY = UPDATE_PRIVACY
 
-/** The update part of About (E14-4, ADR 0011): nothing is checked until the user says so. */
+/**
+ * The update part of About (E14-4, ADR 0011): nothing is checked until the user says so. The
+ * first-run assistant asks the question (E15-6); About asks it only while it has no answer (an
+ * install from before the assistant, or a skipped question), and otherwise shows the switch.
+ */
 function Updates() {
   const [status, setStatus] = useState<UpdateOut | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)

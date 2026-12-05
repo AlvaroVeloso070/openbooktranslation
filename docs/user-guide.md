@@ -75,6 +75,17 @@ uvx openbooktranslation serve
 
 Click **OpenBookTranslation** in your app menu (or on the desktop). The app starts in the background and opens in your browser; clicking the icon again brings you back to the running app instead of starting a second one. To stop it, choose **Quit** in the sidebar's menu (the **⋯** button next to Settings) or in the command palette (⌘/Ctrl+K). A translation that was running is recovered the next time you open the book; nothing already translated is lost. On Windows, if a small console window opens with it, keep it open while you use the app.
 
+### The first start
+
+The first time the app opens, a short **setup assistant** gets one engine ready. Every step has **Skip this step**, and closing the window (or **Not now**) ends it; it does not open by itself again. Reopen it at any time with **Set up an engine…** in **Settings → Engines** or in the command palette (⌘/Ctrl+K).
+
+1. **Welcome**: what the app does, and that the translating is done by an AI service you already use.
+2. **Which AI do you already use?** Pick a card: *Claude Pro or Max* (your Claude subscription), *ChatGPT* (the Codex CLI), *A Google account* (the Gemini CLI), *Free and offline* (Ollama) or *An Anthropic API key*. Each card shows whether that engine already works on this computer; one that is **Ready** is selected for you.
+3. **Install** (only when its tool is missing): the exact command, who publishes it and the page that documents it. Nothing runs until you click **Install**; then you see the installer's output as it runs, with **Cancel install**. Installers that need your password open in a terminal window instead, where you answer them yourself.
+4. **Sign in** (only when it is not ready yet): **Open sign-in window** opens the vendor's own sign-in in a terminal window (for Claude, type `/login` there). The assistant says "Waiting for you to sign in…" and checks every 5 seconds, for up to 10 minutes, until the engine is ready; **Check again** checks at once. For an API key, this step is the key field; for Ollama, it downloads a first model.
+5. **Updates**: whether the app may check for new versions by itself (see [Updates](#updates)).
+6. **Done**: the engine becomes the one new books use (unless you switch that off), and **Add a book** opens the file picker.
+
 From a terminal, `obt launch` does the same as the icon (`--no-browser` skips opening the browser). `obt shortcuts install` recreates the menu and desktop icons (`--no-desktop` skips the desktop one) and `obt shortcuts remove` deletes them.
 
 ### In a terminal
@@ -98,7 +109,7 @@ Useful options:
 
 ### Updates
 
-**Settings → About** shows your version. The first time you open it, it asks whether the app may check for new releases by itself; the answer is stored in `settings.yaml` (`updates.auto`) and the switch there changes it. Until you say yes, the app never contacts anything to look for updates: **Check now** asks once, when you click it.
+**Settings → About** shows your version. The [setup assistant](#the-first-start) asks once whether the app may check for new releases by itself (About asks instead if the question was skipped, or if you used the app before the assistant existed); the answer is stored in `settings.yaml` (`updates.auto`) and the switch in About changes it. Until you say yes, the app never contacts anything to look for updates: **Check now** asks once, when you click it.
 
 With automatic checks on, the app asks PyPI for the newest version at most once a day: when you open the app and when you open the About panel. The request carries no identifier, only a generic user agent; see [Privacy](#9-privacy).
 
@@ -114,30 +125,33 @@ You can also run the installer line again, or `uv tool upgrade openbooktranslati
 
 ## 4. Choose an engine
 
-An *engine* is what does the translating. Choose the one new books use in **Settings → Engines** (the gear at the bottom of the sidebar, or ⌘/Ctrl+,): open its card, check it with **Check now**, then click **Use for new books**. A book can use another one: pick it in the engine and model select of its **Translate** screen.
+An *engine* is what does the translating. The [setup assistant](#the-first-start) sets one up on the first start; afterwards, **Settings → Engines** (the gear at the bottom of the sidebar, or ⌘/Ctrl+,) has a card for each: open it, check it with **Check now**, then click **Use for new books**. A book can use another one: pick it in the engine and model select of its **Translate** screen.
 
 Subscriptions and command-line tools sign in through their vendor's own official tool: OpenBookTranslation **never asks for, reads, stores or forwards those credentials**, and you never paste a password or a sign-in token into this app. The one exception is an [Anthropic API key](#anthropic-api-key), which you may save in your system's keychain.
 
-**Installing and signing in for you.** The app can install a missing tool with the vendor's official installer and open the vendor's sign-in in a terminal window:
+**Installing and signing in from the app.** Each card in Settings → Engines offers what its engine needs:
+
+- **Install…** (when its tool is *Not installed*): shows the exact command, who publishes it and the page that documents it, and runs it only when you click **Install**, with the installer's output and **Cancel install**. Installers that need your password (`sudo`) or answers, such as Ollama's on Linux and macOS, open in a terminal window where you answer them yourself; the app never runs anything as administrator. When a prerequisite is missing (Node.js for the Gemini CLI), it is installed first, then the tool itself is offered.
+- **Open sign-in window** (when it *Needs sign-in*): opens the vendor's own sign-in in a terminal window, then waits ("Waiting for you to sign in…") and checks the engine every 5 seconds for up to 10 minutes. The app never reads that window or types into it; it only learns the result from the engine's health check. With no terminal it can open, it shows the command to run yourself.
+- **Download** (Ollama without a model): downloads the suggested model, with its progress.
+- **Check again**; **Show command**, which shows the vendor's documented command and the manual steps as text; and **Use a different location…**, for a tool installed where the app does not look.
+
+The same from a terminal:
 
 ```bash
 obt engines install claude-subscription   # shows the exact command and its source, asks, then runs it
 obt engines login claude-subscription --open   # opens a terminal running `claude`; type /login there
 ```
 
-- Before anything runs you see the exact command, who publishes it and the page that documents it; nothing runs without your "y" (or `--yes`).
-- Installers that need your password (`sudo`) or answers, such as Ollama's on Linux and macOS, run in this terminal where you answer them yourself; the app never runs anything as administrator.
-- When a prerequisite is missing (Node.js for the Gemini CLI), it is installed first; run the command again afterwards.
-- The sign-in happens in the vendor's own tool, in a terminal window: the app never reads that window or types into it. It only learns the result from the engine's health check (`obt doctor --engine <id>`, or **Check now**).
-- `obt doctor` shows the suggested install command for each engine that is not installed. The manual steps below always work too.
+Nothing runs without your "y" (or `--yes`); `obt doctor` shows the suggested install command for each engine that is not installed. The manual steps below always work too.
 
 ### Claude subscription
 
 Uses the Claude plan you already pay for, through the official Claude Agent SDK and your own `claude` CLI.
 
-1. Install Claude Code (the official `claude` CLI): `obt engines install claude-subscription`. By hand: `curl -fsSL https://claude.ai/install.sh | bash` on macOS and Linux, `irm https://claude.ai/install.ps1 | iex` in PowerShell on Windows (also `brew install --cask claude-code` or `winget install Anthropic.ClaudeCode`); see [the Claude Code setup guide](https://code.claude.com/docs/en/setup).
-2. Sign in with your Claude account **yourself**: `obt engines login claude-subscription --open` opens a terminal running `claude` (or run `claude` in any terminal); type `/login` and follow the browser prompts. Then leave Claude Code (`/exit`).
-3. In OpenBookTranslation, open **Settings → Engines → Claude (your subscription)**. **Check now** confirms that it works; it sends one tiny request with your plan.
+1. Install Claude Code (the official `claude` CLI): **Install…** on the card (or `obt engines install claude-subscription`). By hand: `curl -fsSL https://claude.ai/install.sh | bash` on macOS and Linux, `irm https://claude.ai/install.ps1 | iex` in PowerShell on Windows (also `brew install --cask claude-code` or `winget install Anthropic.ClaudeCode`); see [the Claude Code setup guide](https://code.claude.com/docs/en/setup).
+2. Sign in with your Claude account **yourself**: **Open sign-in window** on the card (or `obt engines login claude-subscription --open`) opens a terminal running `claude`, or run `claude` in any terminal; type `/login` and follow the browser prompts. Then leave Claude Code (`/exit`). The card turns **Ready** by itself.
+3. **Check now** (or **Check again**) on **Settings → Engines → Claude (your subscription)** confirms that it works; it sends one tiny request with your plan.
 
 Things to know:
 
@@ -167,8 +181,8 @@ Then click **Use for new books** on the card, or pick **Anthropic API** in a boo
 
 Uses your ChatGPT plan (or an OpenAI API key you gave the Codex CLI) through OpenAI's official Codex CLI.
 
-1. Install the Codex CLI: `obt engines install codex-cli`. By hand: `curl -fsSL https://chatgpt.com/codex/install.sh | sh` on macOS and Linux, `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"` on Windows, or `npm install -g @openai/codex` / `brew install --cask codex`; see [the Codex README](https://github.com/openai/codex).
-2. Sign in **yourself**: `obt engines login codex-cli --open` opens a terminal running `codex login` (or run it in any terminal).
+1. Install the Codex CLI: **Install…** on the card (or `obt engines install codex-cli`). By hand: `curl -fsSL https://chatgpt.com/codex/install.sh | sh` on macOS and Linux, `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"` on Windows, or `npm install -g @openai/codex` / `brew install --cask codex`; see [the Codex README](https://github.com/openai/codex).
+2. Sign in **yourself**: **Open sign-in window** on the card (or `obt engines login codex-cli --open`) opens a terminal running `codex login`; or run it in any terminal.
 3. In **Settings → Engines**, open **OpenAI Codex CLI**. Set the model to `default` to use the model Codex picks, or to a model your sign-in can use. **Check now** runs `codex login status`; it spends nothing.
 
 Each chunk is one non-interactive `codex exec` run in an empty temporary folder, with a read-only sandbox, no web search and none of your Codex settings, rules or `AGENTS.md` files. Usage counts against your plan's Codex limits; when they are reached, the translation pauses like with Claude.
@@ -182,7 +196,7 @@ Since 18 June 2026 the Gemini CLI **no longer works with Google AI Pro/Ultra or 
 - a **paid Gemini API key**: set `GEMINI_API_KEY` in the terminal you start `obt serve` from, or
 - a **Gemini Code Assist Standard or Enterprise** license: sign in once by running `gemini` yourself.
 
-Install it with `obt engines install gemini-cli`, or by hand with `npm install -g @google/gemini-cli` (it needs Node.js 20 or later: `brew install node` on macOS, `winget install OpenJS.NodeJS.LTS` on Windows, [nodejs.org](https://nodejs.org/en/download) on Linux; see [geminicli.com](https://geminicli.com/docs/get-started/installation/)). Google's Homebrew `gemini-cli` formula is being removed, so the app uses npm. `obt engines login gemini-cli --open` opens a terminal running `gemini` to sign in. In **Settings → Engines**, open **Gemini CLI**; set the model to `auto` (the default), `pro`, `flash` or a full model name. **Check now** sends one tiny request.
+Install it with **Install…** on its card (or `obt engines install gemini-cli`), or by hand with `npm install -g @google/gemini-cli` (it needs Node.js 20 or later: `brew install node` on macOS, `winget install OpenJS.NodeJS.LTS` on Windows, [nodejs.org](https://nodejs.org/en/download) on Linux; see [geminicli.com](https://geminicli.com/docs/get-started/installation/)). Google's Homebrew `gemini-cli` formula is being removed, so the app uses npm. **Open sign-in window** (or `obt engines login gemini-cli --open`) opens a terminal running `gemini` to sign in. In **Settings → Engines**, open **Gemini CLI**; set the model to `auto` (the default), `pro`, `flash` or a full model name. **Check now** sends one tiny request.
 
 Each chunk is one headless `gemini` run in an empty temporary folder, with no tools, extensions, MCP servers or `GEMINI.md` memory, and OpenBookTranslation's own instructions as the system prompt.
 
@@ -190,8 +204,8 @@ Each chunk is one headless `gemini` run in an empty temporary folder, with no to
 
 Translates with a model running on your own computer, through [Ollama](https://ollama.com). Nothing leaves your machine, and there is nothing to pay; the quality depends on the model you pick and the speed on your hardware.
 
-1. Install Ollama and start it (the app, or `ollama serve`): `obt engines install ollama`, or by hand `curl -fsSL https://ollama.com/install.sh | sh` on macOS and Linux (it asks for your password) and `irm https://ollama.com/install.ps1 | iex` in PowerShell on Windows; see [ollama.com/download](https://ollama.com/download).
-2. Download a model, for example `ollama pull gemma3:4b` (about 3.4 GB; the app's suggested first model). Larger models translate better but need more memory.
+1. Install Ollama and start it (the app, or `ollama serve`): **Install…** on its card (or `obt engines install ollama`), or by hand `curl -fsSL https://ollama.com/install.sh | sh` on macOS and Linux (it asks for your password) and `irm https://ollama.com/install.ps1 | iex` in PowerShell on Windows; see [ollama.com/download](https://ollama.com/download).
+2. Download a model: **Download gemma3:4b** on the card (about 3.4 GB; the suggested first model), or `ollama pull <model>` by hand. Larger models translate better but need more memory.
 3. In **Settings → Engines**, open **Ollama (local models)** and choose one of the models you have installed (or type its name, `gemma3`, `qwen3:14b`…, when Ollama is not running). **Check now** checks that Ollama answers.
 
 OpenBookTranslation talks to `http://127.0.0.1:11434`; set `OLLAMA_HOST` (as for the `ollama` command) if your Ollama listens elsewhere. It asks for a 16k-token context window so that a chunk and its answer fit. Keep *Parallel requests* at 1 unless your Ollama is set up to serve several requests at once.

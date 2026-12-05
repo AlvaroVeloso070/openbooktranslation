@@ -338,7 +338,7 @@
           "system"
         ],
         "summary": "Engine Health",
-        "description": "Check whether an engine is ready. Runs only when called; cached for 30 s.\n\nFor ``claude-subscription`` the check sends one tiny request with the user's plan.",
+        "description": "Check whether an engine is ready. Runs only when called; cached for 30 s.\n\nFor ``claude-subscription`` the check sends one tiny request with the user's plan.\n``fresh=true`` skips the cache: the web UI asks so every 5 s while it waits for the user\nto sign in (E15-4), so the answer comes as soon as the sign-in is done.",
         "operationId": "engine_health",
         "parameters": [
           {
@@ -349,6 +349,18 @@
               "type": "string",
               "title": "Engine Id"
             }
+          },
+          {
+            "name": "fresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Check again even when a result is cached (sign-in polling).",
+              "default": false,
+              "title": "Fresh"
+            },
+            "description": "Check again even when a result is cached (sign-in polling)."
           }
         ],
         "responses": {
@@ -7673,6 +7685,17 @@
                 "type": "null"
               }
             ]
+          },
+          "onboarding_completed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Onboarding Completed"
           }
         },
         "type": "object",
@@ -7755,6 +7778,10 @@
           "updates": {
             "$ref": "#/components/schemas/UpdateSettingsOut"
           },
+          "onboarding_completed": {
+            "type": "boolean",
+            "title": "Onboarding Completed"
+          },
           "overridden": {
             "items": {
               "type": "string"
@@ -7786,6 +7813,7 @@
           "max_upload_mb",
           "log_level",
           "pipeline_defaults",
+          "onboarding_completed",
           "overridden",
           "data_dir",
           "host",

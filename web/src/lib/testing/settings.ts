@@ -1,7 +1,61 @@
-// Sample E12 settings, engines and credential objects for the settings window's tests.
+// Sample E12 settings, engines and credential objects for the settings window's tests, and the
+// E15 engine setup answers (health, install plans, installs).
+import type { Install, InstallPlan, InstallRecipe } from '@/features/engineSetup/setupApi'
 import type { CredentialStatus, SettingsIn, SettingsOut } from '@/features/settings/settingsApi'
-import type { EngineOut, ModelList } from '@/lib/api/types'
+import type { EngineHealthOut, EngineOut, HealthStatus, ModelList } from '@/lib/api/types'
 import { config } from './fixtures'
+
+/** An engine health answer. */
+export function healthOut(engine: string, status: HealthStatus, message: string | null = null, hint: string | null = null): EngineHealthOut {
+  return { engine, status, message, hint, checked_at: '2026-12-05T10:00:00Z', cached: false }
+}
+
+export function recipe(overrides: Partial<InstallRecipe> = {}): InstallRecipe {
+  return {
+    id: 'claude-subscription.linux.script',
+    engine_id: 'claude-subscription',
+    tool: 'claude',
+    vendor: 'Anthropic',
+    os: 'linux',
+    method: 'script',
+    command: "bash -c 'curl -fsSL https://claude.ai/install.sh | bash'",
+    documented_command: 'curl -fsSL https://claude.ai/install.sh | bash',
+    requires: ['bash', 'curl'],
+    mode: 'background',
+    source_url: 'https://docs.anthropic.com/en/docs/claude-code/setup',
+    note: null,
+    ...overrides,
+  }
+}
+
+export function installPlan(overrides: Partial<InstallPlan> = {}): InstallPlan {
+  return {
+    engine: 'claude-subscription',
+    status: 'recipe',
+    recipe: recipe(),
+    next_recipe: null,
+    manual_url: null,
+    message: 'Installs claude with the Anthropic installer.',
+    simulated: false,
+    ...overrides,
+  }
+}
+
+export function installOut(overrides: Partial<Install> = {}): Install {
+  return {
+    id: 'i1',
+    engine: 'claude-subscription',
+    recipe: recipe(),
+    status: 'running',
+    exit_code: null,
+    message: null,
+    tool_path: null,
+    terminal: null,
+    started_at: '2026-12-05T10:00:00Z',
+    finished_at: null,
+    ...overrides,
+  }
+}
 
 export function settingsOut(overrides: Partial<SettingsOut> = {}): SettingsOut {
   return {
@@ -13,6 +67,8 @@ export function settingsOut(overrides: Partial<SettingsOut> = {}): SettingsOut {
     log_level: 'INFO',
     pipeline_defaults: {},
     engines: {},
+    // Most tests are not about the first-run assistant (E15-6), which opens while this is false.
+    onboarding_completed: true,
     overridden: [],
     data_dir: { value: '/home/reader/.local/share/openbooktranslation', source: 'default' },
     host: { value: '127.0.0.1', source: 'default' },

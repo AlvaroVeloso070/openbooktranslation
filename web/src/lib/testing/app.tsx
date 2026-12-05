@@ -56,6 +56,7 @@ export function resetStores() {
     importFile: null,
     quitConfirmOpen: false,
     stopped: null,
+    onboardingOpen: false,
   })
   useAppSettings.getState().reset()
   useEngines.getState().reset()
