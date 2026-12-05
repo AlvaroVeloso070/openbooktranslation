@@ -1,6 +1,6 @@
 /**
- * Export (`/books/:slug/export`): pick a format the source allows, the device the EPUB is for,
- * and the cover; build the book (`POST .../exports`) with staged progress; read the report; and
+ * Export (`/books/:slug/export`): check the title and authors the exports are named after (E16),
+ * pick a format the source allows, the device the EPUB is for, and the cover; build the book (`POST .../exports`) with staged progress; read the report; and
  * download or open earlier exports.
  *
  * The device fills the book's `output.ereader` (E11), which the export reads from `pipeline.yaml`:
@@ -8,7 +8,9 @@
  * options. The two devices get the same EPUB today, so which of them was chosen is remembered in
  * this browser only, for the labels.
  *
- * "Open in reader" links to `/books/:slug/preview?export=<file name>`.
+ * "Open in reader" links to `/books/:slug/preview?export=<file name>`. File names carry the
+ * book's title, so they may have spaces and any letter: the link encodes the name, and the
+ * download links use the URLs the server gives (already encoded).
  */
 import { AlertTriangle, BookOpen, Check, ChevronLeft, Download, FileText, ImagePlus, Languages, Loader2, TabletSmartphone } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -31,6 +33,7 @@ import { numberProblem } from '@/lib/pipelineDefaults'
 import { percent } from '@/lib/progress'
 import { cn } from '@/lib/utils'
 import { DEVICE_NAME, deviceOf, ereaderFor, rememberDevice, savedDevice, type Device } from './ereader'
+import { TitleSection } from './TitleSection'
 
 const FORMAT_TEXT: Record<OutputFormat, { text: string; icon: typeof BookOpen }> = {
   epub: { text: 'For e-readers and reading apps.', icon: BookOpen },
@@ -162,6 +165,8 @@ export function ExportPage() {
               <AlertTriangle className="size-4" /> The book’s settings could not be read, so the export uses them as they are.
             </p>
           )}
+
+          <TitleSection book={book} reload={reload} format={format} busy={!!stage} />
 
           <Section title="Format">
             <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3" role="radiogroup" aria-label="Format">

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { chooseLanguage, expect, expectTranslated, importBook, openSection, paragraph, test, toasts } from './helpers'
+import { chooseLanguage, expect, expectTranslated, EXPORT_STEM, importBook, openSection, paragraph, test, toasts } from './helpers'
 
 test('import, change the book settings, translate to 100%, review and export the EPUB', async ({ page }) => {
   const slug = await importBook(page, { target: 'de' })
@@ -45,12 +45,12 @@ test('import, change the book settings, translate to 100%, review and export the
     .click()
   await page.getByRole('button', { name: 'Export EPUB' }).click()
   const report = page.getByRole('region', { name: 'Export report' })
-  await expect(report).toContainText(/\.pt-BR\.epub/)
+  await expect(report).toContainText(`${EXPORT_STEM}.epub`)
   await expect(report).toContainText('25 of 25')
   const downloading = page.waitForEvent('download')
   await report.getByRole('link', { name: 'Download' }).click()
   const download = await downloading
-  expect(download.suggestedFilename()).toMatch(/\.pt-BR\.epub$/)
+  expect(download.suggestedFilename()).toBe(`${EXPORT_STEM}.epub`)
   const bytes = readFileSync(await download.path())
   expect(bytes.subarray(0, 2).toString()).toBe('PK')
   expect(bytes.length).toBeGreaterThan(1000)

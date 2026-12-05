@@ -14,6 +14,7 @@ import createClient from 'openapi-fetch'
 import { toast } from 'sonner'
 import type { paths } from './schema'
 import type {
+  BookMetadataIn,
   CheckFilter,
   CheckName,
   ErrorInfo,
@@ -193,6 +194,15 @@ export const api = {
       o,
     ),
   deleteCover: (slug: string, o?: CallOptions) => call(() => client.DELETE('/api/projects/{slug}/cover', at(slug)), o),
+
+  /** The title and authors in the target language (E16), and the name the exports get. */
+  metadata: (slug: string, o?: CallOptions) => call(() => client.GET('/api/projects/{slug}/metadata', at(slug)), o),
+  saveMetadata: (slug: string, body: BookMetadataIn, o?: CallOptions) => call(() => client.PUT('/api/projects/{slug}/metadata', { ...at(slug), body }), o),
+  /** Ask the engine now. Rejects with 409 `metadata_edited` when the user edited them, unless `replaceEdit`. */
+  suggestMetadata: (slug: string, replaceEdit = false, o?: CallOptions) =>
+    call(() => client.POST('/api/projects/{slug}/metadata/suggest', { ...at(slug), body: { replace_edit: replaceEdit } }), o),
+  /** Back to the original title and authors (the next job suggests them again). */
+  resetMetadata: (slug: string, o?: CallOptions) => call(() => client.DELETE('/api/projects/{slug}/metadata', at(slug)), o),
 }
 
 const enc = encodeURIComponent

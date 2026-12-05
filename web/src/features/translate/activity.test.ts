@@ -61,6 +61,20 @@ describe('activity feed', () => {
     expect(activityFromEvent(event('chunk.revised', { block_ids: ['0000-00001'] }))).toBeNull()
   })
 
+  it('describes the title stage, and skips a title that was not saved', () => {
+    expect(text(event('stage.started', { stage: 'metadata' }))).toEqual({ text: 'Translating the title…', tone: 'muted' })
+    expect(text(event('stage.completed', { stage: 'metadata', title: 'Três Fábulas', authors: ['Esopo'], saved: true }))).toEqual({
+      text: 'Title translated: “Três Fábulas”',
+      tone: 'muted',
+    })
+    expect(activityFromEvent(event('stage.completed', { stage: 'metadata', title: null, authors: null, saved: false }))).toBeNull()
+    expect(text(event('stage.failed', { stage: 'metadata', error: 'The engine is unavailable', kind: 'EngineUnavailable' }))).toEqual({
+      text: 'Could not translate the title: The engine is unavailable',
+      tone: 'warn',
+    })
+    expect(text(event('stage.failed', { stage: 'metadata' }))).toEqual({ text: 'Could not translate the title.', tone: 'warn' })
+  })
+
   it('keeps the newest lines first, up to the limit', () => {
     let feed: ActivityItem[] = []
     for (let i = 0; i < FEED_LIMIT + 5; i++) feed = pushActivity(feed, { id: i, at: i, kind: 'started' })

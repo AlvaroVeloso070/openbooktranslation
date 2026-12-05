@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { BlockOut, DocumentOut, ExportFileOut } from '@/lib/api/types'
 import type { BookLocation, FoliateBook } from '@/lib/foliate'
@@ -327,6 +328,18 @@ describe('Preview', () => {
     expect(fake.readers).toHaveLength(0)
     // No page layouts for plain text.
     expect(screen.queryByRole('radiogroup', { name: 'Pages' })).not.toBeInTheDocument()
+  })
+
+  it('opens an export named with spaces and accents (?export=<encoded name>)', async () => {
+    const named = exportFile('Três Fábulas de Esopo - Esopo.epub')
+    expect(named.url).toBe('/api/projects/three-fables/exports/Tr%C3%AAs%20F%C3%A1bulas%20de%20Esopo%20-%20Esopo.epub')
+    vi.spyOn(toast, 'error').mockImplementation(() => 1)
+    // Not the one opened by default: the newest EPUB comes first.
+    serve([EPUB, TXT, named], { [`GET ${named.url}`]: () => new Response('epub') })
+    await openReader(`/books/three-fables/preview?export=${encodeURIComponent(named.name)}`)
+    await waitFor(() => expect(fake.readers).toHaveLength(1))
+    expect(fake.readers[0].url).toBe(named.url)
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('switches to another export and back from the menu', async () => {
