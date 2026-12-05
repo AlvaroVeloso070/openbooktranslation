@@ -222,6 +222,6 @@ As a developer, I want one typed client and a reliable event stream.
 - **Backend follow-ups (not changed here):**
   - `server/security.py`'s `inline_script_hashes` docstring still says SvelteKit boots from an inline script; the React build has one inline script too (the appearance boot script), so only the wording is stale.
   - The sidebar footer shows the server version (and the fake-engine override); it should show the default engine and its health once E12's settings and `/health` data are in the schema.
-  - Library cards need `cover_url` and `chapters` on `ProjectSummaryOut` (E12).
-- **Repo follow-ups:** the root `.gitignore` keeps `web/.svelte-kit/` so old clones stay clean; drop it after E13. The main bundle is about 700 kB (gzip about 220 kB); split routes with `React.lazy` when the screens land, so foliate-js loads only with Preview.
+  - Library cards use `cover_url` and `chapters` from `ProjectSummaryOut` since E12 was merged (done).
+- **Repo follow-ups:** The main bundle is about 700 kB (gzip about 220 kB); split routes with `React.lazy` when the screens land, so foliate-js loads only with Preview.
 - **To reconcile in E13-6/7:** the MVP's `quality.ts` (`diffWords`) and the prototype's `diff.ts`; the prototype imports `foliate-js/view.js`, while ADR 0004/0009 keep the paginator-only import (`src/lib/foliate.ts`).
