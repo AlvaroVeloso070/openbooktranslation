@@ -58,9 +58,9 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: lint (prettier + eslint)
+      - name: lint (prettier + oxlint)
         run: pnpm lint
-      - name: svelte-check
+      - name: typecheck (tsc)
         run: pnpm check
       - name: vitest
         run: pnpm test

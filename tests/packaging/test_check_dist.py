@@ -64,7 +64,7 @@ def sdist_files(version: str = VERSION) -> dict[str, str]:
         "web/package.json": "{}",
         "web/pnpm-lock.yaml": "",
         "web/vite.config.ts": "",
-        "web/src/routes/+page.svelte": "",
+        "web/src/main.tsx": "",
         **{f"src/{name}": text for name, text in {**PACKAGE_FILES, **UI_FILES}.items()},
     }
 

@@ -102,7 +102,7 @@ only-include = [
 artifacts = ["src/openbooktranslation/server/static/**"]
 exclude = [
     "web/node_modules",
-    "web/.svelte-kit",
+    "web/dist",
     "web/build",
     "web/test-results",
     "web/playwright-report",

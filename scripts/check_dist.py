@@ -61,7 +61,7 @@ SDIST_REQUIRED = (
     f"src/{STATIC}/index.html",
 )
 SDIST_REQUIRED_PATTERNS = {
-    "web sources": re.compile(r"^web/src/.+\.svelte$"),
+    "web sources": re.compile(r"^web/src/.+\.tsx$"),
     "built UI scripts": re.compile(rf"^src/{STATIC}/_app/immutable/.+\.js$"),
 }
 SDIST_FORBIDDEN = re.compile(

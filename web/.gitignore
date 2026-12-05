@@ -1,13 +1,7 @@
 node_modules
 
-# Output
-.output
-.vercel
-.netlify
-.wrangler
-.cloudflare
-/.svelte-kit
-/build
+# Output (the build goes to ../src/openbooktranslation/server/static)
+dist
 
 # OS
 .DS_Store
@@ -22,5 +16,7 @@ Thumbs.db
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+
 # Playwright
 test-results
+playwright-report
