@@ -155,6 +155,10 @@ def kill_tree(
         with contextlib.suppress(ProcessLookupError):
             process.kill()
         return
+    if sys.platform == "win32":  # pragma: no cover - a POSIX platform faked on Windows
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        return
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGKILL)
 
