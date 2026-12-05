@@ -45,7 +45,8 @@ def is_loopback(host: str) -> bool:
 
 def inline_script_hashes(index_html: Path | None) -> list[str]:
     """CSP ``'sha256-...'`` sources for the inline scripts of the built UI's ``index.html``
-    (SvelteKit boots from one), so ``script-src`` needs no ``'unsafe-inline'``."""
+    (the React app has one, which applies the saved theme before the first paint), so
+    ``script-src`` needs no ``'unsafe-inline'``."""
     if index_html is None or not index_html.is_file():
         return []
     html = index_html.read_text(encoding="utf-8")

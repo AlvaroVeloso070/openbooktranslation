@@ -276,8 +276,7 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
             <div className="flex items-center gap-3">
               <Slider
                 id={fieldId('engine.concurrency')}
-                // The track's muted colour is close to the sheet's background: lift it.
-                className="flex-1 [&_[data-slot=slider-track]]:bg-foreground/12"
+                className="flex-1"
                 aria-label="Parallel requests"
                 min={1}
                 max={16}
