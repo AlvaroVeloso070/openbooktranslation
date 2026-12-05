@@ -9,10 +9,13 @@ from typing import Annotated, cast
 
 from fastapi import Depends, Request
 
+from openbooktranslation.engines.install.runner import InstallRunner
 from openbooktranslation.engines.registry import EngineRegistry
 from openbooktranslation.pipeline.events import EventBus
 from openbooktranslation.pipeline.jobs import JobManager
+from openbooktranslation.server.fake_setup import FakeSetup
 from openbooktranslation.server.health import DEFAULT_TTL, HealthCache
+from openbooktranslation.server.model_pull import PullManager
 from openbooktranslation.server.sse import HEARTBEAT_INTERVAL, SleepFn
 from openbooktranslation.settings import Settings
 from openbooktranslation.storage.project import Project, ProjectStore
@@ -53,6 +56,12 @@ class AppState:
     sleep: SleepFn = field(default=asyncio.sleep)
     stopping: asyncio.Event = field(default_factory=asyncio.Event)
     """Set when the server starts shutting down: open event streams end."""
+    installs: InstallRunner = field(default_factory=InstallRunner)
+    """Engine tool installs (E15), one at a time."""
+    pulls: PullManager | None = None
+    """Ollama model downloads (E15); set up by ``create_app``."""
+    fake_setup: FakeSetup | None = None
+    """The simulated engine setup; only under ``--engine-override fake``."""
 
     @property
     def bus(self) -> EventBus:

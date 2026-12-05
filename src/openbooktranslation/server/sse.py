@@ -1,4 +1,5 @@
-"""Server-sent events for one job (``GET /api/projects/{slug}/jobs/{id}/events``).
+"""Server-sent events for one job (``GET /api/projects/{slug}/jobs/{id}/events``), and for the
+engine setup tasks (an install, an Ollama model download: :func:`task_event_stream`).
 
 The stream is:
 
@@ -23,6 +24,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from openbooktranslation.engines.install.log import FINISHED, TaskLog
 from openbooktranslation.pipeline.events import TERMINAL_EVENTS, Event, EventBus
 from openbooktranslation.pipeline.jobs import JobManager
 from openbooktranslation.pipeline.runner import progress_counts, progress_data
@@ -144,3 +146,70 @@ async def job_event_stream(
 
 def _event_message(run_id: str, event: Event) -> str:
     return sse_message(event.model_dump_json(), event=event.type, id=event_id(run_id, event))
+
+
+# ---------------------------------------------------------------- setup tasks (E15)
+
+
+def parse_task_event_id(value: str | None, task_id: str) -> int:
+    """The ``seq`` in a ``Last-Event-ID`` of the form ``<task id>-<seq>`` (0: start over)."""
+    if not value:
+        return 0
+    task, _, seq = value.strip().rpartition("-")
+    if task != task_id or not seq.isdigit():
+        return 0
+    return int(seq)
+
+
+async def task_event_stream(
+    log: TaskLog[Any],
+    *,
+    task_id: str,
+    last_event_id: str | None = None,
+    heartbeat_interval: float = HEARTBEAT_INTERVAL,
+    sleep: SleepFn = asyncio.sleep,
+    stopping: asyncio.Event | None = None,
+) -> AsyncIterator[str]:
+    """The SSE text of a setup task's log (an install, a model download).
+
+    Each event goes out with ``event: <type>`` and ``id: <task id>-<seq>``; the events after
+    ``Last-Event-ID`` (or all those still buffered) come first. A ``: heartbeat`` comment
+    follows every ``heartbeat_interval`` seconds of silence. The stream ends after the
+    ``finished`` event, or when ``stopping`` is set (server shutdown).
+    """
+    after = parse_task_event_id(last_event_id, task_id)
+    getter: asyncio.Future[list[Any]] | None = None
+    ticker: asyncio.Future[Any] | None = None
+    stop = asyncio.ensure_future((stopping or asyncio.Event()).wait())
+    first = True
+    try:
+        while True:
+            if getter is None:
+                getter = asyncio.ensure_future(log.next_events(after))
+            ticker = asyncio.ensure_future(sleep(heartbeat_interval))
+            done, _ = await asyncio.wait(
+                {getter, ticker, stop}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if stop in done:
+                return
+            if getter not in done:
+                yield HEARTBEAT
+                continue
+            ticker.cancel()
+            events = getter.result()
+            getter = None
+            if not events:
+                return
+            for event in events:
+                after = event.seq
+                message = sse_message(
+                    event.model_dump_json(), event=event.type, id=f"{task_id}-{event.seq}"
+                )
+                yield (f"retry: {RETRY_MS}\n" + message) if first else message
+                first = False
+                if event.type == FINISHED:
+                    return
+    finally:
+        for future in (getter, ticker, stop):
+            if future is not None:
+                future.cancel()

@@ -40,11 +40,14 @@ class HealthCache:
         monotonic: Callable[[], float] = time.monotonic,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         engine_options: Callable[[str], Mapping[str, Any]] | None = None,
+        override: Callable[[str], EngineHealth | None] | None = None,
     ) -> None:
         """``engine_options(engine_id)``: options for building the engine (its ``cli_path``
-        setting), asked at every check."""
+        setting), asked at every check. ``override(engine_id)``: a health to report instead of
+        probing the engine (the simulated setup of ``--engine-override fake``), or ``None``."""
         self.registry = registry
         self.engine_options = engine_options
+        self.override = override
         self.ttl = ttl
         self.timeout = timeout
         self._monotonic = monotonic
@@ -80,10 +83,15 @@ class HealthCache:
             return result
 
     def invalidate(self, engine_id: str) -> None:
-        """Forget the cached result (the engine's credentials or tool location changed)."""
+        """Forget the cached result (the engine's credentials or tool location changed, or its
+        tool was just installed or signed in)."""
         self._results.pop(engine_id, None)
 
     async def _probe(self, engine_id: str) -> EngineHealth:
+        if self.override is not None:
+            simulated = self.override(engine_id)
+            if simulated is not None:
+                return simulated
         try:
             options: Mapping[str, Any] = (
                 {} if self.engine_options is None else self.engine_options(engine_id)
