@@ -92,7 +92,7 @@ As a user, I want a calm, consistent app with all settings in one place.
   - the key is never kept in client state after saving and never written to `localStorage`.
 
 ### E13-3 API client and job events
-**Progress:** done, except that the time-left estimate is ported (`src/lib/eta.ts`, with its tests) but first fed by real events in the Translate screen (E13-5).
+**Progress:** done. The time-left estimate (`src/lib/eta.ts`, with its tests) is fed by real `chunk.completed` events and E12's token counts in the Translate screen (E13-5).
 
 As a developer, I want one typed client and a reliable event stream.
 
@@ -115,6 +115,8 @@ As a developer, I want one typed client and a reliable event stream.
 - Drop a file anywhere to import, with the sheet for target language and preset, and upload progress. PDF needs the `pdf` extra: show the server's message.
 
 ### E13-5 Translate screen and book settings
+**Progress:** done. The Translate screen (`src/features/translate/`) and the book settings sheet with the glossary editor (`src/features/book/BookSettingsSheet.tsx`, `GlossaryEditor.tsx`) are wired to the real API; the time-left estimate is fed by `chunk.completed` events and the project's `tokens`/`tokens_done`. See the notes below for the choices made.
+
 **Acceptance criteria**
 - **Controls:**
   - an engine and model select, grouped by engine; engines that are not set up are disabled, with their hint;
@@ -189,7 +191,7 @@ As a developer, I want one typed client and a reliable event stream.
 - [ ] Vitest component tests (Testing Library):
   - settings window: [x] theme switch persists; [ ] API key save, remove and no-keychain states, with the key not kept after save;
   - [x] library: cards, filter and sort, import sheet;
-  - translate screen: SSE-driven progress via a fake `EventSource`, pause waits for `job.paused`, rate-limit countdown and auto-resume;
+  - [x] translate screen: SSE-driven progress via a fake `EventSource`, pause waits for `job.paused`, rate-limit countdown and auto-resume (plus the book settings sheet and the glossary editor);
   - [x] review: edit and save with 422 problems, dismiss and undo, retranslate with a note, paging;
   - preview: layout switch keeps the chapter;
   - export: device fills `output.ereader`, cover upload, report.
@@ -242,3 +244,16 @@ As a developer, I want one typed client and a reliable event stream.
     - Per-document review counts (blocks with open findings, revised blocks) in `DocumentOut`, so the rail and the filter counts need no `/findings` scan, and *Corrected* can show its count.
     - `status` on the blocks listing takes one value; *needs attention* needs two requests per chapter (`check=any` and `status=failed`).
   - **UI follow-ups:** the sidebar's Review badge still counts failed blocks only (it could add `findings.blocks` from the project); an e2e spec for Review comes with E13-9.
+- **E13-5 (Translate screen and book settings):**
+  - **Engine and model select** (`features/translate/EngineModelSelect.tsx`, store `features/translate/engines.ts`): engines from `GET /api/engines`, models from `.../models` for every engine. Health is checked when the select opens (results reused for a minute), never when the screen loads, because the `claude-subscription` and `gemini-cli` checks send a request with the user's plan; under `--engine-override fake` nothing is checked and the select says so. An engine whose check is not `ok` is listed with its message and hint and its models are disabled (the current one stays selectable). The model in `pipeline.yaml` stays free text: a model missing from the list is still shown. The settings window's Engines panel (E13-2) can reuse the store.
+  - **Engine, model and effort** on the screen save `pipeline.yaml` at once (`PUT .../pipeline`); they are locked while a job runs (a running job keeps its settings; a paused one picks up the change on resume). Effort is disabled for engines without `supports_effort`.
+  - **Progress:** a run over the whole book uses the stream's counts as they arrive; the project is fetched again after events (at once for lifecycle events, at most every 800 ms for progress) for the chapters, tokens, usage and findings. Speed is paragraphs a minute over the same sliding window as the time left. "Sent" counts input plus cache tokens. Cost shows dollars when the engine reports them, else "Included in your plan" (subscription), "Free" (Ollama, fake) or "Not reported".
+  - **Failed paragraphs:** the list merges the stored failures (`GET .../blocks?status=failed` for chapters with failures, grouped by chapter and error) with the stream's `chunk.failed` reports that are newer than the last load; each group has Retry (`POST .../retranslate` per block, as in the MVP), available when no run is active. The banner's "Retry N" starts a new run (it translates pending and failed paragraphs).
+  - **Stop** is the prototype's name for cancel; it waits for `job.cancelled` like pause waits for `job.paused`.
+  - **Book settings sheet:** everything the MVP Configure form had, plus the engine and model select, effort and parallel requests; presets are named as in the import sheet (Quick, Careful). The form loads when the sheet opens; Close discards unsaved changes. "Run analysis now" needs saved changes and no running job.
+  - **Shared files touched:** none of `router.tsx`, `routes.ts`, `client.ts`, `types.ts`, `fixtures.ts` or `index.css`. New endpoints (models) are called with `call(() => client.GET(...))`. `features/book/BookRoute.test.tsx` lost its Translate placeholder row.
+  - **Follow-ups:**
+    - Retrying a group calls `retranslate` once per paragraph (one job each). A backend route that retries a list of blocks (or `POST .../jobs` with block ids) would make it one job.
+    - `ProjectOut.engine` has no effort: the screen reads it from `GET .../pipeline` (one more request on open). Adding `effort` to `EngineRef` would save it.
+    - Health has no "all engines" route; the select sends one request per engine.
+    - `components/ui/slider.tsx`'s track colour (`bg-muted`) barely shows on the sheet's background; the sheet lifts it locally. Worth fixing in the component when another screen uses a slider.
