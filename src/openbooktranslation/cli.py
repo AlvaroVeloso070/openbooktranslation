@@ -6,6 +6,7 @@ import asyncio
 import getpass
 import platform
 import shutil
+import subprocess
 import sys
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
@@ -35,7 +36,11 @@ from openbooktranslation.engines.credentials import (
     KeychainUnavailable,
 )
 from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
-from openbooktranslation.engines.locate import find_cli
+from openbooktranslation.engines.install.plan import InstallPlan, plan_install, tool_which
+from openbooktranslation.engines.install.recipes import command_text
+from openbooktranslation.engines.install.signin import SIGN_IN, sign_in_argv
+from openbooktranslation.engines.install.terminal import open_terminal
+from openbooktranslation.engines.locate import child_env, find_cli
 from openbooktranslation.engines.registry import EngineInfo, create_engine, list_engines
 from openbooktranslation.formats.base import detect_format
 from openbooktranslation.formats.errors import BookError
@@ -99,7 +104,10 @@ projects_app = typer.Typer(
 )
 app.add_typer(projects_app, name="projects")
 engines_app = typer.Typer(
-    help="Engine credentials: the Anthropic API key in the OS keychain.",
+    help=(
+        "Engine setup: install an engine's tool, open its sign-in, and keep the Anthropic API "
+        "key in the OS keychain."
+    ),
     no_args_is_help=True,
     add_completion=False,
 )
@@ -260,6 +268,10 @@ def doctor(
         typer.echo(line)
         if health.status is not HealthStatus.OK:
             typer.echo(f"    hint: {health.hint or info.setup_hint}")
+        if health.status is HealthStatus.NOT_INSTALLED:
+            line = _install_line(_install_plan(info.id))
+            if line is not None:
+                typer.echo(f"    install: {line}")
         if credentials.supports_keychain(info.id):
             typer.echo(f"    credentials: {_credential_source(info.id)}")
 
@@ -360,6 +372,135 @@ def key_status(engine: KeyEngine = "anthropic-api") -> None:
         typer.echo(f"Keychain: {status.backend}")
     else:
         typer.echo(f"Keychain: none available. {credentials.NO_KEYCHAIN_HINT}")
+
+
+# ---------------------------------------------------------------- engines install / login (E15)
+
+
+def _setup_platform() -> str:
+    """The OS install plans are made for (tests replace it)."""
+    return sys.platform
+
+
+def _install_plan(engine_id: str) -> InstallPlan:
+    return plan_install(engine_id, _setup_platform(), tool_which(shutil.which))
+
+
+def _install_line(plan: InstallPlan) -> str | None:
+    """How ``obt doctor`` suggests installing a missing tool."""
+    if plan.status == "not_needed":
+        return None
+    if plan.recipe is None:
+        return f"{plan.message} {plan.manual_url or ''}".strip()
+    first = f"{plan.recipe.command}  (`obt engines install {plan.engine_id}`"
+    return f"{first}; source: {plan.recipe.source_url})"
+
+
+def run_installer(argv: list[str], env: dict[str, str]) -> int:
+    """Run an installer in this terminal (its prompts work here) and return its exit code."""
+    return subprocess.run(argv, env=env, check=False).returncode  # noqa: S603 - a recipe argv
+
+
+def _setup_engine(engine_id: str) -> EngineInfo:
+    for info in list_engines():
+        if info.id == engine_id:
+            return info
+    known = ", ".join(info.id for info in list_engines())
+    _fail(f"unknown engine {engine_id!r}; known engines: {known}", EXIT_USAGE)
+
+
+SetupEngine = Annotated[str, typer.Argument(help="The engine, e.g. claude-subscription.")]
+
+
+@engines_app.command("install")
+def engines_install(
+    ctx: typer.Context,
+    engine: SetupEngine,
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Run the installer without asking first.")
+    ] = False,
+) -> None:
+    """Install an engine's tool with the vendor's official installer.
+
+    Prints the exact command and its source, asks before running it (unless --yes), and runs
+    it in this terminal. When a prerequisite is missing (Node.js for the Gemini CLI), that is
+    installed first; run the command again afterwards.
+    """
+    _setup_engine(engine)
+    settings = _state(ctx).settings()
+    plan = _install_plan(engine)
+    if plan.status == "not_needed":
+        typer.echo(f"{engine}: there is nothing to install.")
+        return
+    recipe = plan.recipe
+    if recipe is None:
+        typer.echo(f"{engine}: {plan.message}")
+        if plan.manual_url:
+            typer.echo(f"Instructions: {plan.manual_url}")
+        raise typer.Exit(code=EXIT_FAILURE)
+    if plan.next_recipe is not None:
+        typer.echo(plan.message)
+    typer.echo(f"The {recipe.vendor} installer for `{recipe.tool}` will run:")
+    typer.echo(f"  {recipe.command}")
+    typer.echo(f"Source: {recipe.source_url}")
+    if recipe.note:
+        typer.echo(f"Note: {recipe.note}")
+    if not yes and not typer.confirm("Run it now?", default=False):
+        typer.echo("Nothing was run.")
+        raise typer.Exit(code=EXIT_FAILURE)
+    tool = find_cli(recipe.argv[0], which=shutil.which)
+    if tool is None:
+        _fail(f"`{recipe.argv[0]}` was not found")
+    code = run_installer([tool.path, *recipe.argv[1:]], child_env(tool.path))
+    if code != 0:
+        _fail(f"the installer failed (exit code {code})", code)
+    override = settings.cli_path(engine) if recipe.engine_id == engine else None
+    installed = find_cli(recipe.tool, override, which=shutil.which)
+    if installed is None:
+        typer.echo(
+            f"The installer finished, but `{recipe.tool}` was not found yet. Open a new "
+            "terminal, or set its location in Settings → Engines."
+        )
+    else:
+        typer.echo(f"Installed: `{recipe.tool}` is at {installed.path}.")
+    if plan.next_recipe is not None:
+        typer.echo(f"Now run `obt engines install {engine}` again for `{plan.next_recipe.tool}`.")
+    elif engine in SIGN_IN:
+        typer.echo(f"Next, sign in: obt engines login {engine} --open")
+
+
+@engines_app.command("login")
+def engines_login(
+    ctx: typer.Context,
+    engine: SetupEngine,
+    open_window: Annotated[
+        bool, typer.Option("--open", help="Open a terminal window running the sign-in.")
+    ] = False,
+) -> None:
+    """Show the vendor's sign-in command for an engine (with --open, open it in a new terminal).
+
+    You sign in in the vendor's own tool; OpenBookTranslation never sees your credentials.
+    Check the result with `obt doctor --engine <id>`.
+    """
+    info = _setup_engine(engine)
+    entry = SIGN_IN.get(engine)
+    if entry is None or info.cli_name is None:
+        _fail(f"{engine} has no sign-in command (see `obt doctor --engine {engine}`)", EXIT_USAGE)
+    settings = _state(ctx).settings()
+    tool = find_cli(info.cli_name, settings.cli_path(engine), which=shutil.which)
+    if tool is None:
+        _fail(f"`{info.cli_name}` was not found; install it with `obt engines install {engine}`")
+    argv = sign_in_argv(engine, tool.path) or [tool.path]
+    command = command_text(argv, windows=_setup_platform() == "win32")
+    if not open_window:
+        typer.echo(f"Run: {command}")
+        typer.echo(entry.instructions.replace("In the window that opens, ", "Then, "))
+        return
+    result = open_terminal(argv, env=child_env(tool.path))
+    if not result.opened:
+        _fail(f"no terminal could be opened; run this yourself: {command}")
+    typer.echo(f"Opened a terminal ({result.terminal}) running: {command}")
+    typer.echo(entry.instructions)
 
 
 # ---------------------------------------------------------------- translate

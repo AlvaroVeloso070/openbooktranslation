@@ -9,19 +9,22 @@ local Ollama never goes through an HTTP proxy. There are no credentials to handl
   expected answer (structured outputs), plus ``options.num_ctx`` so a chunk, its context and
   the answer fit in the model's context window.
 - ``GET /api/tags`` lists the installed models (``health()``).
+- ``POST /api/pull`` downloads a model, streaming its progress as JSON lines
+  (:meth:`OllamaEngine.pull_model`, E15-5). The engine never runs the ``ollama`` binary.
 
 Docs: https://docs.ollama.com/api/chat and https://docs.ollama.com/api/tags, checked
-2026-12-04.
+2026-12-04; https://docs.ollama.com/api/pull, checked 2026-12-05.
 """
 
 from __future__ import annotations
 
 import asyncio
 import email.utils
+import json
 import logging
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any, ClassVar, cast
 from urllib.parse import urlsplit
 
@@ -72,7 +75,31 @@ DEFAULT_NUM_CTX = 16384
 DEFAULT_TIMEOUT_SECONDS = 1800.0
 CONNECT_TIMEOUT_SECONDS = 10.0
 HEALTH_TIMEOUT_SECONDS = 15.0
+PULL_READ_TIMEOUT_SECONDS = 600.0
+"""Longest silence accepted while a model downloads (Ollama sends progress continuously)."""
 _SHOWN_MODELS = 5
+
+RECOMMENDED_MODEL = "gemma3:4b"
+"""The model the app offers to download first: Google's Gemma 3 4B (about 3.4 GB, a 128K
+context, trained on over 140 languages), small enough for most laptops. Chosen from
+https://ollama.com/library/gemma3 on 2026-12-05."""
+RECOMMENDED_MODEL_SIZE = "3.4 GB"
+RECOMMENDED_MODEL_DESCRIPTION = (
+    "Gemma 3 4B by Google: a small multilingual model that runs on most computers."
+)
+
+
+class PullProgress(BaseModel):
+    """One progress report of a model download (``POST /api/pull``)."""
+
+    status: str
+    """Ollama's status text (``pulling manifest``, ``pulling <digest>``, ``verifying sha256
+    digest``, ``writing manifest``, ``success``)."""
+    digest: str | None = None
+    total: int | None = None
+    """Bytes of the layer being downloaded."""
+    completed: int | None = None
+    """Bytes of it downloaded so far."""
 
 
 def ollama_base_url(value: str | None) -> str:
@@ -121,6 +148,35 @@ def _model_names(data: Any) -> list[str]:
         if isinstance(name, str):
             names.append(name)
     return names
+
+
+def _pull_progress(line: str, name: str) -> PullProgress | None:
+    """One JSON line of a ``/api/pull`` stream; raises :class:`EngineError` for an error."""
+    text = line.strip()
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    entry = cast(dict[str, Any], data)
+    error = entry.get("error")
+    if error is not None:
+        raise EngineError(f"Ollama could not download {name!r}: {str(error)[:300]}")
+    status = entry.get("status")
+    if not isinstance(status, str):
+        return None
+    total = entry.get("total")
+    completed = entry.get("completed")
+    digest = entry.get("digest")
+    return PullProgress(
+        status=status,
+        digest=digest if isinstance(digest, str) else None,
+        total=total if isinstance(total, int) else None,
+        completed=completed if isinstance(completed, int) else None,
+    )
 
 
 def _same_model(wanted: str, installed: str) -> bool:
@@ -230,6 +286,49 @@ class OllamaEngine:
             return _model_names(response.json())
         except ValueError:
             raise EngineUnavailable("Ollama sent invalid JSON.") from None
+
+    async def pull_model(self, name: str) -> AsyncIterator[PullProgress]:
+        """Download ``name`` into Ollama (``POST /api/pull``), yielding its progress.
+
+        The last report has the status ``success``. Raises :class:`EngineUnavailable` when
+        Ollama cannot be reached (with the install/start hint) or stops answering, and
+        :class:`EngineError` when Ollama reports an error (an unknown model, a full disk...).
+        """
+        body = {"model": name, "stream": True}
+        timeout = httpx2.Timeout(PULL_READ_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
+        try:
+            async with (
+                httpx2.AsyncClient(
+                    base_url=self.base_url,
+                    transport=self._transport,
+                    timeout=timeout,
+                    trust_env=False,
+                ) as client,
+                client.stream("POST", "/api/pull", json=body) as response,
+            ):
+                if response.status_code != 200:
+                    await response.aread()
+                    raise EngineError(
+                        f"Ollama could not download {name!r} "
+                        f"({response.status_code}): {_error_text(response)}"
+                    )
+                success = False
+                async for line in response.aiter_lines():
+                    progress = _pull_progress(line, name)
+                    if progress is None:
+                        continue
+                    success = success or progress.status == "success"
+                    yield progress
+                if not success:
+                    raise EngineUnavailable(f"Ollama stopped before {name!r} was downloaded.")
+        except httpx2.TimeoutException as exc:
+            raise EngineUnavailable(
+                f"Ollama stopped answering while downloading {name!r} ({type(exc).__name__})."
+            ) from exc
+        except httpx2.TransportError as exc:
+            raise EngineUnavailable(
+                f"Could not reach Ollama at {self.base_url} ({type(exc).__name__}). " + INSTALL_HINT
+            ) from exc
 
     async def translate(self, req: TranslationRequest) -> TranslationResult:
         model = self._model(req.model)
