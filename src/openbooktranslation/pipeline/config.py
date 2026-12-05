@@ -36,6 +36,7 @@ from openbooktranslation.formats.epub.ereader import (
     EreaderOptions,
     PageNumbers,
 )
+from openbooktranslation.formats.pdf_export.document import PageSize, PdfOptions
 
 AUTO_LANGUAGE = "auto"
 DEFAULT_ENGINE = "claude-subscription"
@@ -47,13 +48,14 @@ CONFIG_HEADER = "# OpenBookTranslation pipeline configuration (docs/architecture
 # A pragmatic BCP 47 shape check: a 2-3 letter primary subtag, then alphanumeric subtags.
 _LANGUAGE_TAG_RE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*")
 
-OutputFormat = Literal["epub", "bilingual-epub", "md", "txt", "docx"]
+OutputFormat = Literal["epub", "bilingual-epub", "md", "txt", "docx", "pdf"]
 
+# PDF comes last everywhere, so the default (the first format) stays the source's own.
 _OUTPUT_FORMATS: dict[str, tuple[OutputFormat, ...]] = {
-    "epub": ("epub", "bilingual-epub"),
-    "md": ("md",),
-    "txt": ("txt",),
-    "docx": ("docx", "epub"),
+    "epub": ("epub", "bilingual-epub", "pdf"),
+    "md": ("md", "pdf"),
+    "txt": ("txt", "pdf"),
+    "docx": ("docx", "epub", "pdf"),
 }
 
 
@@ -62,9 +64,10 @@ def valid_output_formats(source_format: str) -> tuple[OutputFormat, ...]:
 
     Writers produce a translated copy of the source, so the output keeps the source's format;
     EPUB sources can also be written as ``bilingual-epub`` (each original block followed by its
-    translation). DOCX books can also be exported as EPUB (built from the model, E08). PDF
-    books are stored as EPUB (converted at import), so their source format is ``epub`` and
-    they get the EPUB choices, ``bilingual-epub`` included.
+    translation). DOCX books can also be exported as EPUB (built from the model, E08). Every
+    book can also be exported as ``pdf`` (made from the translated EPUB, E16). PDF books are
+    stored as EPUB (converted at import), so their source format is ``epub`` and they get the
+    EPUB choices, ``bilingual-epub`` included.
     """
     return _OUTPUT_FORMATS.get(source_format, ())
 
@@ -225,12 +228,27 @@ class EreaderConfig(_Section):
         )
 
 
+class PdfConfig(_Section):
+    """Options of the ``pdf`` output (E16)."""
+
+    page_size: PageSize = "a5"
+    """``a5``, ``a4``, ``us-letter`` or ``6x9in`` (a common paperback size)."""
+    toc: bool = True
+    """Add a table of contents (when the book has at least two headings)."""
+
+    def options(self) -> PdfOptions:
+        """The renderer's options (with the system's fonts, for scripts Typst lacks)."""
+        return PdfOptions(page_size=self.page_size, toc=self.toc)
+
+
 class OutputConfig(_Section):
     format: OutputFormat = "epub"
     """Must be valid for the source (``epub`` or ``bilingual-epub`` for EPUB and PDF, ``md`` for
-    Markdown, ``txt`` for TXT, ``docx`` or ``epub`` for DOCX)."""
+    Markdown, ``txt`` for TXT, ``docx`` or ``epub`` for DOCX); ``pdf`` is valid for every
+    source."""
     bilingual: BilingualConfig = BilingualConfig()
     ereader: EreaderConfig = EreaderConfig()
+    pdf: PdfConfig = PdfConfig()
 
 
 class SegmentationConfig(_Section):

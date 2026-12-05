@@ -42,11 +42,14 @@ if (!process.env.OBT_E2E_TMP) {
     }),
   )
   // The main server's fake engine answers the quality stages (E07): the analysis proposes two
-  // names and the LLM review appends " (revisto)" to every block it is sent.
+  // names and the LLM review appends " (revisto)" to every block it is sent. It also translates
+  // the book's title (E16), so exports are named "Três Fábulas de Esopo - Esopo.epub" (that
+  // request is not counted in the script's `call`).
   writeFileSync(
     join(tmp, 'quality-script.json'),
     JSON.stringify({
       mode: 'prefix',
+      book_metadata: { title: 'Três Fábulas de Esopo', authors: ['Esopo'] },
       analysis: {
         terms: [
           { term: 'Fox', translation: 'Raposa', kind: 'name', note: '' },

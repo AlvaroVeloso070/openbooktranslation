@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -17,6 +16,7 @@ from openbooktranslation.pipeline.config import AUTO_LANGUAGE, is_language_tag, 
 from openbooktranslation.pipeline.jobs import JobManager
 from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorResponse, FieldError
 from openbooktranslation.server.routers.exports import cover_url
+from openbooktranslation.server.routers.metadata import metadata_out
 from openbooktranslation.server.schemas import (
     DocumentOut,
     EngineRef,
@@ -32,7 +32,7 @@ from openbooktranslation.storage.bookinfo import (
     project_cover,
 )
 from openbooktranslation.storage.errors import ProjectLockedError
-from openbooktranslation.storage.paths import is_windows_reserved
+from openbooktranslation.storage.filenames import safe_upload_name
 from openbooktranslation.storage.project import DEFAULT_PRESET, Project
 from openbooktranslation.storage.repository import DocumentInfo, ProjectInfo, StatusCounts
 
@@ -62,7 +62,6 @@ PDF_EXTRA_MESSAGE = (
     "install openbooktranslation[pdf] to import PDF books "
     "(e.g. uv tool install 'openbooktranslation[pdf]')"
 )
-_UNSAFE_NAME = re.compile(r"[^\w.\- ]+")
 
 
 async def project_summary(project: Project, info: ProjectInfo) -> ProjectSummaryOut:
@@ -133,6 +132,7 @@ async def project_details(project: Project) -> ProjectOut:
         usage=await repo.usage_summary(),
         analyzed_at=info.analyzed_at,
         findings=await repo.finding_summary(),
+        metadata=await metadata_out(project),
     )
 
 
@@ -204,7 +204,7 @@ async def import_project(
     limit = state.options.max_upload_bytes or settings.max_upload_mb * 1024 * 1024
     folder = await asyncio.to_thread(_make_upload_dir, uploads)
     try:
-        path = folder / _safe_filename(file.filename or "", suffix)
+        path = folder / safe_upload_name(file.filename or "", suffix)
         await asyncio.to_thread(_save_upload, file.file, path, BOOK_SUFFIXES[suffix], limit)
         project = await state.store.create_project(
             path,
@@ -226,17 +226,6 @@ def _language_error(field: str, value: str) -> FieldError:
 def _make_upload_dir(root: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     return Path(tempfile.mkdtemp(prefix="upload-", dir=root))
-
-
-def _safe_filename(name: str, suffix: str) -> str:
-    """The upload's base name, without directories or odd characters (it is stored as the
-    project's ``original_filename``)."""
-    base = name.replace("\\", "/").rsplit("/", 1)[-1]
-    stem = _UNSAFE_NAME.sub("_", base[: -len(suffix)] if suffix else base).strip(" .")
-    stem = stem[:120] or "book"
-    if is_windows_reserved(stem):  # "con.epub" would open the console device on Windows
-        stem = f"_{stem}"
-    return f"{stem}{suffix}"
 
 
 def check_magic(head: bytes, kind: str) -> bool:

@@ -12,7 +12,7 @@ import { toast } from 'sonner'
 import { useBook } from '@/features/book/useBook'
 import { api } from '@/lib/api/client'
 import type { ExportFileOut } from '@/lib/api/types'
-import { latestExport, readableExports } from './files'
+import { latestExport, previewFormat, readableExports } from './files'
 import { Reader } from './Reader'
 
 /** The query parameter that names the export to show. */
@@ -57,7 +57,7 @@ export function PreviewPage() {
   const build = async () => {
     setBuilding(true)
     try {
-      const report = await api.buildExport(book.slug)
+      const report = await api.buildExport(book.slug, previewFormat(book.output_formats))
       toast.success(`Built ${report.name}.`)
       setExports({ slug: book.slug, list: await fetchExports() })
       choose(report.name)

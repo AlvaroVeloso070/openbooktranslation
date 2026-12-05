@@ -238,6 +238,28 @@ def write_book(
     return writer(source_path, book, translations, out_path, target_language, options)
 
 
+def write_book_as_epub(
+    source_path: Path,
+    book: Book,
+    translations: Mapping[str, str],
+    out_path: Path,
+    target_language: str,
+    options: FormatOptions | None = None,
+) -> WriteReport:
+    """Write the translation of a book of any format as an EPUB (the PDF export's input).
+
+    An EPUB is rewritten in place (its own writer); a format with an ``epub`` exporter (DOCX)
+    uses it; any other format (Markdown, plain text) is built into a new EPUB from the model.
+    """
+    handler = get_format(book.format)
+    writer = handler.writer if handler.id == "epub" else handler.exporters.get("epub")
+    if writer is not None:
+        return writer(source_path, book, translations, out_path, target_language, options)
+    from openbooktranslation.formats.epub.builder import build_epub
+
+    return build_epub(book, translations, out_path, target_language)
+
+
 def output_formats(format_id: str) -> tuple[str, ...]:
     """The formats a book of ``format_id`` can be written as (its own format first)."""
     handler = get_format(format_id)

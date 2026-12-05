@@ -21,7 +21,12 @@ from openbooktranslation.formats.base import (
     read_book,
     write_book,
 )
-from openbooktranslation.formats.docx import read_docx, write_docx, write_docx_as_epub
+from openbooktranslation.formats.docx import (
+    read_docx,
+    set_docx_metadata,
+    write_docx,
+    write_docx_as_epub,
+)
 from openbooktranslation.formats.epub.reader import read_epub
 from openbooktranslation.formats.errors import (
     BookMismatchError,
@@ -515,3 +520,35 @@ def test_docx_epub_export_is_valid(sample: Path, tmp_path: Path) -> None:
     write_docx_as_epub(sample, book, prefixed(book), out, TARGET)
 
     assert_valid_epub(out)
+
+
+# ---------------------------------------------------------------- translated title (E16)
+
+
+def test_set_docx_metadata_round_trips(tmp_path: Path) -> None:
+    path = build_sample_docx(tmp_path / "garden.docx")
+    before = read_docx(path)
+
+    set_docx_metadata(path, title="O Caderno do Jardim", authors=["Ana Jardim", "Bia Flor"])
+
+    book = read_docx(path)
+    assert (book.title, book.authors) == ("O Caderno do Jardim", ["Ana Jardim", "Bia Flor"])
+    assert [b.source for b in book.iter_blocks()] == [b.source for b in before.iter_blocks()]
+
+
+def test_set_docx_metadata_fits_the_core_property_limit(tmp_path: Path) -> None:
+    path = build_sample_docx(tmp_path / "garden.docx")
+
+    set_docx_metadata(path, title="T" * 400, authors=["A" * 200, "B" * 200])
+
+    core = docx.Document(str(path)).core_properties
+    assert core.title == "T" * 255
+    assert core.author == ("A" * 200 + "; " + "B" * 200)[:255]
+
+
+def test_set_docx_metadata_refuses_a_broken_file(tmp_path: Path) -> None:
+    path = tmp_path / "broken.docx"
+    path.write_bytes(b"not a zip")
+
+    with pytest.raises(InvalidBookError):
+        set_docx_metadata(path, title="T", authors=[])

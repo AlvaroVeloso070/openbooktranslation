@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from openbooktranslation.formats.base import FormatOptions
 from openbooktranslation.formats.epub.ereader import EreaderOptions
+from openbooktranslation.formats.pdf_export import PdfOptions
 from openbooktranslation.pipeline.config import (
     ConfigError,
     EreaderConfig,
@@ -141,7 +142,8 @@ def test_minimal_file_gets_defaults(tmp_path: Path) -> None:
             ["stages.translate.chunk_token", "did you mean 'chunk_tokens'?"],
         ),
         ("engine:\n  modle: x\n", ["engine.modle", "did you mean 'model'?"]),
-        ("output:\n  format: pdf\n", ["output.format"]),
+        ("output:\n  format: mobi\n", ["output.format"]),  # pdf became valid in E16
+        ("output:\n  pdf:\n    page_size: b5\n", ["output.pdf.page_size"]),
         ("engine:\n  id: gpt-cli\n", ["engine.id", "Unknown engine 'gpt-cli'"]),
         ("engine:\n  concurrency: 0\n", ["engine.concurrency"]),
         ("segmentation:\n  skip_selectors: ['  ']\n", ["skip_selectors", "empty"]),
@@ -185,7 +187,10 @@ def test_json_schema_is_exported() -> None:
         "md",
         "txt",
         "docx",
+        "pdf",
     ]
+    page_sizes = defs["PdfConfig"]["properties"]["page_size"]["enum"]
+    assert page_sizes == ["a5", "a4", "us-letter", "6x9in"]
     json.dumps(schema)  # serializable as-is
 
 
@@ -201,11 +206,52 @@ def test_format_options_for_applies_skip_selectors() -> None:
 
 
 def test_valid_output_formats() -> None:
-    assert valid_output_formats("epub") == ("epub", "bilingual-epub")
-    assert valid_output_formats("md") == ("md",)
-    assert valid_output_formats("txt") == ("txt",)
-    assert valid_output_formats("docx") == ("docx", "epub")
+    assert valid_output_formats("epub") == ("epub", "bilingual-epub", "pdf")
+    assert valid_output_formats("md") == ("md", "pdf")
+    assert valid_output_formats("txt") == ("txt", "pdf")
+    assert valid_output_formats("docx") == ("docx", "epub", "pdf")
     assert valid_output_formats("pdf") == ()
+
+
+@pytest.mark.parametrize("source", ["epub", "md", "txt", "docx"])
+def test_pdf_is_valid_for_every_source_but_never_the_default(source: str) -> None:
+    valid = valid_output_formats(source)
+    assert valid[-1] == "pdf"
+    assert valid[0] == source
+
+
+def test_pdf_section_defaults_options_and_limits() -> None:
+    config = PipelineConfig(target_language="de")
+    assert config.output.pdf.page_size == "a5"
+    assert config.output.pdf.toc is True
+    assert config.output.pdf.options() == PdfOptions()
+    assert config.output.pdf.options().system_fonts is True
+
+    data = config.model_dump()
+    data["output"].update(format="pdf", pdf={"page_size": "6x9in", "toc": False})
+    custom = PipelineConfig.model_validate(data)
+    assert custom.output.format == "pdf"
+    assert custom.output.pdf.options() == PdfOptions(page_size="6x9in", toc=False)
+
+    data["output"]["pdf"] = {"page_size": "b5"}
+    with pytest.raises(ValidationError, match="page_size"):
+        PipelineConfig.model_validate(data)
+    data["output"]["pdf"] = {"margins": 2}
+    with pytest.raises(ValidationError, match="margins"):
+        PipelineConfig.model_validate(data)
+
+
+def test_the_pdf_section_round_trips_through_pipeline_yaml(tmp_path: Path) -> None:
+    path = tmp_path / "pipeline.yaml"
+    data = PipelineConfig(target_language="de").model_dump()
+    data["output"]["pdf"] = {"page_size": "us-letter", "toc": False}
+    save_config(path, PipelineConfig.model_validate(data))
+
+    assert "  pdf:\n    page_size: us-letter\n    toc: false\n" in path.read_text(encoding="utf-8")
+    assert load_config(path).output.pdf.page_size == "us-letter"
+    # an older pipeline.yaml without the section gets the defaults
+    path.write_text("version: 1\ntarget_language: de\noutput:\n  format: epub\n", encoding="utf-8")
+    assert load_config(path).output.pdf.page_size == "a5"
 
 
 def test_load_config_errors(tmp_path: Path) -> None:

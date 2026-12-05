@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from openbooktranslation.engines.errors import AuthRequired, RateLimited
 from openbooktranslation.engines.registry import UnknownEngineError
 from openbooktranslation.formats.errors import BookError, MissingExtraError
+from openbooktranslation.formats.pdf_export import PdfRenderError
 from openbooktranslation.pipeline.config import ConfigError, UnknownPresetError
 from openbooktranslation.pipeline.jobs import (
     BlockEditedError,
@@ -28,6 +29,7 @@ from openbooktranslation.pipeline.jobs import (
     JobNotRunning,
     RetranslateTimeout,
 )
+from openbooktranslation.pipeline.stages.metadata import MetadataEditedError
 from openbooktranslation.pipeline.stages.rebuild import ExportError
 from openbooktranslation.placeholders import PlaceholderProblem
 from openbooktranslation.storage.errors import (
@@ -120,6 +122,7 @@ _DOMAIN_ERRORS: list[tuple[type[Exception], int, str]] = [
     (JobNotRunning, 409, "job_not_running"),
     (ProjectLockedError, 409, "project_locked"),
     (BlockEditedError, 409, "block_edited"),
+    (MetadataEditedError, 409, "metadata_edited"),
     (InvalidTransition, 409, "invalid_transition"),
     (RetranslateTimeout, 504, "timeout"),
     (ExportError, 400, "export_error"),
@@ -127,6 +130,7 @@ _DOMAIN_ERRORS: list[tuple[type[Exception], int, str]] = [
     (UnknownPresetError, 422, "unknown_preset"),
     (MissingExtraError, 415, "missing_extra"),
     (BookError, 422, "invalid_book"),
+    (PdfRenderError, 500, "pdf_failed"),
 ]
 
 
@@ -159,6 +163,8 @@ async def _http_exception(_request: Request, exc: Exception) -> JSONResponse:
 async def _domain_error(_request: Request, exc: Exception) -> JSONResponse:
     for cls, status, code in _DOMAIN_ERRORS:
         if isinstance(exc, cls):
+            if status >= 500:
+                logger.error("%s: %s", code, exc)
             return error_response(status, code, str(exc))
     raise exc  # pragma: no cover - only registered for the classes above
 

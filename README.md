@@ -2,7 +2,7 @@
 
 > Local-first, open-source pipelines for translating whole books with the LLM subscriptions you already pay for.
 
-OpenBookTranslation runs on your own machine. You pick a book, preview it, tune a translation pipeline in a web interface, and get back a translated (or bilingual) EPUB. It keeps the original layout, styles, images and footnotes. The LLM work goes through engines you already have access to. The first one is **your own Claude subscription**, through the official Claude Agent SDK. An Anthropic API key works too.
+OpenBookTranslation runs on your own machine. You pick a book, preview it, tune a translation pipeline in a web interface, and get back a translated (or bilingual) EPUB, or a PDF. It keeps the original layout, styles, images and footnotes. The LLM work goes through engines you already have access to. The first one is **your own Claude subscription**, through the official Claude Agent SDK. An Anthropic API key works too.
 
 **Status:** pre-alpha. It works: EPUB, text, Markdown, Word and PDF books, the Claude subscription, API key, Codex CLI, Gemini CLI and Ollama engines, quality stages, resumable jobs and the web interface. More is planned; see [the epics](docs/epics/README.md).
 
@@ -15,6 +15,8 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
 - **Word and PDF.** DOCX books are translated in place (you get a DOCX back, or an EPUB). PDFs are converted to EPUB with [docling](https://github.com/docling-project/docling) when you import them; this needs the optional extra: `uv tool install 'openbooktranslation[pdf]'`.
 - **Configurable pipelines** with presets (`fast`, `quality`), editable in the UI or as YAML.
 - **Quality stages:** a glossary and style analysis before translating, QA checks and an optional LLM review pass after, and a bilingual EPUB output.
+- **PDF export** for every book, made with [Typst](https://typst.app/) inside the app: cover, title page, table of contents, page sizes from A5 to Letter.
+- **Translated titles.** The engine suggests the book's title and authors in your language (editable). They go inside the EPUB, Word and PDF files and name them: `Três Fábulas de Esopo - Esopo.epub`.
 - **Engines:**
   - your Claude subscription, through the Claude Agent SDK and your logged-in `claude` CLI
   - Anthropic API key
@@ -28,7 +30,7 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
   - live progress with the time left, the engine and model, and the book's settings (languages, glossary, style prompt, quality stages)
   - side-by-side review and editor, with the quality findings ("mark as fine") and the review's corrections
   - a reader: one page, two pages, or the original next to the translation
-  - export for any reading app, Kindle or Kobo, with your own cover
+  - export for any reading app, Kindle or Kobo, or as a PDF, with your own cover
   - one settings window: themes, engines (and the Anthropic API key, kept in your OS keychain), defaults for new books
 
 ### Later

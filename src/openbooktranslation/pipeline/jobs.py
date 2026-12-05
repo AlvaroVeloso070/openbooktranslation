@@ -26,6 +26,11 @@ A job translates every block in its scope that is ``pending`` or ``failed``; ``d
   ``stages.review.enabled``, a job whose translation completes runs the QA checks over its
   scope, then the LLM review pass when ``llm_pass`` is on. :meth:`JobManager.analyze` and
   :meth:`JobManager.run_qa` run those on demand, under the project lock.
+- **Title and authors** (E16): after the analysis, a job asks the engine for the book's title
+  and authors in the target language when none are stored for it yet (``stage="metadata"``
+  events). It never fails or pauses the job: any engine error, rate limits included, is
+  reported as ``stage.failed`` and the job goes on. :meth:`JobManager.suggest_metadata` asks
+  again on demand.
 
 The job row's ``config`` column holds a :class:`JobSpec`: the pipeline configuration the job
 started with and its scope (document indexes, or ``None`` for the whole book).
@@ -57,6 +62,11 @@ from openbooktranslation.pipeline.runner import (
     progress_data,
 )
 from openbooktranslation.pipeline.stages.analyze import AnalysisOutcome, run_analysis
+from openbooktranslation.pipeline.stages.metadata import (
+    MetadataEditedError,
+    MetadataOutcome,
+    suggest_metadata,
+)
 from openbooktranslation.pipeline.stages.review import QASummary, ReviewPass, qa_context, run_qa
 from openbooktranslation.pipeline.stages.translate import TranslateStage
 from openbooktranslation.storage.errors import ProjectLockedError
@@ -394,6 +404,28 @@ class JobManager:
             engine = self._engine_factory(config)
             return await run_analysis(project, engine, config, clock=self._clock)
 
+    async def suggest_metadata(
+        self, project: Project, *, replace_edit: bool = False
+    ) -> MetadataOutcome:
+        """Ask the engine for the title and authors in the target language now and store them.
+
+        A previous suggestion is replaced. The user's edit is replaced only with
+        ``replace_edit``; otherwise :class:`MetadataEditedError` is raised. Raises
+        :class:`JobAlreadyRunning` while a job runs, :class:`ProjectLockedError` when another
+        process holds the project, and the engine's errors.
+        """
+        self._check_not_running(project)
+        with self._lock(project):
+            await self._ensure_recovered(project)
+            config = project.load_pipeline()
+            current = await project.repo.book_metadata(config.target_language)
+            if current is not None and current.origin == "user" and not replace_edit:
+                raise MetadataEditedError(config.target_language)
+            engine = self._engine_factory(config)
+            return await suggest_metadata(
+                project, engine, config, mode="replace" if replace_edit else "keep_edit"
+            )
+
     async def run_qa(self, project: Project) -> QASummary:
         """Run the deterministic QA checks over every translated block now."""
         self._check_not_running(project)
@@ -589,6 +621,7 @@ class JobManager:
 
         try:
             config = await self._analyze_first(handle, config, engine)
+            await self._suggest_metadata_first(handle, config, engine)
             glossary = project.load_glossary()
             runner = PipelineRunner(
                 repo=repo,
@@ -670,6 +703,37 @@ class JobManager:
         analyze = config.stages.analyze.model_copy(update={"style_notes": result.style_notes})
         stages = config.stages.model_copy(update={"analyze": analyze})
         return config.model_copy(update={"stages": stages})
+
+    async def _suggest_metadata_first(
+        self, handle: JobHandle, config: PipelineConfig, engine: Engine
+    ) -> None:
+        """Ask for the title and authors in the target language when none are stored. Engine
+        errors are reported (``stage.failed``) and never stop the job."""
+        project = handle.project
+        if await project.repo.book_metadata(config.target_language) is not None:
+            return
+        self._publish(handle, "stage.started", stage="metadata")
+        try:
+            outcome = await suggest_metadata(project, engine, config, mode="insert")
+        except EngineError as exc:
+            logger.warning("title suggestion for %s failed: %s", project.slug, exc)
+            self._publish(
+                handle,
+                "stage.failed",
+                stage="metadata",
+                error=exc.message,
+                kind=type(exc).__name__,
+            )
+            return
+        record = outcome.record
+        self._publish(
+            handle,
+            "stage.completed",
+            stage="metadata",
+            title=None if record is None else record.title,
+            authors=None if record is None else record.authors,
+            saved=record is not None,
+        )
 
     async def _review(
         self,

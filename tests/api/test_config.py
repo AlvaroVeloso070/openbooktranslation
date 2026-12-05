@@ -96,7 +96,30 @@ async def test_an_output_format_the_source_cannot_have_is_a_422(api: Api, tmp_pa
     assert response.status_code == 422
     [field] = response.json()["error"]["fields"]
     assert field["path"] == "output.format"
-    assert "valid: md" in field["message"]
+    assert "valid: md, pdf" in field["message"]
+
+
+async def test_pdf_output_and_its_options_round_trip(api: Api, tmp_path: Path) -> None:
+    project = await api.import_md(tmp_path)
+    url = f"/api/projects/{project.slug}/pipeline"
+    config = (await api.client.get(url)).json()
+    assert config["output"]["pdf"] == {"page_size": "a5", "toc": True}
+    config["output"]["format"] = "pdf"
+    config["output"]["pdf"] = {"page_size": "6x9in", "toc": False}
+
+    response = await api.client.put(url, json=config)
+
+    assert response.status_code == 200
+    assert response.json() == config
+    assert (await api.client.get(url)).json()["output"]["pdf"]["page_size"] == "6x9in"
+    on_disk: dict[str, Any] = yaml.safe_load(project.paths.pipeline.read_text(encoding="utf-8"))
+    assert on_disk["output"]["format"] == "pdf"
+    assert on_disk["output"]["pdf"] == {"page_size": "6x9in", "toc": False}
+
+    config["output"]["pdf"]["page_size"] = "b5"
+    refused = await api.client.put(url, json=config)
+    assert refused.status_code == 422
+    assert "output.pdf.page_size" in [f["path"] for f in refused.json()["error"]["fields"]]
 
 
 async def test_a_broken_pipeline_file_is_reported(api: Api, tmp_path: Path) -> None:

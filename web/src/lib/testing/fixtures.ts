@@ -94,6 +94,14 @@ export function project(overrides: Partial<ProjectOut> = {}): ProjectOut {
     },
     analyzed_at: null,
     findings: { total: 0, blocks: 0, by_check: {}, by_severity: {} },
+    metadata: {
+      language: 'pt-BR',
+      title: 'Three Fables',
+      authors: ['Aesop'],
+      origin: null,
+      updated_at: null,
+      file_stem: 'Three Fables - Aesop',
+    },
     ...overrides,
   }
 }
@@ -137,6 +145,7 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
         normalize_cover: true,
         upgrade_epub2: true,
       },
+      pdf: { page_size: 'a5', toc: true },
     },
     segmentation: { skip_selectors: [] },
     ...overrides,

@@ -18,6 +18,7 @@ from openbooktranslation.engines.errors import (
 )
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult
+from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.review import ReviewedBlock, ReviewResult
 from openbooktranslation.server import ServerOptions, create_app
 from openbooktranslation.server.fake_script import (
@@ -26,6 +27,7 @@ from openbooktranslation.server.fake_script import (
     FakeFailure,
     FakeScript,
     FakeScriptError,
+    ScriptedFakeEngine,
     override_factory,
 )
 from openbooktranslation.settings import Settings
@@ -139,6 +141,27 @@ async def test_json_requests_default_to_no_terms_and_no_corrections() -> None:
     assert (analysis.terms, analysis.style_notes) == ([], "")
     assert revised.translations == []
     assert await engine.complete_json("s", "{}", Other) == Other()
+    assert await engine.complete_json("s", "{}", BookMetadataResult) == BookMetadataResult()
+
+
+async def test_the_title_request_is_answered_but_not_counted() -> None:
+    script = FakeScript.model_validate(
+        {
+            "book_metadata": {"title": "Três Fábulas de Esopo", "authors": ["Esopo"]},
+            "failures": [{"call": 1, "error": "rate_limited"}],
+        }
+    )
+    factory = FakeEngineFactory(script)
+    engine = factory(CONFIG)
+    assert isinstance(engine, ScriptedFakeEngine)
+
+    answer = await engine.complete_json("system", '{"title": "x"}', BookMetadataResult)
+
+    assert answer == BookMetadataResult(title="Três Fábulas de Esopo", authors=["Esopo"])
+    assert factory.calls == 0  # the scripted failure of call 1 is still to come
+    assert engine.json_calls == [("system", '{"title": "x"}')]
+    with pytest.raises(RateLimited):
+        await engine.translate(request())
 
 
 def test_the_override_reads_the_script_file(tmp_path: Path) -> None:

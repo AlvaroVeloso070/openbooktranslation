@@ -19,6 +19,7 @@ export const FORM_FIELDS = [
   'stages.review.llm_scope',
   'output.format',
   'output.bilingual.headings',
+  'output.pdf.page_size',
   'output.ereader.enabled',
   'output.ereader.page_numbers',
   'output.ereader.chars_per_page',

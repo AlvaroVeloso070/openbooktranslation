@@ -200,6 +200,9 @@ async def test_import_text_formats(store: ProjectStore) -> None:
     assert md.paths.source.name == "source.md"
     assert txt.paths.source.name == "source.txt"
     assert (await txt.repo.project_info()).source_format == "txt"
+    # a text file without a title is named after the user's file, not the stored copy
+    assert (await txt.repo.project_info()).title == "plain"
+    assert txt.slug == "plain"
     assert (await md.repo.progress()).overall.total > 0
 
 

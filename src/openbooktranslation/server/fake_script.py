@@ -14,6 +14,7 @@ fake engine::
             "style_notes": "Plain prose.",
         },
         "review_suffix": " (reviewed)",
+        "book_metadata": {"title": "Fábulas", "authors": ["Esopo"]},
     }
 
 ``call`` counts engine calls (translations and JSON requests) over the whole server process
@@ -23,6 +24,10 @@ fake engine::
 The quality stages (E07) ask for JSON: the analyze stage gets ``analysis`` (no terms and no
 style notes by default) and the LLM review pass corrects every block it is sent by appending
 ``review_suffix`` to its translation (no corrections without it).
+
+A job also asks for the book's title and authors in the target language (E16): the answer is
+``book_metadata`` (none by default, so the exports keep the original title). That request is
+**not** counted in ``call``, so adding it did not move the scripted failures of the e2e suite.
 """
 
 from __future__ import annotations
@@ -54,6 +59,7 @@ from openbooktranslation.engines.fake import FakeEngine
 from openbooktranslation.engines.output import validate_json_payload
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult
+from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.review import ReviewResult
 
 FAKE_SCRIPT_ENV = "OBT_FAKE_ENGINE_SCRIPT"
@@ -100,6 +106,8 @@ class FakeScript(BaseModel):
         default_factory=lambda: AnalysisResult(terms=[], style_notes="")
     )
     review_suffix: str | None = None
+    book_metadata: BookMetadataResult | None = None
+    """The title and authors suggested in the target language (``None``: no suggestion)."""
 
 
 class _Counter:
@@ -122,6 +130,7 @@ class ScriptedFakeEngine(FakeEngine):
 
         self._analysis = script.analysis
         self._review_suffix = script.review_suffix
+        self._book_metadata = script.book_metadata
 
     def _count_call(self) -> None:
         self._counter.calls += 1
@@ -142,8 +151,14 @@ class ScriptedFakeEngine(FakeEngine):
         model: str | None = None,
         effort: Effort | None = None,
     ) -> M:
-        self._count_call()
         payload: Any
+        if schema is BookMetadataResult:
+            # Not counted: scripted failures keep their positions in the e2e scripts.
+            payload = {} if self._book_metadata is None else self._book_metadata.model_dump()
+            self.json_calls.append((system, user))
+            await self._delay()
+            return validate_json_payload(payload, schema)
+        self._count_call()
         if schema is AnalysisResult:
             payload = self._analysis.model_dump()
         elif schema is ReviewResult:

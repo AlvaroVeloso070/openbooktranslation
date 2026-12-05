@@ -214,15 +214,194 @@ describe('Export: report and earlier exports', () => {
     expect(within(list).getByRole('link', { name: `Download ${docx}` })).toHaveAttribute('href', `${BASE}/exports/${docx}?download=1`)
     // A Word document cannot be shown in the reader.
     expect(within(list).queryByRole('link', { name: `Open ${docx} in the reader` })).toBeNull()
+    expect(within(list).queryByRole('link', { name: `Open ${docx} in a new tab` })).toBeNull()
     await app.user.click(within(list).getByRole('link', { name: `Open ${EPUB_NAME} in the reader` }))
     await waitFor(() => expect(app.router.state.location.pathname).toBe('/books/three-fables/preview'))
     expect(app.router.state.location.search).toBe(`?export=${EPUB_NAME}`)
+  })
+
+  it('encodes names with spaces and accents in the download and reader links', async () => {
+    const name = 'Três Fábulas de Esopo - Esopo.bilingual.epub'
+    // The server gives the URL already encoded.
+    const url = `${BASE}/exports/Tr%C3%AAs%20F%C3%A1bulas%20de%20Esopo%20-%20Esopo.bilingual.epub`
+    setup({}, { [`POST ${BASE}/exports`]: () => jsonResponse(201, report({ name, url, format: 'bilingual-epub' })) })
+    files = [{ ...file(name), url }]
+    const { user, router } = await openExport()
+    const list = await screen.findByRole('list', { name: 'Earlier exports' })
+    const download = within(list).getByRole('link', { name: `Download ${name}` })
+    expect(download).toHaveAttribute('href', `${url}?download=1`)
+    expect(download).toHaveAttribute('download', name)
+
+    await user.click(exportButton())
+    const card = await screen.findByRole('region', { name: 'Export report' })
+    expect(within(card).getByRole('link', { name: /Download/ })).toHaveAttribute('href', `${url}?download=1`)
+    const reader = `/books/three-fables/preview?export=${encodeURIComponent(name)}`
+    expect(reader).toContain('?export=Tr%C3%AAs%20F%C3%A1bulas%20de%20Esopo%20-%20Esopo.bilingual.epub')
+    expect(within(card).getByRole('link', { name: 'Open in reader' })).toHaveAttribute('href', reader)
+    await user.click(within(list).getByRole('link', { name: `Open ${name} in the reader` }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/books/three-fables/preview'))
+    expect(new URLSearchParams(router.state.location.search).get('export')).toBe(name)
   })
 
   it('says when nothing was exported yet', async () => {
     setup()
     await openExport()
     expect(await screen.findByText('Nothing exported yet.')).toBeInTheDocument()
+  })
+})
+
+describe('Export: PDF', () => {
+  const PDF_NAME = 'Três Fábulas de Esopo - Esopo.pdf'
+  const PDF_URL = `${BASE}/exports/Tr%C3%AAs%20F%C3%A1bulas%20de%20Esopo%20-%20Esopo.pdf`
+  const pdfReport = () => report({ name: PDF_NAME, url: PDF_URL, format: 'pdf', pages: 48, warnings: [] })
+
+  /** An EPUB book, which can be written as PDF too; building gives `PDF_NAME`. */
+  function setupPdf(overrides: Partial<ProjectOut> = {}, routes: Record<string, unknown> = {}) {
+    setup(
+      { output_formats: ['epub', 'bilingual-epub', 'pdf'], ...overrides },
+      {
+        [`POST ${BASE}/exports`]: () => {
+          // The same name again replaces the earlier file.
+          files = [{ ...file(PDF_NAME, 98_304), url: PDF_URL }, ...files.filter((f) => f.name !== PDF_NAME)]
+          return jsonResponse(201, pdfReport())
+        },
+        ...routes,
+      },
+    )
+  }
+
+  const formatNames = () =>
+    within(screen.getByRole('radiogroup', { name: 'Format' }))
+      .getAllByRole('radio')
+      .map((r) => r.querySelector('p')?.textContent)
+
+  it('is offered for every source format', async () => {
+    setupPdf()
+    await openExport()
+    expect(formatNames()).toEqual(['EPUB', 'Bilingual EPUB', 'PDF'])
+    expect(screen.getByRole('radio', { name: /PDF.*To print, or to read on any screen\./ })).toBeInTheDocument()
+  })
+
+  it('lists PDF from the source format when the book does not say', async () => {
+    setup({ source_format: 'md', output_formats: [], cover: null, cover_url: null })
+    pipeline = config({ output: { ...config().output, format: 'md' } })
+    await openExport()
+    expect(formatNames()).toEqual(['Markdown', 'PDF'])
+  })
+
+  it('hides the device and shows the page size, the contents switch and the cover', async () => {
+    setupPdf()
+    const { user } = await openExport()
+    expect(screen.getByRole('radiogroup', { name: 'Reading on' })).toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Page size' })).toBeNull()
+    await user.click(screen.getByRole('radio', { name: /^PDF/ }))
+
+    await waitFor(() => expect(screen.queryByRole('radiogroup', { name: 'Reading on' })).toBeNull())
+    expect(screen.queryByRole('switch', { name: 'Add page numbers' })).toBeNull()
+    const sizes = screen.getByRole('radiogroup', { name: 'Page size' })
+    expect(
+      within(sizes)
+        .getAllByRole('radio')
+        .map((r) => r.querySelector('p')?.textContent),
+    ).toEqual(['A5', 'A4', 'US Letter', '6 × 9 in'])
+    // The book's `output.pdf` (A5, with a table of contents).
+    expect(within(sizes).getByRole('radio', { name: /^A5/ })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('switch', { name: 'Add a table of contents' })).toBeChecked()
+    expect(screen.getByRole('heading', { name: 'Cover' })).toBeInTheDocument()
+    expect(screen.getByTestId('cover-label')).toHaveTextContent('The book’s own cover')
+    expect(exportButton()).toHaveTextContent('Export PDF')
+    expect(screen.getByText(/^PDF, A5, /)).toBeInTheDocument()
+  })
+
+  it('starts from the book’s own page settings', async () => {
+    setupPdf()
+    pipeline = config({ output: { ...config().output, format: 'pdf', pdf: { page_size: 'us-letter', toc: false } } })
+    await openExport()
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^US Letter/ })).toHaveAttribute('aria-checked', 'true'))
+    expect(screen.getByRole('switch', { name: 'Add a table of contents' })).not.toBeChecked()
+  })
+
+  it('says a PDF without a cover starts with the title page', async () => {
+    setupPdf({ cover: null, cover_url: null })
+    const { user } = await openExport()
+    expect(screen.getByTestId('cover-label')).toHaveTextContent('The book has no cover. E-readers show its title instead.')
+    await user.click(screen.getByRole('radio', { name: /^PDF/ }))
+    expect(screen.getByTestId('cover-label')).toHaveTextContent('The book has no cover. The PDF starts with its title page.')
+  })
+
+  it('saves the page size and the contents switch before building the PDF', async () => {
+    let atBuild: PipelineConfig['output'] | null = null
+    let finish: (r: Response) => void = () => {}
+    setupPdf(
+      {},
+      {
+        [`POST ${BASE}/exports`]: () => {
+          atBuild = pipeline.output
+          return new Promise<Response>((resolve) => (finish = resolve))
+        },
+      },
+    )
+    const { user } = await openExport()
+    await user.click(screen.getByRole('radio', { name: /^PDF/ }))
+    await user.click(screen.getByRole('radio', { name: /^A4/ }))
+    await user.click(screen.getByRole('switch', { name: 'Add a table of contents' }))
+    expect(screen.getByText(/^PDF, A4, /)).toBeInTheDocument()
+    await user.click(exportButton())
+
+    const bar = await screen.findByRole('progressbar', { name: 'Export' })
+    await waitFor(() => expect(bar).toHaveAttribute('aria-valuetext', 'Laying out the pages'))
+    expect(bar).toHaveTextContent('2 of 3')
+    // Saved first: the export reads `output.pdf` from pipeline.yaml.
+    const [saved] = await pipelinePuts()
+    expect(saved.output.pdf).toEqual({ page_size: 'a4', toc: false })
+    // The e-reader settings are left as they were.
+    expect(saved.output.ereader).toEqual(config().output.ereader)
+    expect(atBuild).toEqual(saved.output)
+    expect(await server.calls(`POST ${BASE}/exports`)[0].json()).toEqual({ format: 'pdf' })
+
+    await act(async () => finish(jsonResponse(201, pdfReport())))
+    await screen.findByRole('region', { name: 'Export report' })
+
+    // Nothing changed: the settings are not written again.
+    await user.click(exportButton())
+    await waitFor(() => expect(server.calls(`POST ${BASE}/exports`)).toHaveLength(2))
+    expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(1)
+  })
+
+  it('builds without saving when the page settings are the book’s', async () => {
+    setupPdf()
+    const { user } = await openExport()
+    await user.click(screen.getByRole('radio', { name: /^PDF/ }))
+    await user.click(exportButton())
+    await screen.findByRole('region', { name: 'Export report' })
+    expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(0)
+  })
+
+  it('opens a PDF in a new tab, not in the reader', async () => {
+    setupPdf()
+    files = [{ ...file(PDF_NAME), url: PDF_URL }, file(EPUB_NAME)]
+    const { user } = await openExport()
+    const list = await screen.findByRole('list', { name: 'Earlier exports' })
+    const open = within(list).getByRole('link', { name: `Open ${PDF_NAME} in a new tab` })
+    expect(open).toHaveAttribute('href', PDF_URL)
+    expect(open).toHaveAttribute('target', '_blank')
+    expect(open).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(list).queryByRole('link', { name: `Open ${PDF_NAME} in the reader` })).toBeNull()
+    expect(within(list).getByRole('link', { name: `Download ${PDF_NAME}` })).toHaveAttribute('href', `${PDF_URL}?download=1`)
+    // The EPUB still opens in the reader.
+    expect(within(list).getByRole('link', { name: `Open ${EPUB_NAME} in the reader` })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: /^PDF/ }))
+    await user.click(exportButton())
+    const card = await screen.findByRole('region', { name: 'Export report' })
+    expect(card).toHaveTextContent(PDF_NAME)
+    expect(card).toHaveTextContent('Pages48')
+    expect(within(card).queryByRole('link', { name: 'Open in reader' })).toBeNull()
+    const tab = within(card).getByRole('link', { name: 'Open the PDF in a new tab' })
+    expect(tab).toHaveAttribute('href', PDF_URL)
+    expect(tab).toHaveAttribute('target', '_blank')
+    expect(tab).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(card).getByRole('link', { name: /Download/ })).toHaveAttribute('href', `${PDF_URL}?download=1`)
   })
 })
 

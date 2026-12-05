@@ -19,6 +19,7 @@ from wheel_smoke import (
     HttpResponse,
     SmokeTestError,
     check_health,
+    check_pdf,
     check_ui,
     check_version_output,
     find_wheel,
@@ -26,6 +27,7 @@ from wheel_smoke import (
     parse_serve_url,
     serve_and_check,
     smoke_test,
+    translate_to_pdf,
     venv_executable,
 )
 
@@ -48,6 +50,14 @@ if sys.argv[1:] == ["--version"]:
 if sys.argv[1:2] == ["doctor"]:
     print("Engines:")
     print("  fake (Fake (testing)): " + ("error" if MODE == "doctor-error" else "ok"))
+    sys.exit(0)
+if sys.argv[1:2] == ["translate"]:
+    out = sys.argv[sys.argv.index("--out") + 1]
+    assert sys.argv[sys.argv.index("--format") + 1] == "pdf"
+    if MODE != "no-pdf":
+        with open(out, "wb") as handle:
+            handle.write(b"PK not a pdf" if MODE == "not-pdf" else b"%PDF-1.7 fake")
+    print(f"Wrote {out}")
     sys.exit(0)
 if MODE == "exit-early":
     print("Error: address in use", flush=True)
@@ -266,6 +276,41 @@ def test_smoke_test_fails_when_the_fake_engine_is_not_ok(
 
     with pytest.raises(SmokeTestError, match="did not report the fake engine ok"):
         smoke_test(Path("pkg.whl"), expect_version=None, python=None, keep=False)
+
+
+def test_check_pdf(tmp_path: Path) -> None:
+    pdf = tmp_path / "book.pdf"
+    with pytest.raises(SmokeTestError, match=r"did not write book\.pdf"):
+        check_pdf(pdf)
+    pdf.write_bytes(b"PK\x03\x04")
+    with pytest.raises(SmokeTestError, match=r"book\.pdf is not a PDF"):
+        check_pdf(pdf)
+    pdf.write_bytes(b"%PDF-1.7\n")
+    check_pdf(pdf)
+
+
+@needs_posix
+@pytest.mark.parametrize(
+    ("mode", "error"), [("no-pdf", "did not write book.pdf"), ("not-pdf", "is not a PDF")]
+)
+def test_smoke_test_fails_without_a_pdf(
+    fake_obt: Path, monkeypatch: pytest.MonkeyPatch, mode: str, error: str
+) -> None:
+    monkeypatch.setattr(wheel_smoke, "install", lambda *_args: fake_obt)
+    monkeypatch.setenv("FAKE_MODE", mode)
+
+    with pytest.raises(SmokeTestError, match=error):
+        smoke_test(Path("pkg.whl"), expect_version=None, python=None, keep=False)
+
+
+@needs_posix
+def test_translate_to_pdf_writes_a_small_book(
+    fake_obt: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    translate_to_pdf(fake_obt, tmp_path, env_with("ok"))
+
+    assert (tmp_path / "book.md").read_text(encoding="utf-8").startswith("# One")
+    assert "Wrote book.pdf" in capsys.readouterr().out
 
 
 @needs_posix

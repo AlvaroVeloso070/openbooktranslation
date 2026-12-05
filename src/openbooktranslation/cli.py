@@ -63,11 +63,18 @@ from openbooktranslation.pipeline.jobs import (
     settings_engine_factory,
 )
 from openbooktranslation.pipeline.stages.analyze import AnalysisOutcome
+from openbooktranslation.pipeline.stages.metadata import (
+    ExportMetadata,
+    MetadataEditedError,
+    export_metadata,
+    normalize_metadata,
+)
 from openbooktranslation.pipeline.stages.rebuild import (
     CoverError,
     ExportError,
     ExportReport,
     export,
+    output_path,
     remove_cover,
     set_cover,
 )
@@ -91,7 +98,11 @@ EX_NOPERM = 77
 """``translate`` paused because the engine needs the user to sign in (sysexits.h)."""
 EXIT_INTERRUPTED = 130
 HEALTH_TIMEOUT_SECONDS = 120.0
-OUTPUT_FORMAT_CHOICES = ("epub", "bilingual-epub", "md", "txt", "docx")
+OUTPUT_FORMAT_CHOICES = ("epub", "bilingual-epub", "md", "txt", "docx", "pdf")
+FORMAT_HELP = (
+    "Output format: the source's (epub, md, txt, docx); EPUB books also bilingual-epub, DOCX"
+    " books also epub, and every book also pdf (page size: output.pdf in pipeline.yaml)."
+)
 
 app = typer.Typer(
     name="obt",
@@ -699,7 +710,9 @@ def _export_lines(report: ExportReport) -> list[str]:
             f"  {len(report.invalid)} translation(s) broke inline markup and kept the source: "
             + ", ".join(report.invalid[:10])
         )
-    if report.cover is not None:
+    if report.format == "pdf":
+        lines.append(f"  PDF cover: {report.cover}")
+    elif report.cover is not None:
         pages = "no page numbers" if report.pages is None else f"{report.pages} pages"
         lines.append(f"  Optimized for e-readers: {pages}, cover: {report.cover}")
     lines.extend(f"  Warning: {warning}" for warning in report.warnings)
@@ -755,12 +768,7 @@ def translate(
     ] = None,
     format: Annotated[
         str | None,
-        typer.Option(
-            "--format",
-            help="Output format: the source's (epub, md, txt, docx); EPUB books also"
-            " bilingual-epub, DOCX books also epub.",
-            show_default=False,
-        ),
+        typer.Option("--format", help=FORMAT_HELP, show_default=False),
     ] = None,
     out: Annotated[
         Path | None,
@@ -815,12 +823,7 @@ def export_command(
     slug: Annotated[str, typer.Argument(help="The project to export.")],
     format: Annotated[
         str | None,
-        typer.Option(
-            "--format",
-            help="Output format: the source's (epub, md, txt, docx); EPUB books also"
-            " bilingual-epub, DOCX books also epub.",
-            show_default=False,
-        ),
+        typer.Option("--format", help=FORMAT_HELP, show_default=False),
     ] = None,
     out: Annotated[
         Path | None,
@@ -830,8 +833,8 @@ def export_command(
         Path | None,
         typer.Option(
             "--cover",
-            help="Cover image (JPEG, PNG, WebP) for EPUB exports. It is kept in the project"
-            " and used by later exports too.",
+            help="Cover image (JPEG, PNG, WebP) for EPUB and PDF exports. It is kept in the"
+            " project and used by later exports too.",
             exists=True,
             dir_okay=False,
             readable=True,
@@ -845,7 +848,7 @@ def export_command(
     """Write the translated book (untranslated blocks keep the source text).
 
     EPUB exports are optimized for Kindle and Kobo (cover, page numbers); see
-    output.ereader in pipeline.yaml.
+    output.ereader in pipeline.yaml. PDF exports use output.pdf (page size, contents).
     """
     output_format = _output_format(format)
     if cover is not None and no_cover:
@@ -948,6 +951,102 @@ def qa(
         typer.echo(f"... and {counts.total - len(findings)} more (see the Review screen).")
 
 
+# ---------------------------------------------------------------- title and authors (E16)
+
+_ORIGIN_LABELS = {"engine": "by the engine", "user": "edited by you", None: "original"}
+
+
+def _metadata_lines(project: Project, metadata: ExportMetadata, language: str) -> list[str]:
+    name = output_path(project, project.load_pipeline().output.format, metadata).name
+    return [
+        f"Title ({language}): {metadata.title} [{_ORIGIN_LABELS[metadata.origin]}]",
+        f"Authors: {', '.join(metadata.authors) or '-'}",
+        f"Exports are named: {name}",
+    ]
+
+
+@app.command("metadata")
+def metadata_command(
+    ctx: typer.Context,
+    slug: Annotated[str, typer.Argument(help="The project.")],
+    title: Annotated[
+        str | None,
+        typer.Option("--title", help="Set the title in the target language.", show_default=False),
+    ] = None,
+    author: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--author",
+            help="Set the authors in the target language (repeat it for several authors).",
+            show_default=False,
+        ),
+    ] = None,
+    no_authors: Annotated[
+        bool, typer.Option("--no-authors", help="Set an empty list of authors.")
+    ] = False,
+    suggest: Annotated[
+        bool, typer.Option("--suggest", help="Ask the engine for the title and authors now.")
+    ] = False,
+    replace_edit: Annotated[
+        bool,
+        typer.Option("--replace-edit", help="With --suggest: replace the title you edited."),
+    ] = False,
+    reset: Annotated[
+        bool, typer.Option("--reset", help="Go back to the original title and authors.")
+    ] = False,
+) -> None:
+    """Show or change the book's title and authors in the target language.
+
+    They go inside the EPUB and DOCX exports and name every export ("Title - Author.epub").
+    A job suggests them with the engine when there are none yet; your edits are never
+    replaced by a suggestion (unless you ask with --suggest --replace-edit).
+    """
+    authors = list(author or [])
+    editing = title is not None or bool(authors) or no_authors
+    if sum((editing, suggest, reset)) > 1:
+        _fail("use only one of: --title/--author/--no-authors, --suggest, --reset", EXIT_USAGE)
+    if authors and no_authors:
+        _fail("use either --author or --no-authors", EXIT_USAGE)
+    if replace_edit and not suggest:
+        _fail("--replace-edit only goes with --suggest", EXIT_USAGE)
+    if title is not None and not title.strip():
+        _fail("--title cannot be empty", EXIT_USAGE)
+    settings = _state(ctx).settings()
+    configure_logging(settings.log_level, settings.data_dir)
+
+    async def run() -> list[str]:
+        project = await ProjectStore(settings.data_dir).open_project(slug)
+        language = project.load_pipeline().target_language
+        notes: list[str] = []
+        if editing:
+            current = await export_metadata(project, language)
+            new_title, new_authors = normalize_metadata(
+                current.title if title is None else title,
+                current.authors if not (authors or no_authors) else authors,
+            )
+            await project.repo.save_book_metadata(
+                language, new_title, new_authors, origin="user", mode="replace"
+            )
+        elif reset:
+            if not await project.repo.delete_book_metadata(language):
+                notes.append("Nothing to reset: the exports already use the original title.")
+        elif suggest:
+            manager = JobManager(
+                EventBus(), engine_factory=settings_engine_factory(settings.cli_path)
+            )
+            try:
+                outcome = await manager.suggest_metadata(project, replace_edit=replace_edit)
+            except MetadataEditedError as exc:
+                _fail(str(exc))
+            if outcome.record is None:
+                _fail("the engine did not suggest a title; nothing was changed")
+        metadata = await export_metadata(project, language)
+        return [*notes, *_metadata_lines(project, metadata, language)]
+
+    for line in _run_engine_task(run()):
+        typer.echo(line)
+
+
 # ---------------------------------------------------------------- projects
 
 
@@ -990,6 +1089,7 @@ def projects_show(
         repo = project.repo
         info = await repo.project_info()
         config = project.load_pipeline()
+        metadata = await export_metadata(project, config.target_language)
         progress = await repo.progress()
         documents = {doc.idx: doc for doc in await repo.documents()}
         jobs = await repo.jobs()
@@ -999,6 +1099,8 @@ def projects_show(
             f"Slug:      {info.slug}",
             f"Title:     {info.title}",
             f"Authors:   {', '.join(info.authors) or '-'}",
+            f"Title in {config.target_language}: {metadata.title}"
+            f" [{_ORIGIN_LABELS[metadata.origin]}]",
             f"Source:    {info.original_filename} ({info.source_format})",
             f"Languages: {config.source_language} -> {config.target_language}",
             f"Engine:    {config.engine.id} ({config.engine.model}, effort {config.engine.effort})",

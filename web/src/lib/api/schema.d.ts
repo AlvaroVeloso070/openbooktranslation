@@ -799,7 +799,8 @@ export interface paths {
          * Build Export
          * @description Write the translated book into the project's output folder.
          *
-         *     Untranslated blocks keep the source text; the counts say how many.
+         *     Untranslated blocks keep the source text; the counts say how many. A PDF that Typst
+         *     cannot render gives a 500 ``pdf_failed``.
          */
         post: operations["build_export"];
         delete?: never;
@@ -844,7 +845,7 @@ export interface paths {
         get: operations["get_cover"];
         /**
          * Put Cover
-         * @description Set the cover of the EPUB exports (JPEG, PNG, WebP or GIF, at most 20 MB).
+         * @description Set the cover of the EPUB and PDF exports (JPEG, PNG, WebP or GIF, at most 20 MB).
          *
          *     The image is normalized for e-readers (baseline RGB JPEG without EXIF, at most
          *     1600x2560) unless it is already a clean JPEG or PNG. It replaces the book's own cover in
@@ -857,6 +858,59 @@ export interface paths {
          * @description Forget the chosen cover; exports use the book's own cover again.
          */
         delete: operations["delete_cover"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Metadata
+         * @description The title and authors in the target language: suggested by the engine, edited, or the
+         *     original ones (``origin: null``), with the name the exports get.
+         */
+        get: operations["get_metadata"];
+        /**
+         * Put Metadata
+         * @description Set the title and authors in the target language. An edit is never replaced by the
+         *     engine's suggestion (unless a suggestion is asked for with ``replace_edit``).
+         */
+        put: operations["put_metadata"];
+        post?: never;
+        /**
+         * Delete Metadata
+         * @description Go back to the original title and authors (the next job suggests them again).
+         */
+        delete: operations["delete_metadata"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/metadata/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Metadata
+         * @description Ask the engine for the title and authors in the target language now (one request).
+         *
+         *     409 ``metadata_edited`` when they were edited and ``replace_edit`` is not set; 409 while
+         *     a job runs; 502 ``suggestion_failed`` when the engine fails or suggests nothing.
+         */
+        post: operations["suggest_metadata"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1098,6 +1152,36 @@ export interface components {
              */
             file: string;
         };
+        /**
+         * BookMetadataIn
+         * @description The title and authors chosen by the user (they are never replaced by a suggestion,
+         *     unless asked to).
+         */
+        BookMetadataIn: {
+            /** Title */
+            title: string;
+            /** Authors */
+            authors: string[];
+        };
+        /**
+         * BookMetadataOut
+         * @description The book's title and authors in the target language: they go inside the EPUB and DOCX
+         *     exports and name every export.
+         */
+        BookMetadataOut: {
+            /** Language */
+            language: string;
+            /** Title */
+            title: string;
+            /** Authors */
+            authors: string[];
+            /** Origin */
+            origin: ("engine" | "user") | null;
+            /** Updated At */
+            updated_at: string | null;
+            /** File Stem */
+            file_stem: string;
+        };
         /** ContextConfig */
         ContextConfig: {
             /**
@@ -1318,7 +1402,7 @@ export interface components {
         /** ExportIn */
         ExportIn: {
             /** Format */
-            format?: ("epub" | "bilingual-epub" | "md" | "txt" | "docx") | null;
+            format?: ("epub" | "bilingual-epub" | "md" | "txt" | "docx" | "pdf") | null;
         };
         /** ExportOut */
         ExportOut: {
@@ -1337,7 +1421,7 @@ export interface components {
              * Format
              * @enum {string}
              */
-            format: "epub" | "bilingual-epub" | "md" | "txt" | "docx";
+            format: "epub" | "bilingual-epub" | "md" | "txt" | "docx" | "pdf";
             /** Total */
             total: number;
             /** Translated */
@@ -1681,6 +1765,14 @@ export interface components {
             /** Instructions */
             instructions: string;
         };
+        /** MetadataSuggestIn */
+        MetadataSuggestIn: {
+            /**
+             * Replace Edit
+             * @default false
+             */
+            replace_edit: boolean;
+        };
         /**
          * ModelInfo
          * @description One model an engine can use.
@@ -1757,7 +1849,7 @@ export interface components {
              * @default epub
              * @enum {string}
              */
-            format: "epub" | "bilingual-epub" | "md" | "txt" | "docx";
+            format: "epub" | "bilingual-epub" | "md" | "txt" | "docx" | "pdf";
             /**
              * @default {
              *       "headings": "both"
@@ -1774,6 +1866,30 @@ export interface components {
              *     }
              */
             ereader: components["schemas"]["EreaderConfig"];
+            /**
+             * @default {
+             *       "page_size": "a5",
+             *       "toc": true
+             *     }
+             */
+            pdf: components["schemas"]["PdfConfig"];
+        };
+        /**
+         * PdfConfig
+         * @description Options of the ``pdf`` output (E16).
+         */
+        PdfConfig: {
+            /**
+             * Page Size
+             * @default a5
+             * @enum {string}
+             */
+            page_size: "a5" | "a4" | "us-letter" | "6x9in";
+            /**
+             * Toc
+             * @default true
+             */
+            toc: boolean;
         };
         /**
          * PipelineConfig
@@ -1844,6 +1960,10 @@ export interface components {
              *         "normalize_cover": true,
              *         "page_numbers": "synthetic",
              *         "upgrade_epub2": true
+             *       },
+             *       "pdf": {
+             *         "page_size": "a5",
+             *         "toc": true
              *       }
              *     }
              */
@@ -1923,7 +2043,7 @@ export interface components {
             book_language: string | null;
             engine: components["schemas"]["EngineRef"];
             /** Output Formats */
-            output_formats: ("epub" | "bilingual-epub" | "md" | "txt" | "docx")[];
+            output_formats: ("epub" | "bilingual-epub" | "md" | "txt" | "docx" | "pdf")[];
             /** Documents */
             documents: components["schemas"]["DocumentOut"][];
             /** Tokens */
@@ -1934,6 +2054,7 @@ export interface components {
             /** Analyzed At */
             analyzed_at: string | null;
             findings: components["schemas"]["FindingSummary"];
+            metadata: components["schemas"]["BookMetadataOut"];
         };
         /** ProjectSummaryOut */
         ProjectSummaryOut: {
@@ -5546,6 +5667,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The PDF could not be rendered (pdf_failed) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     download_export: {
@@ -5573,6 +5703,7 @@ export interface operations {
                     "text/markdown; charset=utf-8": unknown;
                     "text/plain; charset=utf-8": unknown;
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
+                    "application/pdf": unknown;
                 };
             };
             /** @description Bad request */
@@ -5808,6 +5939,271 @@ export interface operations {
             };
             /** @description Validation error */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookMetadataOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    put_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookMetadataIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookMetadataOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    suggest_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MetadataSuggestIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookMetadataOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The engine is rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The engine gave no suggestion */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The engine needs a sign-in */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

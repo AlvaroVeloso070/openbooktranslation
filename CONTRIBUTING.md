@@ -72,7 +72,7 @@ The wheel ships the built web UI (`src/openbooktranslation/server/static/`, git-
 pnpm -C web install --frozen-lockfile && pnpm -C web build
 uv build                                   # dist/*.tar.gz and dist/*.whl
 uv run python scripts/check_dist.py dist/  # the UI is in, nothing else leaks in
-uv run python scripts/wheel_smoke.py dist/ # clean venv: obt --version, doctor, serve
+uv run python scripts/wheel_smoke.py dist/ # clean venv: obt --version, doctor, a PDF export, serve
 ```
 
 - The build backend is hatchling. A build hook (`scripts/hatch_build.py`) stops `uv build` with a clear message when the UI is missing; if `pnpm` is on `PATH`, it builds the UI itself. Editable installs (`uv sync`) skip the check.

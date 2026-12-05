@@ -37,8 +37,9 @@ EventType = Literal[
     "stage.failed",
     "chunk.revised",
 ]
-"""``stage.*`` (E07) report the analyze and review stages of a job (``data.stage``);
-``chunk.revised`` lists the blocks the LLM review pass corrected."""
+"""``stage.*`` report the analyze and review stages of a job (E07) and its title and authors
+suggestion (E16, ``metadata``) in ``data.stage``; ``chunk.revised`` lists the blocks the LLM
+review pass corrected."""
 
 PROGRESS_EVENTS: frozenset[EventType] = frozenset(
     {"job.progress", "chunk.completed", "chunk.failed", "chunk.revised"}

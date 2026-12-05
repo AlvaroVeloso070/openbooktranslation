@@ -33,7 +33,7 @@ async def test_a_docx_upload_translates_and_exports_as_docx_or_epub(
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["source_format"] == "docx"
-    assert body["output_formats"] == ["docx", "epub"]
+    assert body["output_formats"] == ["docx", "epub", "pdf"]
     slug = body["slug"]
     source = await api.client.get(f"/api/projects/{slug}/source")
     assert source.headers["content-type"] == DOCX_TYPE
@@ -45,12 +45,12 @@ async def test_a_docx_upload_translates_and_exports_as_docx_or_epub(
     epub = (await api.client.post(f"/api/projects/{slug}/exports", json={"format": "epub"})).json()
 
     assert docx["format"] == "docx"
-    assert docx["name"] == f"{slug}.pt-BR.docx"
+    assert docx["name"] == "The Garden Notebook - A. Gardener.docx"
     download = await api.client.get(docx["url"], params={"download": 1})
     assert download.headers["content-type"] == DOCX_TYPE
     with zipfile.ZipFile(BytesIO(download.content)) as archive:
         assert "[xx] " in archive.read("word/document.xml").decode()
-    assert epub["name"] == f"{slug}.pt-BR.epub"
+    assert epub["name"] == "The Garden Notebook - A. Gardener.epub"
     wrong = await api.client.post(f"/api/projects/{slug}/exports", json={"format": "md"})
     assert wrong.status_code == 400
 
@@ -82,7 +82,7 @@ async def test_a_pdf_is_imported_as_an_epub_project(
     assert body["slug"] == "the-lighthouse-keeper"
     assert body["source_format"] == "epub"
     assert body["original_filename"] == "Keeper.pdf"
-    assert body["output_formats"] == ["epub", "bilingual-epub"]
+    assert body["output_formats"] == ["epub", "bilingual-epub", "pdf"]
     source = await api.client.get(f"/api/projects/{body['slug']}/source")
     assert source.headers["content-type"] == "application/epub+zip"
 

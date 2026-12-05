@@ -30,6 +30,8 @@ from tests.helpers.engines import HookEngine, JsonEngine
 
 runner = CliRunner()
 SLUG = "three-fables-of-aesop"
+NAME = "Three Fables of Aesop - Aesop"
+"""The name of its exports (the original title and author: no translated title yet)."""
 
 
 @pytest.fixture
@@ -62,7 +64,7 @@ def test_translate_happy_path_produces_the_output_file(data_dir: Path, epub: Pat
     result = obt(data_dir, "translate", str(epub), "--to", "pt-BR", "--engine", "fake")
 
     assert result.exit_code == 0, result.output
-    output = project_dir(data_dir) / "output" / f"{SLUG}.pt-BR.epub"
+    output = project_dir(data_dir) / "output" / f"{NAME}.epub"
     assert f"Wrote {output}" in result.stdout
     assert "25/25 blocks translated" in result.stdout
     assert f"Created project {SLUG}" in result.stderr
@@ -165,7 +167,7 @@ def test_rate_limit_exits_75_and_resume_continues(
     assert paused.exit_code == EX_TEMPFAIL == 75
     assert "Paused: usage or rate limit reached. Resume after " in paused.stdout
     assert f"obt translate --resume {SLUG}" in paused.stdout
-    assert not (project_dir(data_dir) / "output" / f"{SLUG}.pt-BR.epub").exists()
+    assert not (project_dir(data_dir) / "output" / f"{NAME}.epub").exists()
     done_before = {b.id for b in first.log[0].blocks}
 
     second = HookEngine()
@@ -247,8 +249,8 @@ def test_interrupt_prints_the_resume_command(
         (["BOOK"], "--to LANG is required"),
         (["BOOK", "--to", "Portuguese"], "not a language tag"),
         (
-            ["BOOK", "--to", "de", "--format", "pdf"],
-            "--format must be one of epub, bilingual-epub, md, txt, docx",
+            ["BOOK", "--to", "de", "--format", "mobi"],
+            "--format must be one of epub, bilingual-epub, md, txt, docx, pdf",
         ),
         (["BOOK", "--to", "de", "--engine", "gpt"], "Unknown engine 'gpt'"),
         (["BOOK", "--to", "de", "--preset", "turbo"], "unknown preset 'turbo'"),
@@ -269,7 +271,10 @@ def test_translate_errors_exit_1(data_dir: Path, epub: Path, tmp_path: Path) -> 
 
     wrong_format = obt(data_dir, "translate", str(epub), "--to", "de", "--format", "md")
     assert wrong_format.exit_code == 1
-    assert "--format md is not valid for a epub book (epub, bilingual-epub)" in wrong_format.stderr
+    assert (
+        "--format md is not valid for a epub book (epub, bilingual-epub, pdf)"
+        in wrong_format.stderr
+    )
 
     not_a_book = tmp_path / "notes.pdf"
     not_a_book.write_bytes(b"%PDF-1.7")
@@ -281,7 +286,7 @@ def test_translate_errors_exit_1(data_dir: Path, epub: Path, tmp_path: Path) -> 
 def test_translate_markdown_to_markdown(data_dir: Path) -> None:
     result = obt(data_dir, "translate", str(TEXTS / "book.md"), "--to", "fr", "--engine", "fake")
     assert result.exit_code == 0, result.output
-    written = next((data_dir / "projects").glob("*/output/*.fr.md"))
+    written = data_dir / "projects" / "the-garden-book" / "output" / "The Garden Book.md"
     assert "\\[fr\\] " in written.read_text(encoding="utf-8")  # Markdown-escaped brackets
 
 
@@ -348,7 +353,7 @@ def test_export_command(data_dir: Path, epub: Path, tmp_path: Path) -> None:
 
     default = obt(data_dir, "export", SLUG)
     assert default.exit_code == 0
-    assert f"{SLUG}.pt-BR.epub" in default.stdout
+    assert f"{NAME}.epub" in default.stdout
 
     wrong = obt(data_dir, "export", SLUG, "--format", "txt")
     assert wrong.exit_code == 1
@@ -372,6 +377,34 @@ def test_export_reports_invalid_edits(data_dir: Path) -> None:
     result = obt(data_dir, "export", slug)
     assert result.exit_code == 0
     assert "1 translation(s) broke inline markup and kept the source" in result.stdout
+
+
+def test_translate_and_export_as_pdf(data_dir: Path, epub: Path, tmp_path: Path) -> None:
+    translated = obt(
+        data_dir, "translate", str(epub), "--to", "pt-BR", "--engine", "fake", "--format", "pdf"
+    )
+
+    assert translated.exit_code == 0, translated.output
+    pdf = project_dir(data_dir) / "output" / f"{NAME}.pdf"
+    assert pdf.read_bytes().startswith(b"%PDF-")
+    assert "PDF cover: found" in translated.stdout  # its own cover, an SVG image
+    assert "Optimized for e-readers" not in translated.stdout
+
+    cover = tmp_path / "cover.png"
+    Image.new("RGB", (300, 450), (200, 30, 30)).save(cover)
+    out = tmp_path / "copy.pdf"
+    exported = obt(
+        data_dir, "export", SLUG, "--format", "pdf", "--cover", str(cover), "--out", str(out)
+    )
+    assert exported.exit_code == 0, exported.output
+    assert f"Wrote {out}" in exported.stdout
+    assert "25/25 blocks translated" in exported.stdout
+    assert "PDF cover: custom" in exported.stdout
+    assert out.read_bytes().startswith(b"%PDF-")
+
+    forgotten = obt(data_dir, "export", SLUG, "--format", "pdf", "--no-cover")
+    assert forgotten.exit_code == 0, forgotten.output
+    assert "PDF cover: found" in forgotten.stdout  # the book's own (SVG) again
 
 
 def test_translate_refuses_a_project_another_process_works_on(data_dir: Path, epub: Path) -> None:
@@ -502,8 +535,8 @@ def test_export_bilingual_epub_from_the_cli(data_dir: Path, epub: Path) -> None:
     result = obt(data_dir, "export", SLUG, "--format", "bilingual-epub")
 
     assert result.exit_code == 0, result.output
-    assert f"{SLUG}.pt-BR.bilingual.epub" in result.stdout
-    assert (project_dir(data_dir) / "output" / f"{SLUG}.pt-BR.bilingual.epub").is_file()
+    assert f"{NAME}.bilingual.epub" in result.stdout
+    assert (project_dir(data_dir) / "output" / f"{NAME}.bilingual.epub").is_file()
 
 
 # ---------------------------------------------------------------- e-reader optimization (E11)

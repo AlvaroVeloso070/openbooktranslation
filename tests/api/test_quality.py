@@ -20,6 +20,7 @@ from openbooktranslation.engines.errors import (
 )
 from openbooktranslation.pipeline.config import PipelineConfig, save_config
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult
+from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.storage.project import Project
 from tests.helpers.engines import JsonEngine
 
@@ -43,10 +44,14 @@ class Answers:
             "style_notes": "Short, plain sentences.",
         }
         self.review_suffix = " (revisto)"
+        self.book_metadata: Any = {}
+        """The title suggestion a job asks for (E16): none."""
 
     def __call__(self, _system: str, user: str, schema: type[BaseModel]) -> Any:
         if schema is AnalysisResult:
             return self.analysis
+        if schema is BookMetadataResult:
+            return self.book_metadata
         blocks = json.loads(user)["blocks"]
         return {
             "translations": [

@@ -22,6 +22,7 @@ The implementation is split into epics. Each one is sized for one or a few focus
 | [E13](E13-web-ui-v2.md) | Web UI v2 (React + shadcn/ui), replacing SvelteKit | E06, E07, E11, E12 | | Done |
 | [E14](E14-installer-and-updates.md) | One-line installer, desktop launcher and opt-in self-update | E10 (released), E15-1 | | In progress |
 | [E15](E15-guided-engine-setup.md) | Guided engine setup (install, sign-in) and first-run assistant | E09, E13 | | In progress (all stories done; waiting for the clean-machine demonstration) |
+| [E16](E16-pdf-export-and-translated-titles.md) | PDF export (Typst), and the translated title and authors in the exports and their file names | E04, E05, E07, E08, E11, E13 | | In progress (all stories done; the manual checks remain) |
 
 Status values: `Not started`, `In progress`, `Done`. Update this table when an epic changes status.
 
@@ -39,6 +40,7 @@ E00 ──┬──► E01 ──► E02 ──┐
 - **After the MVP:** E07, E08 and E09 are independent of each other. E11 builds on the export stage (E04), the web UI (E06) and the EPUB builder (E08).
 - **UI v2:** E12 (backend) and E13 (React UI, [ADR 0009](../adr/0009-frontend-react-shadcn.md)) replace the MVP UI with the design of `prototype/web-v2`. E13's foundation (scaffold, shell, client, library) can start alongside E12; its screens need E12's endpoints.
 - **Distribution:** E14 (installer, launcher, self-update; [ADR 0011](../adr/0011-opt-in-update-check.md)) needs a published release with Windows in CI (E10 follow-ups) and E15-1's tool lookup outside `PATH`. E15 (guided engine setup; [ADR 0012](../adr/0012-guided-engine-setup.md)) can start with E15-1; its assistant asks E14's update question. Order: finish E10 → E15-1 → E14 → rest of E15.
+- **Exports:** E16 (PDF export, [ADR 0013](../adr/0013-pdf-export-with-typst.md); the translated title and the export file names, [ADR 0014](../adr/0014-translated-title-and-export-file-names.md)) builds on the export stage (E04), the formats (E08), the e-reader pass and covers (E11) and the v2 UI (E13).
 
 ## Definition of Done
 

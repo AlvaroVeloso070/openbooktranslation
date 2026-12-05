@@ -1,5 +1,5 @@
 /** Display helpers shared by the screens (from the MVP's `format.ts` and the v2 prototype). */
-import type { BookFormat, OutputFormat } from '@/lib/api/types'
+import type { BookFormat, OutputFormat, PdfPageSize } from '@/lib/api/types'
 import { languageName } from './languages'
 
 export { formatCountdown } from './run'
@@ -18,6 +18,15 @@ export const OUTPUT_FORMAT_LABEL: Record<OutputFormat, string> = {
   docx: 'Word document',
   md: 'Markdown',
   txt: 'Plain text',
+  pdf: 'PDF',
+}
+
+/** The page sizes of the PDF output (E16), in the order the UI offers them. */
+export const PDF_PAGE_SIZE_LABEL: Record<PdfPageSize, string> = {
+  a5: 'A5',
+  a4: 'A4',
+  'us-letter': 'US Letter',
+  '6x9in': '6 × 9 in',
 }
 
 /** How an output format is named in the UI. */
@@ -30,13 +39,13 @@ export function validOutputFormats(source: BookFormat): OutputFormat[] {
   switch (source) {
     case 'epub':
     case 'pdf':
-      return ['epub', 'bilingual-epub']
+      return ['epub', 'bilingual-epub', 'pdf']
     case 'docx':
-      return ['docx', 'epub']
+      return ['docx', 'epub', 'pdf']
     case 'md':
-      return ['md']
+      return ['md', 'pdf']
     case 'txt':
-      return ['txt']
+      return ['txt', 'pdf']
   }
 }
 

@@ -1,10 +1,9 @@
 """Exports: build the translated book, list the built files, download one; the cover image
-used by EPUB exports (E11) and shown in the library (E12)."""
+used by EPUB (E11) and PDF (E16) exports and shown in the library (E12)."""
 
 from __future__ import annotations
 
 import asyncio
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -19,16 +18,17 @@ from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorRe
 from openbooktranslation.server.schemas import CoverOut, ExportFileOut, ExportIn, ExportOut
 from openbooktranslation.server.state import ProjectDep
 from openbooktranslation.storage.bookinfo import CoverImage, project_cover
+from openbooktranslation.storage.filenames import is_safe_export_name
 from openbooktranslation.storage.project import Project
 
 router = APIRouter(tags=["exports"], responses=ERROR_RESPONSES)
 
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 _MEDIA_TYPES = {
     ".epub": "application/epub+zip",
     ".md": "text/markdown; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pdf": "application/pdf",
 }
 
 
@@ -48,19 +48,26 @@ def _list_exports(slug: str, folder: Path) -> list[ExportFileOut]:
     files = [
         path
         for path in folder.iterdir()
-        if path.is_file() and _NAME.fullmatch(path.name) and path.suffix in _MEDIA_TYPES
+        if path.is_file() and is_safe_export_name(path.name) and path.suffix in _MEDIA_TYPES
     ]
     outs = [_file_out(slug, path) for path in files]
     return sorted(outs, key=lambda out: out.modified_at, reverse=True)
 
 
-@router.post("/projects/{slug}/exports", status_code=201)
+@router.post(
+    "/projects/{slug}/exports",
+    status_code=201,
+    responses={
+        500: {"model": ErrorResponse, "description": "The PDF could not be rendered (pdf_failed)"}
+    },
+)
 async def build_export(
     project: ProjectDep, body: Annotated[ExportIn | None, Body()] = None
 ) -> ExportOut:
     """Write the translated book into the project's output folder.
 
-    Untranslated blocks keep the source text; the counts say how many.
+    Untranslated blocks keep the source text; the counts say how many. A PDF that Typst
+    cannot render gives a 500 ``pdf_failed``.
     """
     report = await export(project, None if body is None else body.format)
     file = await asyncio.to_thread(_file_out, project.slug, report.path)
@@ -86,7 +93,7 @@ async def list_exports(project: ProjectDep) -> list[ExportFileOut]:
 
 
 def _export_path(folder: Path, name: str) -> Path | None:
-    if not _NAME.fullmatch(name) or Path(name).suffix not in _MEDIA_TYPES:
+    if not is_safe_export_name(name) or Path(name).suffix not in _MEDIA_TYPES:
         return None
     root = folder.resolve()
     path = (root / name).resolve()
@@ -156,7 +163,7 @@ def _store_cover(project: Project, file: UploadFile) -> CoverOut:
     },
 )
 async def put_cover(project: ProjectDep, file: UploadFile) -> CoverOut:
-    """Set the cover of the EPUB exports (JPEG, PNG, WebP or GIF, at most 20 MB).
+    """Set the cover of the EPUB and PDF exports (JPEG, PNG, WebP or GIF, at most 20 MB).
 
     The image is normalized for e-readers (baseline RGB JPEG without EXIF, at most
     1600x2560) unless it is already a clean JPEG or PNG. It replaces the book's own cover in
