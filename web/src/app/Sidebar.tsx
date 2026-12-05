@@ -1,6 +1,6 @@
 import { BookOpen, Download, Languages, Library, PenLine, Search, Settings } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { Link, useLocation, useMatch } from 'react-router'
 import { CoverArt } from '@/components/CoverArt'
 import { Ring } from '@/components/Motion'
@@ -11,6 +11,9 @@ import { cn } from '@/lib/utils'
 import { useLibrary, useLibraryBook } from '@/stores/library'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
+import { HEALTH_TEXT } from '@/features/settings/labels'
+import { defaultEngine, useAppSettings } from '@/stores/appSettings'
+import { shortEngineName, useEngineStatus } from '@/stores/engineStatus'
 import { bookPath, BOOK_SECTIONS, type BookSection } from './routes'
 import { modKey } from './shortcuts'
 
@@ -53,20 +56,45 @@ function ServerStatus() {
   const health = useServer((s) => s.health)
   const offline = useServer((s) => s.offline)
   const openSettings = useUi((s) => s.openSettings)
+  // The default engine (E12 settings) and its last on-demand health check; no check runs here.
+  const settings = useAppSettings((s) => s.settings)
+  const presets = useAppSettings((s) => s.presets)
+  const engine = settings ? defaultEngine({ settings, presets }) : null
+  const engineName = useEngineStatus((s) => (engine ? s.engines.find((e) => e.id === engine.id)?.display_name : undefined))
+  const engineHealth = useEngineStatus((s) => (engine ? s.health[engine.id] : undefined))
+  useEffect(() => {
+    void useAppSettings.getState().load()
+    void useEngineStatus.getState().load()
+  }, [])
+  const showEngine = !!health && !health.engine_override && !!engineName
   const label = offline
     ? 'Server not reachable'
     : health
       ? health.engine_override
         ? `Fake engine · ${health.version}`
-        : `Local · ${health.version}`
+        : showEngine
+          ? `${shortEngineName(engineName)}${engineHealth ? ` · ${HEALTH_TEXT[engineHealth.status].label}` : ''}`
+          : `Local · ${health.version}`
       : 'Connecting…'
+  const dot = offline
+    ? 'bg-destructive'
+    : showEngine && engineHealth
+      ? engineHealth.status === 'ok'
+        ? 'bg-ok'
+        : engineHealth.status === 'error'
+          ? 'bg-destructive'
+          : 'bg-warn'
+      : health
+        ? 'bg-ok'
+        : 'bg-faint'
   return (
     <button
       type="button"
-      onClick={() => openSettings('about')}
+      onClick={() => (showEngine && engine ? openSettings('engines', engine.id) : openSettings('about'))}
+      title={showEngine && health ? `New books use ${engineName}${engineHealth ? '' : ' (not checked yet)'}. Version ${health.version}.` : undefined}
       className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring outline-none"
     >
-      <span className={cn('size-1.5 shrink-0 rounded-full', offline ? 'bg-destructive' : health ? 'bg-ok' : 'bg-faint')} />
+      <span className={cn('size-1.5 shrink-0 rounded-full', dot)} />
       <span className="min-w-0 truncate text-[0.85rem] text-muted-foreground">{label}</span>
     </button>
   )

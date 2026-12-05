@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
+import { credential, resetSettingsStores, settingsOut, settingsRoutes } from '@/lib/testing/settings'
 import { useAppearance } from '@/stores/appearance'
 import { useUi } from '@/stores/ui'
 
@@ -68,7 +69,14 @@ describe('Settings window', () => {
     expect(within(dialog).getByText(/runs on the “fake” engine/)).toBeInTheDocument()
   })
 
-  it('lists every panel; those that need the new endpoints show no values yet', async () => {
+  it('lists every panel, and each one loads the settings from the server', async () => {
+    resetSettingsStores()
+    mockApi({
+      'GET /api/projects': [],
+      'GET /api/health': { status: 'ok', version: '1.4.0', engine_override: 'fake' },
+      'GET /api/engines/anthropic-api/credential': credential(),
+      ...settingsRoutes({ settings: settingsOut() }),
+    })
     const { dialog, user } = await openSettings()
     const nav = within(dialog).getByRole('navigation', { name: 'Settings sections' })
     expect(
@@ -76,13 +84,21 @@ describe('Settings window', () => {
         .getAllByRole('button')
         .map((b) => b.textContent),
     ).toEqual(['Appearance', 'Engines', 'Translation', 'Quality checks', 'E-readers', 'Advanced', 'About'])
-    for (const name of ['Engines', 'Translation', 'Quality checks', 'E-readers', 'Advanced']) {
+    const loaded: Record<string, string> = {
+      Engines: 'Anthropic API',
+      Translation: 'Parallel requests',
+      'Quality checks': 'Read the book first',
+      'E-readers': 'Add page numbers',
+      Advanced: 'Library folder',
+    }
+    for (const [name, text] of Object.entries(loaded)) {
       await user.click(within(nav).getByRole('button', { name }))
       expect(await within(dialog).findByRole('heading', { level: 2, name })).toBeInTheDocument()
-      expect(await within(dialog).findByText('Not available yet')).toBeInTheDocument()
-      expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
-      expect(within(dialog).queryByRole('switch')).not.toBeInTheDocument()
+      expect(await within(dialog).findByText(text)).toBeInTheDocument()
     }
+    // With the fake-engine override, the fake engine is listed too.
+    await user.click(within(nav).getByRole('button', { name: 'Engines' }))
+    expect(await within(dialog).findByTestId('engine-card-fake')).toBeInTheDocument()
   })
 
   it('opens on a given section and closes with Escape', async () => {
