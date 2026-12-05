@@ -9,7 +9,6 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('Book screens', () => {
   it.each([
-    ['/books/three-fables', 'Translate', 'E13-5'],
     ['/books/three-fables/review', 'Review', 'E13-6'],
     ['/books/three-fables/preview', 'Preview', 'E13-7'],
     ['/books/three-fables/export', 'Export', 'E13-8'],

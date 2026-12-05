@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import type { JobEvent } from '@/lib/api/types'
+import { FEED_LIMIT, activityFromEvent, describeActivity, pushActivity, type ActivityItem } from './activity'
+
+const event = (type: JobEvent['type'], data: Record<string, unknown> = {}): JobEvent => ({
+  seq: 1,
+  type,
+  project: 'three-fables',
+  job_id: 1,
+  at: '2026-12-04T10:00:00Z',
+  data,
+})
+
+const chapter = (idx: number) => ['One', 'Two'][idx] ?? `Part ${idx + 1}`
+const text = (e: JobEvent) => {
+  const item = activityFromEvent(e)
+  return item ? describeActivity({ ...item, id: 1 }, chapter) : null
+}
+
+describe('activity feed', () => {
+  it('describes chunks by chapter and paragraph count', () => {
+    expect(text(event('chunk.completed', { block_ids: ['0001-00001', '0001-00002'], tokens: 40 }))).toEqual({ text: 'Two: 2 paragraphs' })
+    expect(text(event('chunk.failed', { block_ids: ['0000-00003'], error: 'The reply was not valid JSON', kind: 'InvalidOutput' }))).toEqual({
+      text: 'One: 1 paragraph failed. The reply was not valid JSON.',
+      tone: 'warn',
+    })
+    expect(activityFromEvent(event('chunk.completed', { block_ids: [] }))).toBeNull()
+  })
+
+  it('names pauses by their reason', () => {
+    expect(text(event('job.paused', { reason: 'rate_limited' }))?.text).toBe('Rate limit reached, waiting')
+    expect(text(event('job.paused', { reason: 'auth_required' }))?.text).toBe('The engine needs you to sign in')
+    expect(text(event('job.paused', { reason: 'user' }))).toEqual({ text: 'Paused', tone: 'muted' })
+  })
+
+  it('covers the lifecycle and the quality stages, and skips progress', () => {
+    expect(text(event('job.started'))?.text).toBe('Translation started')
+    expect(text(event('job.resumed'))?.text).toBe('Resumed')
+    expect(text(event('job.completed'))).toEqual({ text: 'Translation finished', tone: 'ok' })
+    expect(text(event('job.cancelled'))?.text).toBe('Stopped. Finished paragraphs are kept.')
+    expect(text(event('job.failed', { error: 'disk full' }))?.text).toBe('The run stopped: disk full')
+    expect(text(event('job.failed'))?.text).toBe('The run stopped because of an error')
+    expect(text(event('stage.started', { stage: 'analyze' }))?.text).toBe('Analyzing the book for names, terms and style…')
+    expect(text(event('stage.completed', { stage: 'review', findings: 2, flagged: 1, llm_pass: false }))?.text).toBe('Checks: 2 findings in 1 block.')
+    expect(text(event('stage.failed', { stage: 'review' }))?.tone).toBe('warn')
+    expect(activityFromEvent(event('stage.started', { stage: 'other' }))).toBeNull()
+    expect(activityFromEvent(event('job.progress', { done: 1 }))).toBeNull()
+    expect(activityFromEvent(event('chunk.revised', { block_ids: ['0000-00001'] }))).toBeNull()
+  })
+
+  it('keeps the newest lines first, up to the limit', () => {
+    let feed: ActivityItem[] = []
+    for (let i = 0; i < FEED_LIMIT + 5; i++) feed = pushActivity(feed, { id: i, at: i, kind: 'started' })
+    expect(feed).toHaveLength(FEED_LIMIT)
+    expect(feed[0].id).toBe(FEED_LIMIT + 4)
+  })
+})
