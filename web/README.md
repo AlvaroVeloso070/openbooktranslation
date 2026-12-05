@@ -17,10 +17,19 @@ pnpm gen:api      # regenerate src/lib/api/schema.d.ts from src/lib/api/openapi.
 
 From the repository root, use `pnpm -C web <script>`.
 
-- **Layout:** `src/app/` (shell, router, palette, shortcuts), `src/features/<screen>/`,
-  `src/components/` (shadcn/ui primitives in `components/ui/`), `src/lib/` (framework-free
-  logic and the API client), `src/stores/` (zustand). See
-  [architecture §8](../docs/architecture.md#8-web-ui).
+- **Layout:** `src/app/` (shell, router, palette, shortcuts), `src/features/<screen>/`
+  (library, book, translate, review, preview, export, settings), `src/components/` (shadcn/ui
+  primitives in `components/ui/`, ours to edit), `src/lib/` (framework-free logic and the API
+  client), `src/stores/` (zustand: appearance, ui, server, library, appSettings, engines,
+  reader). See [architecture §8](../docs/architecture.md#8-web-ui).
+- **Adding a screen:** a page under `src/features/<name>/`, a route in `src/app/router.tsx`
+  (book screens are lazy: `lazyPage(() => import(...))`), and for a book screen an entry in
+  `BOOK_SECTIONS` (`src/app/routes.ts`).
+- **Engines:** use the shared `useEngines` store (`src/stores/engines.ts`) for the engine list,
+  models and health; never check health when a screen loads (a check may start a CLI or spend
+  a request of the user's plan).
+- **Tests:** `renderApp(path)`, `mockApi({...})` and `resetStores()` in `src/lib/testing/app.tsx`;
+  fixtures in `src/lib/testing/`. See [testing.md](../docs/testing.md).
 - **Try it without an LLM account:** `pnpm build`, then
   `uv run obt serve --engine-override fake` runs every job on the built-in fake engine.
 - **API types:** after an API change, run `uv run python -m openbooktranslation.server.openapi`

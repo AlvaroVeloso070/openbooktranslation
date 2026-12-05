@@ -78,7 +78,9 @@ obt serve
 
 ## 4. Choose an engine
 
-An *engine* is what does the translating. You pick it per book, in the **Configure** screen. OpenBookTranslation **never asks for, reads, stores or forwards your credentials**: each engine signs in through its vendor's own official tool. You never paste a password or a token into this app.
+An *engine* is what does the translating. Choose the one new books use in **Settings → Engines** (the gear at the bottom of the sidebar, or ⌘/Ctrl+,): open its card, check it with **Check now**, then click **Use for new books**. A book can use another one: pick it in the engine and model select of its **Translate** screen.
+
+Subscriptions and command-line tools sign in through their vendor's own official tool: OpenBookTranslation **never asks for, reads, stores or forwards those credentials**, and you never paste a password or a sign-in token into this app. The one exception is an [Anthropic API key](#anthropic-api-key), which you may save in your system's keychain.
 
 ### Claude subscription
 
@@ -86,7 +88,7 @@ Uses the Claude plan you already pay for, through the official Claude Agent SDK 
 
 1. Install Claude Code (the official `claude` CLI); see [the Claude Code setup guide](https://code.claude.com/docs/en/setup).
 2. In a terminal, run `claude`, then type `/login` and sign in with your Claude account **yourself**. Then leave Claude Code (`/exit`).
-3. In OpenBookTranslation, open a book's **Configure** screen and choose **Claude (your subscription)**. The **Check** button confirms that it works; it sends one tiny request with your plan.
+3. In OpenBookTranslation, open **Settings → Engines → Claude (your subscription)**. **Check now** confirms that it works; it sends one tiny request with your plan.
 
 Things to know:
 
@@ -98,12 +100,19 @@ Things to know:
 
 Uses the Anthropic API, billed per use to your [Claude Console](https://platform.claude.com/) account.
 
-Give the official Anthropic SDK your credentials in one of the ways it supports, **before** you start `obt serve`:
+The simplest way: open **Settings → Engines → Anthropic API**, paste your key and click **Save to keychain**.
+
+- The key is kept in your system's keychain (the macOS Keychain, the Windows Credential Manager, or GNOME Keyring or KWallet on Linux), never in the app's files, and it is cleared from the page as soon as you save it. The field then shows only where the key comes from and its last four characters.
+- **Test connection** checks the key and the model without spending tokens. **Remove** deletes it from the keychain.
+- With no secure keychain (a Linux server without GNOME Keyring or KWallet, for example), the field says so and the key cannot be saved: use one of the ways below.
+- From a terminal: `obt engines key set` asks for the key at a hidden prompt (`obt engines key status` and `obt engines key remove` too).
+
+Or give the official Anthropic SDK your credentials in one of the ways it supports, **before** you start `obt serve`:
 
 - sign in with the `ant` CLI: `ant auth login`, or
-- set the `ANTHROPIC_API_KEY` environment variable in the terminal you start the app from.
+- set the `ANTHROPIC_API_KEY` environment variable in the terminal you start the app from. It wins over a saved key.
 
-The SDK finds the credentials by itself; OpenBookTranslation stores nothing. Then choose **Anthropic API** in **Configure**. Its **Check** button verifies the credentials and the model without spending tokens.
+Then click **Use for new books** on the card, or pick **Anthropic API** in a book's engine select.
 
 ### OpenAI Codex CLI (your ChatGPT plan)
 
@@ -111,7 +120,7 @@ Uses your ChatGPT plan (or an OpenAI API key you gave the Codex CLI) through Ope
 
 1. Install the Codex CLI (`npm install -g @openai/codex`; see [the Codex docs](https://developers.openai.com/codex/cli)) and make sure `codex` is on your `PATH`.
 2. In a terminal, run `codex login` and sign in **yourself**.
-3. In **Configure**, choose **OpenAI Codex CLI**. Set the model to `default` to use the model Codex picks, or to a model your sign-in can use. The **Check** button runs `codex login status`; it spends nothing.
+3. In **Settings → Engines**, open **OpenAI Codex CLI**. Set the model to `default` to use the model Codex picks, or to a model your sign-in can use. **Check now** runs `codex login status`; it spends nothing.
 
 Each chunk is one non-interactive `codex exec` run in an empty temporary folder, with a read-only sandbox, no web search and none of your Codex settings, rules or `AGENTS.md` files. Usage counts against your plan's Codex limits; when they are reached, the translation pauses like with Claude.
 
@@ -124,7 +133,7 @@ Since 18 June 2026 the Gemini CLI **no longer works with Google AI Pro/Ultra or 
 - a **paid Gemini API key**: set `GEMINI_API_KEY` in the terminal you start `obt serve` from, or
 - a **Gemini Code Assist Standard or Enterprise** license: sign in once by running `gemini` yourself.
 
-Install it with `npm install -g @google/gemini-cli` (see [geminicli.com](https://geminicli.com)). In **Configure**, choose **Gemini CLI**; set the model to `auto` (the default), `pro`, `flash` or a full model name. The **Check** button sends one tiny request.
+Install it with `npm install -g @google/gemini-cli` (see [geminicli.com](https://geminicli.com)). In **Settings → Engines**, open **Gemini CLI**; set the model to `auto` (the default), `pro`, `flash` or a full model name. **Check now** sends one tiny request.
 
 Each chunk is one headless `gemini` run in an empty temporary folder, with no tools, extensions, MCP servers or `GEMINI.md` memory, and OpenBookTranslation's own instructions as the system prompt.
 
@@ -134,7 +143,7 @@ Translates with a model running on your own computer, through [Ollama](https://o
 
 1. Install Ollama and start it (the app, or `ollama serve`).
 2. Download a model, for example `ollama pull gemma3`. Larger models translate better but need more memory.
-3. In **Configure**, choose **Ollama (local models)** and set the model to the model's name (`gemma3`, `qwen3:14b`, …). The **Check** button lists the models you have installed.
+3. In **Settings → Engines**, open **Ollama (local models)** and choose one of the models you have installed (or type its name, `gemma3`, `qwen3:14b`…, when Ollama is not running). **Check now** checks that Ollama answers.
 
 OpenBookTranslation talks to `http://127.0.0.1:11434`; set `OLLAMA_HOST` (as for the `ollama` command) if your Ollama listens elsewhere. It asks for a 16k-token context window so that a chunk and its answer fit. Keep *Parallel requests* at 1 unless your Ollama is set up to serve several requests at once.
 
@@ -146,17 +155,20 @@ To try everything without changing a book's engine, start the app in demo mode: 
 
 ## 5. Translate a book
 
-The app has a **Library**, and five screens per book: **Configure → Run → Review → Preview → Export**.
+The app has a **Library**, and four screens per book: **Translate → Review → Preview → Export**. The sidebar lists them for the open book, with the books being translated below. **Settings** (the gear at the bottom of the sidebar, or ⌘/Ctrl+,) holds everything that is not about one book, and ⌘/Ctrl+K opens a search for books and actions.
 
 ### Import
 
 ![The Library screen](images/library.png)
 
-1. In the **Library**, choose the language to translate into (a language tag such as `pt-BR`, `es`, `de` or `ja`; the field shows its name).
-2. Choose a preset: `fast` (quicker, cheaper) or `quality` (higher effort, plus the [quality stages](#quality-stages): an analysis before translating and a review after). You can change every setting later.
-3. Drop the book on the page, or click **Choose a file**.
+1. Drop the book anywhere on the window, or click **Add book** in the Library.
+2. In the sheet that opens, choose the language to translate into (search by name or tag: `pt-BR`, `es`, `de`, `ja`…) and, if you like, the language it is written in (**Detect automatically** reads it from the book).
+3. Choose how to translate: **Quick** (the `fast` preset: quicker, cheaper) or **Careful** (the `quality` preset: higher effort, plus the [quality stages](#quality-stages): an analysis before translating and a review after). You can change every setting later.
+4. Click **Add to library**.
 
-The file is copied into a new project; the original on your disk is never changed. Each book appears in the library with its progress.
+![The import sheet](images/import.png)
+
+The sheet starts from the defaults in **Settings → Translation** (the language and the approach new books get), else the last language you chose. The file is copied into a new project; the original on your disk is never changed. Each book appears in the library as a cover (the book's own, or one made from its title) with its languages and progress; search, filter and sort it, or switch to the list view. Right-click a book to open, export or delete it.
 
 #### PDF books
 
@@ -177,73 +189,97 @@ The first conversion downloads docling's layout models from Hugging Face (a few 
 
 A Word book (`.docx`) is translated in place: you get a `.docx` back, with the same styles, fonts, lists, tables, images and links. Each top-level heading (or the document title) starts a new part in Review. You can also export it as an EPUB. Headers, footers, footnotes, comments and text boxes are not translated yet. The original Word file cannot be shown in **Preview**: download it, or build an EPUB export to read the translation in the browser.
 
-### Configure
+### Translate
 
-![The Configure screen](images/configure.png)
+![The Translate screen](images/translate.png)
+
+The book's first screen. At the top, the **engine and model** select (grouped by engine; see [Choose an engine](#4-choose-an-engine)) and the **effort**; changes are saved at once and apply to the next run, or when you resume a paused one. Opening the select checks which engines are ready: an engine that is not set up is listed with what to do, and its models cannot be picked.
+
+Click **Start translation**. The screen shows live progress for the book and for each chapter, the time left and when it should be done, the speed, the tokens sent and received, and the cost (or "Included in your plan" for a subscription). With the quality stages on, a **Quality** panel shows the analysis and the review as they run, and how many findings the checks left, with a link to Review. The **Activity** list shows each finished part.
+
+- **Pause** lets the requests in flight finish, then stops. **Resume** continues where it stopped.
+- **Stop** stops the run the same way. Everything already translated is kept; **Continue translation** goes on with what is left.
+- Finished parts are never sent again: closing the browser, stopping the app or a crash loses nothing.
+- If a part of the book cannot be translated (the engine refused it, or kept returning broken formatting), it is listed under the failed paragraphs, grouped by chapter and error, with a **Retry** button. The rest of the book goes on.
+
+#### Book settings
+
+Click **Book settings** in the toolbar for everything else about this book:
 
 - **Languages:** the original language (`auto` reads it from the book) and the language to translate into.
-- **Engine:** see [Choose an engine](#4-choose-an-engine). **Model** and **Effort** apply to the chosen engine.
-- **Translation:** apply a preset, the chunk size (how much text goes into one request), how many previous paragraphs are sent along for context, the output format, and free-form **style instructions** (for example "keep the archaic tone; translate idioms naturally").
+- **Translation:** apply a preset, the chunk size (how much text goes into one request), how many previous paragraphs are sent along for context, parallel requests, the output format, and free-form **style instructions** (for example "keep the archaic tone; translate idioms naturally").
 - **Quality:** see [Quality stages](#quality-stages) below. The **Bilingual EPUB headings** setting (EPUB books) chooses "Original / Translation" or the translation only for headings and the table of contents.
-- **Glossary:** terms and how to translate them (names, places, invented words). Entries are sent only with the parts of the book where the term occurs. Entries proposed by the analysis are marked **From the analysis**.
+- **E-readers:** whether EPUB exports are optimized for Kindle and Kobo, with page numbers (see [Reading on Kindle and Kobo](#reading-on-kindle-and-kobo)).
+- **Glossary:** terms and how to translate them (names, places, invented words). Entries are sent only with the parts of the book where the term occurs. Entries proposed by the analysis are marked **From the analysis**. Import and export the glossary as CSV.
 
-Click **Save settings**. Settings you change later apply to the next run, or when you resume a paused one.
+Click **Save**; **Discard** drops unsaved changes.
 
 ### Quality stages
 
-The `quality` preset turns these on; each one is a switch in the **Quality** section of Configure.
+The `quality` preset (**Careful**) turns these on; each one is a switch in the **Quality** section of the book settings (and, for new books, in **Settings → Quality checks**).
 
 - **Analyze the book first.** Before the first run, one request reads the headings and the opening of every chapter and proposes glossary entries (names, places, key terms) and **style notes** (tone, register, how characters address each other). New entries are added to the glossary, marked **From the analysis**; your own entries are never changed. The style notes are sent with every translation request; edit them as you like. **Run analysis now** runs it at once (save your changes first), so you can review the glossary before translating.
 - **Check the translation.** After each run, free checks (no engine requests) flag parts that need a look: broken formatting markers, a translation much shorter or longer than the original, text left untranslated, glossary terms not used, and stray JSON or markup. They show in Review. Detecting untranslated text by language needs the optional `qa` extra (see below); without it, only text identical to the original is flagged.
-- **Let the engine correct its translation.** Then the engine gets the flagged parts (or every part, with **Blocks to send: Every block**) with what the checks found, and may return corrections. A correction is kept only when its formatting is intact, and your own edits are never touched. This costs extra requests.
+- **Let the engine correct its translation.** Then the engine gets the flagged parts (or every part, with **Paragraphs to send: All of them**) with what the checks found, and may return corrections. A correction is kept only when its formatting is intact, and your own edits are never touched. This costs extra requests.
 
 To detect untranslated text by language, install the app with the `qa` extra (about 300 MB, for the language models): `uvx --from 'openbooktranslation[qa]' openbooktranslation serve`, or `uv tool install 'openbooktranslation[qa]'`.
-
-### Run
-
-![The Run screen](images/run.png)
-
-Click **Start translating**. The screen shows live progress for the book and for each chapter, the tokens used, and any parts that failed. With the quality stages on, a **Quality** panel shows the analysis and the review as they run, and how many findings the checks left.
-
-- **Pause** lets the requests in flight finish, then stops. **Resume** continues where it stopped.
-- **Cancel** stops the run the same way. Everything already translated is kept; **Start a new run** continues with what is left.
-- Finished parts are never sent again: closing the browser, stopping the app or a crash loses nothing.
-- If a part of the book cannot be translated (the engine refused it, or kept returning broken formatting), it is listed under **Failed chunks**, with a **Retry** button. The rest of the book goes on.
 
 ### Review
 
 ![The Review screen](images/review.png)
 
-Read the translation next to the original, chapter by chapter. Filter by status (failed, edited, pending).
+Read the translation next to the original, chapter by chapter. The rail on the left lists the chapters with how many paragraphs need a look; the sidebar's **Review** count is the same for the whole book. Filter by **Needs attention** (findings and failed paragraphs), **Corrected** (by the engine's review), **Edited** (by you) or **Failed**, or search the text. Click a paragraph, or move with **J**/**K** (**N** jumps to the next one that needs attention).
 
-- **Edit** a translation in place. Formatting such as italics, links and footnote markers appears as small chips (`em`, `/em`); keep them around the right words. The editor checks them before saving.
-- **Retranslate** sends one paragraph to the engine again.
+- **Edit** a translation in place (**Enter**). Formatting such as italics, links and footnote markers appears as small chips; keep them around the right words. A chip that went missing is offered to click back in, and the editor checks them before saving. **Undo** in the toast puts the earlier text back.
+- **Retranslate** (**Alt+R**) sends one paragraph to the engine again. Its menu takes a note for the engine ("keep the pun", "this is a name") and, for this time only, another model. A paragraph you edited asks before it is replaced.
 - Your edits are marked **Edited** and are never overwritten by a run.
-- The **Quality** filter shows the paragraphs the checks flagged (all of them, or one kind of finding) or the ones the engine corrected. Findings appear under the translation; **Corrected by the review** opens what changed (removed words struck through, added words underlined). Editing or retranslating a paragraph clears its findings, and checks it again when **Check the translation** is on.
+- **Findings** appear under the translation in plain words ("The translation still reads as English, the original language"). When a finding is wrong, click **Mark as fine**: it no longer counts for that translation (**Undo** brings it back). **Corrected by the review** has **Show changes**: removed words struck through, added words underlined.
+- **Run checks** runs the free checks again over the whole book. Editing or retranslating a paragraph clears its findings, and checks it again when **Check the translation** is on.
 
 ### Preview
 
 ![The Preview screen](images/preview.png)
 
-Read the book as a reader will see it: the original, or your latest export.
+Read the book as a reader will see it: the original, your latest export, or **Side by side**, each paragraph of the original next to its translation.
+
+![The original and the translation side by side](images/preview-side-by-side.png)
+
+- **One page** or **two pages** as an open book (the buttons at the top right). Changing the layout keeps your place.
+- Turn pages with the arrow keys or the edges of the page; drag the bar at the bottom (with a mark for each chapter) to jump. The footer shows the chapter, "Page X of Y" (from the export's page numbers when it has them), how much is read and the time left in the chapter.
+- **T** opens the contents, **F** hides the toolbar; the text settings (size, typeface, line spacing, margins) are remembered.
+- From the Export screen, **Open in reader** opens a given export. Text and Markdown exports are shown as plain text; Word exports cannot be shown.
 
 ### Export
 
 ![The Export screen](images/export.png)
 
-Choose a format and click **Build export**, then **Download**. EPUB books (and PDFs, which become EPUBs at import) export to EPUB, with the original layout, styles, images, links and footnotes, or to a **Bilingual EPUB**: each paragraph of the original followed by its translation (in a slightly different style), for language learners. Word books export to Word or EPUB. Text and Markdown books export to their own format. Parts that are not translated yet keep the original text, and the export tells you how many there are.
+1. Choose a **format**. EPUB books (and PDFs, which become EPUBs at import) export to EPUB, with the original layout, styles, images, links and footnotes, or to a **Bilingual EPUB**: each paragraph of the original followed by its translation (in a slightly different style), for language learners. Word books export to Word or EPUB. Text and Markdown books export to their own format.
+2. For an EPUB, choose where you will read it: **Any reading app** (the book is left as it is), **Kindle** or **Kobo** (see below), with page numbers and the characters per page.
+3. Optionally choose a **cover** (see below), then click the export button (it names the format or the device: **Export for Kindle**).
 
-Exports are also saved in the book's project folder (`output/`), see [Where your data lives](#8-where-your-data-lives-and-backups).
+The result shows the pages, the cover used and any warnings, with **Download** and **Open in reader**. Parts that are not translated yet keep the original text, and the export tells you how many there are. Earlier exports are listed below, and are also saved in the book's project folder (`output/`), see [Where your data lives](#8-where-your-data-lives-and-backups).
 
 #### Reading on Kindle and Kobo
 
-Every EPUB export (also the bilingual one, and EPUBs made from Word books) is prepared for e-readers:
+Choosing Kindle or Kobo prepares the EPUB for e-readers (also the bilingual one, and EPUBs made from Word books):
 
-- **Cover.** The book's cover is found and fixed so that it shows in the device library and fills the screen. Click **Choose cover** on the Export screen (or use `obt export --cover my-cover.jpg`) to use your own image, for example for a Word or PDF book that has no cover. It is kept with the book and used by every later export; **Remove cover** goes back to the book's own. JPEG, PNG, WebP or GIF, up to 20 MB. Big or unusual images are converted for you.
+- **Cover.** The book's cover is found and fixed so that it shows in the device library and fills the screen. **Choose image…** (or drop an image on the cover, or use `obt export --cover my-cover.jpg`) uses your own image, for example for a Word or PDF book that has no cover. It is kept with the book and used by every later export; **Remove your image** goes back to the book's own. JPEG, PNG, WebP or GIF, up to 20 MB. Big or unusual images are converted for you.
 - **Pages instead of locations.** The export lists page numbers, about 1850 characters per page (the size Kindle uses), and every chapter starts a new page. On a Kindle, tap the bottom-left corner of the reading screen until it shows **Page x of y** ("Page in book"). If you sent the book before, send the new export again. You can check the result before sending it by opening the EPUB in Amazon's free Kindle Previewer app. Kobo shows its own page count.
 - **Older EPUB 2 books** are turned into EPUB 3, which Kindle needs for the page list. The table of contents for older readers is kept.
 
-Send the `.epub` file to your Kindle with [Send to Kindle](https://www.amazon.com/sendtokindle) (by e-mail, the app or the website), or copy it to your Kobo over USB. To change the page size or turn any of this off, edit `output.ereader` in the book's `pipeline.yaml` (`chars_per_page`, `page_numbers: off`, `enabled: false`), or use the Configure screen.
+Send the `.epub` file to your Kindle with [Send to Kindle](https://www.amazon.com/sendtokindle) (by e-mail, the app or the website), or copy it to your Kobo over USB. What the device choice sets is the book's `output.ereader` in its `pipeline.yaml` (`chars_per_page`, `page_numbers: off`, `enabled: false`); the defaults for new books are in **Settings → E-readers**.
+
+### Settings
+
+![The settings window](images/settings.png)
+
+The gear at the bottom of the sidebar (or ⌘/Ctrl+,) opens one window for everything that is not about a single book. Changes are saved as you make them.
+
+- **Appearance:** the theme (Graphite, dark; Paper, light; or follow the system), the accent colour, the interface size and **Reduce motion**. Kept in this browser.
+- **Engines:** one card per engine, with how to set it up and its models. **Check now** checks it (a check may send one tiny request with your plan, so nothing is checked by itself); **Use for new books** makes it the default. The **Anthropic API** card holds the [API key](#anthropic-api-key) field. The sidebar's footer shows the default engine and its last check.
+- **Translation**, **Quality checks** and **E-readers:** what new books get: the language to translate into, the approach (Quick or Careful), engine, model, effort, parallel requests, chunk size and context, the quality stages, the e-reader options. A book you already added keeps its own settings (change them in its **Book settings**).
+- **Advanced:** the library folder, the address and the port (shown with where they come from; change them with the command-line options), how much detail the log has, and the largest book you can add.
+- **About:** the version, and whether the server runs in demo mode.
 
 ## 6. The command line
 
@@ -291,7 +327,7 @@ Exit codes of `obt translate`, for scripts:
 
 ### Engine health
 
-Run `obt doctor`, or click **Check** in **Configure**. Each engine reports `ok`, or what is wrong and a hint:
+Run `obt doctor`, or click **Check now** in **Settings → Engines** (the engine select on the Translate screen checks too when you open it). Each engine reports `ok`, or what is wrong and a hint:
 
 | Problem | What to do |
 |---|---|
@@ -306,9 +342,9 @@ Run `obt doctor`, or click **Check** in **Configure**. Each engine reports `ok`,
 
 ### Usage limits and rate limits
 
-When your plan's usage limit (or an API rate limit) is reached, the translation **pauses** instead of failing. The Run screen shows a banner with the time the engine expects the limit to reset, and a countdown.
+When your plan's usage limit (or an API rate limit) is reached, the translation **pauses** instead of failing. The Translate screen shows a banner with the time the engine expects the limit to reset, and a countdown.
 
-- Click **Resume now** after that time; or turn on **Resume automatically** in the banner (it works while the Run screen stays open in your browser); or start the app with `obt serve --auto-resume`, which resumes by itself.
+- Click **Resume now** after that time; or turn on **Resume automatically** in the banner (it works while the book's Translate screen stays open in your browser; it is remembered per book); or start the app with `obt serve --auto-resume`, which resumes by itself.
 - With the command line, `obt translate` exits with code `75` and prints the time; run `obt translate --resume <project>` then.
 - Nothing is lost while paused, and you can change settings (another engine, another model) before you resume.
 
@@ -329,7 +365,7 @@ If the engine says you are signed out, the run pauses with **"the engine needs y
 ### Other problems
 
 - **"Address already in use"** with `--port`: another program uses that port. Pick another one, or leave `--port` out.
-- **Failed parts:** retry them from the Run screen (**Retry**) or start a new run; only the failed and remaining parts are sent. In Review, filter by *Failed* to see them.
+- **Failed parts:** retry them from the Translate screen (**Retry**) or start a new run; only the failed and remaining parts are sent. In Review, filter by *Failed* to see them.
 - **Logs:** the app writes a log to `logs/obt.log` in the data folder. Start it with `OBT_LOG_LEVEL=DEBUG` for more detail when you report a problem. Logs never contain credentials.
 
 ## 8. Where your data lives, and backups
@@ -352,7 +388,7 @@ logs/obt.log               the log
 projects/<book>/           one folder per book
   source.epub              a copy of the original
   project.sqlite           every paragraph, its translation and the run history
-  pipeline.yaml            the book's settings (what Configure edits)
+  pipeline.yaml            the book's settings (what Book settings edits)
   glossary.yaml            the glossary
   cover.jpg                the cover you chose for EPUB exports (if any)
   output/                  your exports
@@ -360,7 +396,7 @@ projects/<book>/           one folder per book
 
 **Backups.** Stop the app (Ctrl-C) and copy the data folder, or just one project folder, anywhere. To restore, copy it back. A project folder is self-contained, so you can also move it to another computer.
 
-**Settings.** `settings.yaml` in the data folder is optional. It accepts `log_level`, `host`, `port`, `default_engine` (the engine of new books in `obt translate`) and `max_upload_mb`:
+**Settings.** `settings.yaml` in the data folder is optional; the [settings window](#settings) writes it for you. It accepts `log_level`, `host`, `port`, `default_engine` and `default_model` (the engine and model of new books), `default_target_language`, `default_preset`, `max_upload_mb` and `pipeline_defaults` (the book settings new books start from):
 
 ```yaml
 port: 8765
@@ -373,7 +409,7 @@ max_upload_mb: 400
 - The app runs only on your computer. Its server listens on `127.0.0.1`, so other devices on your network cannot reach it.
 - There is no telemetry and no analytics. The interface loads nothing from the internet.
 - The only data that leaves your computer is the text sent to the engine you choose, under that engine's own terms.
-- Your credentials stay with the vendor's tools (`claude`, `ant`, `codex`, `gemini`, or variables such as `ANTHROPIC_API_KEY` and `GEMINI_API_KEY`); OpenBookTranslation never reads or stores them.
+- Your credentials stay with the vendor's tools (`claude`, `ant`, `codex`, `gemini`, or variables such as `ANTHROPIC_API_KEY` and `GEMINI_API_KEY`); OpenBookTranslation never reads or stores them. The one exception is an Anthropic API key you choose to save: it goes to your system's keychain, never to the app's files or the browser ([ADR 0010](adr/0010-api-key-in-os-keychain.md)).
 - With Ollama, the text stays on your computer (unless you point `OLLAMA_HOST` at another machine).
 
 ## 10. Please translate responsibly

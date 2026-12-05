@@ -22,6 +22,22 @@ pnpm -C web install && pnpm -C web test
 
 You can develop the whole app without any LLM account: use the `fake` engine.
 
+### The web UI
+
+The UI in `web/` is a React + TypeScript app (Vite, Tailwind CSS, shadcn/ui; [ADR 0009](docs/adr/0009-frontend-react-shadcn.md)). Its layout and conventions are in [web/README.md](web/README.md) and [architecture §8](docs/architecture.md#8-web-ui).
+
+```bash
+uv run obt serve --port 8765 --engine-override fake   # the API, with the fake engine
+pnpm -C web dev                                       # Vite dev server; proxies /api to port 8765
+pnpm -C web lint && pnpm -C web check && pnpm -C web test
+pnpm -C web build                                     # into src/openbooktranslation/server/static
+pnpm -C web test:e2e                                  # Playwright, after build (first: pnpm -C web exec playwright install chromium)
+```
+
+- After an API change, run `uv run python -m openbooktranslation.server.openapi`, then `pnpm -C web gen:api`; tests fail while either generated file is stale.
+- Components from shadcn/ui live in `web/src/components/ui/` and are ours to edit. New npm dependencies must have a permissive licence (MIT, ISC, BSD, Apache-2.0); list them in the pull request.
+- UI changes that are visible come with updated screenshots in `docs/images/` when a documented screen changes (1280×800, Paper theme, fake engine).
+
 ## Test policy (mandatory)
 
 - Every change that touches behaviour comes with tests. Pull requests without tests for new behaviour are not merged.
@@ -43,7 +59,7 @@ Details are in [docs/testing.md](docs/testing.md).
 A change is done when it meets the global [Definition of Done](docs/epics/README.md#definition-of-done):
 - tests added and green
 - coverage gate kept
-- `ruff` and `pyright` clean
+- `ruff` and `pyright` clean; for UI changes, `pnpm -C web lint`, `check`, `test` and `build`
 - docs and ADRs updated
 - acceptance criteria demonstrated
 - no credential handling
