@@ -2,7 +2,8 @@
  * Engines: one card per engine with its status (checked on demand), how to set it up, its models
  * and which one new books use (`default_engine`/`default_model`). The Anthropic API card holds the
  * API key field; subscription and CLI engines only say how to sign in with the vendor's own tool,
- * since OpenBookTranslation never handles their credentials (ADR 0002).
+ * since OpenBookTranslation never handles their credentials (ADR 0002). Engines that run a
+ * command-line tool can be told where it is ("Use a different location…", ADR 0012).
  */
 import { ChevronDown, Loader2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -18,9 +19,10 @@ import { useEngines } from '@/stores/engines'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import { ApiKeyField } from '../ApiKeyField'
+import { CliPathField } from '../CliPathField'
 import { engineKind, HEALTH_TEXT } from '../labels'
 import { Alert, Lead, SettingsGate, WithCommands } from '../parts'
-import { useSettingsPanel } from '../useSettingsPanel'
+import { useSettingsPanel, type SettingsPanel } from '../useSettingsPanel'
 
 export function EnginesPanel() {
   const engines = useEngines((s) => s.engines)
@@ -62,6 +64,7 @@ export function EnginesPanel() {
               <EngineCard
                 key={e.id}
                 engine={e}
+                panel={panel}
                 expanded={open === e.id}
                 onToggle={() => setChosen(open === e.id ? null : e.id)}
                 isDefault={current.id === e.id}
@@ -88,6 +91,7 @@ export function EnginesPanel() {
 
 function EngineCard({
   engine,
+  panel,
   expanded,
   onToggle,
   isDefault,
@@ -95,6 +99,7 @@ function EngineCard({
   onUse,
 }: {
   engine: EngineOut
+  panel: SettingsPanel
   expanded: boolean
   onToggle: () => void
   isDefault: boolean
@@ -159,6 +164,7 @@ function EngineCard({
                 </Alert>
               )}
               <ModelRow engine={engine} isDefault={isDefault} defaultModel={defaultModel} onUse={onUse} />
+              {engine.cli_name && <CliPathField engine={engine} panel={panel} />}
               {engine.id !== 'anthropic-api' && (
                 <div className="flex justify-end">
                   <Button size="sm" variant="outline" onClick={() => void check()} disabled={checking}>

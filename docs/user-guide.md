@@ -74,7 +74,7 @@ obt serve
 
 **Update.** `uvx openbooktranslation@latest serve` runs the newest release. With `uv tool install`, run `uv tool upgrade openbooktranslation`.
 
-**Check your setup** at any time with `obt doctor` (or `uvx openbooktranslation doctor`). It prints the version, your data folder, whether the `claude` CLI was found, and the health of every engine with a hint when something is missing. The Claude subscription and Gemini CLI checks send one tiny request; `obt doctor --engine anthropic-api` (or any other engine id: `codex-cli`, `gemini-cli`, `ollama`, `fake`) checks a single engine.
+**Check your setup** at any time with `obt doctor` (or `uvx openbooktranslation doctor`). It prints the version, your data folder, where the `claude`, `codex` and `gemini` commands were found (and whether that was your setting, your `PATH` or a standard install folder), and the health of every engine with a hint when something is missing. The Claude subscription and Gemini CLI checks send one tiny request; `obt doctor --engine anthropic-api` (or any other engine id: `codex-cli`, `gemini-cli`, `ollama`, `fake`) checks a single engine.
 
 ## 4. Choose an engine
 
@@ -276,7 +276,7 @@ Send the `.epub` file to your Kindle with [Send to Kindle](https://www.amazon.co
 The gear at the bottom of the sidebar (or ⌘/Ctrl+,) opens one window for everything that is not about a single book. Changes are saved as you make them.
 
 - **Appearance:** the theme (Graphite, dark; Paper, light; or follow the system), the accent colour, the interface size and **Reduce motion**. Kept in this browser.
-- **Engines:** one card per engine, with how to set it up and its models. **Check now** checks it (a check may send one tiny request with your plan, so nothing is checked by itself); **Use for new books** makes it the default. The **Anthropic API** card holds the [API key](#anthropic-api-key) field. The sidebar's footer shows the default engine and its last check.
+- **Engines:** one card per engine, with how to set it up and its models. **Check now** checks it (a check may send one tiny request with your plan, so nothing is checked by itself); **Use for new books** makes it the default. The Claude, Codex and Gemini cards have **Use a different location…** for a tool the app does not find by itself (see [Engine health](#engine-health)). The **Anthropic API** card holds the [API key](#anthropic-api-key) field. The sidebar's footer shows the default engine and its last check.
 - **Translation**, **Quality checks** and **E-readers:** what new books get: the language to translate into, the approach (Quick or Careful), engine, model, effort, parallel requests, chunk size and context, the quality stages, the e-reader options. A book you already added keeps its own settings (change them in its **Book settings**).
 - **Advanced:** the library folder, the address and the port (shown with where they come from; change them with the command-line options), how much detail the log has, and the largest book you can add.
 - **About:** the version, and whether the server runs in demo mode.
@@ -331,7 +331,7 @@ Run `obt doctor`, or click **Check now** in **Settings → Engines** (the engine
 
 | Problem | What to do |
 |---|---|
-| `claude CLI: not found on PATH` | Install Claude Code, then open a new terminal so `claude` is on your `PATH`, and restart `obt serve` |
+| `claude CLI: not found on PATH or in the standard install folders` | Install Claude Code. If it is installed but still not found, tell the app where it is (see below) |
 | Claude subscription: `auth_required` | Run `claude`, then `/login`, and sign in yourself. Then resume |
 | Anthropic API: `auth_required` | Run `ant auth login`, or set `ANTHROPIC_API_KEY`, in the terminal you start `obt serve` from; then restart it |
 | Codex CLI: `not_installed` / `auth_required` | Install the Codex CLI so `codex` is on your `PATH`; run `codex login` and sign in yourself |
@@ -339,6 +339,13 @@ Run `obt doctor`, or click **Check now** in **Settings → Engines** (the engine
 | Ollama: `not_installed` | Start Ollama (the app, or `ollama serve`); set `OLLAMA_HOST` if it listens somewhere else |
 | Ollama: no model installed, or a model is missing | `ollama pull <model>`, then set that name as the engine's model |
 | `error` with a message | Usually a network problem or a vendor outage. Try again later |
+
+**A tool that is installed but shows as *Not installed*.** The app looks for `claude`, `codex` and `gemini` on your `PATH` and then in the folders their installers normally use: `~/.local/bin`, npm's global folder (`~/.npm-global/bin`, `%APPDATA%\npm` on Windows), Homebrew (`/opt/homebrew/bin`, `/usr/local/bin`), nvm and Volta, `/snap/bin`, and on Windows `%USERPROFILE%\.local\bin` and the WinGet links folder. If yours is somewhere else:
+
+1. Find it: in a terminal, `which claude` (macOS, Linux) or `where claude` (Windows), with `codex` or `gemini` as needed.
+2. Open **Settings → Engines**, open the engine's card, click **Use a different location…**, paste the full path (the file itself or its folder) and click **Save**. The engine is checked again right away.
+
+The path is saved as `engines.<engine id>.cli_path` in `settings.yaml` (for example `engines: {codex-cli: {cli_path: /opt/codex/bin/codex}}`), and `obt doctor` shows it as found in `settings`. **Find it automatically** removes it. A path that does not point at a program is ignored and the app looks for the tool as usual; `obt doctor` says so. The Gemini and Codex CLIs installed with npm also need `node`, which the app looks for in the same places.
 
 ### Usage limits and rate limits
 

@@ -44,7 +44,8 @@ def obt(data_dir: Path, *args: str, input: str | None = None):
 def use_engine(monkeypatch: pytest.MonkeyPatch, engine: HookEngine) -> None:
     """Make ``translate`` run its jobs on ``engine``."""
 
-    def manager(bus: EventBus) -> JobManager:
+    def manager(bus: EventBus, **_options: object) -> JobManager:
+        # `obt` passes its settings-aware engine factory; this replaces it.
         return JobManager(bus, engine_factory=lambda _config: engine)
 
     monkeypatch.setattr(cli, "JobManager", manager)

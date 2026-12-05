@@ -185,6 +185,66 @@ describe('Engines', () => {
     await waitFor(async () => expect(await puts()).toEqual([{ default_engine: 'claude-subscription', default_model: 'claude-sonnet-5-5' }]))
   })
 
+  it('sets where a command-line tool is, checks the engine again, and goes back to finding it', async () => {
+    let checks = 0
+    setup(
+      {},
+      {
+        'GET /api/engines/claude-subscription/health': () => {
+          checks += 1
+          return { engine: 'claude-subscription', status: 'ok', message: null, hint: null, checked_at: '2026-12-05T10:00:00Z', cached: false }
+        },
+      },
+    )
+    const { dialog, user } = await openAt('engines')
+    const claude = await within(dialog).findByTestId('engine-card-claude-subscription')
+    // Only engines that run a command-line tool offer it.
+    expect(within(dialog).getByTestId('engine-card-ollama')).not.toHaveTextContent('Use a different location')
+
+    await user.click(within(claude).getByRole('button', { name: 'Use a different location…' }))
+    const field = within(claude).getByLabelText('Location of claude')
+    await user.type(field, 'bin/claude')
+    await user.click(within(claude).getByRole('button', { name: 'Save' }))
+    expect(within(claude).getByRole('alert')).toHaveTextContent('Enter the full path')
+    expect(server.calls('PUT /api/settings')).toHaveLength(0)
+
+    await user.clear(field)
+    await user.type(field, '/opt/claude/bin/claude{Enter}')
+    await waitFor(async () => expect(await puts()).toEqual([{ engines: { 'claude-subscription': { cli_path: '/opt/claude/bin/claude' } } }]))
+    await waitFor(() => expect(within(claude).getByTestId('engine-health')).toHaveTextContent('Ready'))
+    expect(checks).toBe(1)
+    expect(field).toHaveValue('/opt/claude/bin/claude')
+
+    await user.click(within(claude).getByRole('button', { name: 'Find it automatically' }))
+    await waitFor(async () => expect((await puts())[1]).toEqual({ engines: { 'claude-subscription': { cli_path: null } } }))
+    expect(await within(claude).findByRole('button', { name: 'Use a different location…' })).toBeInTheDocument()
+    expect(state.settings.engines).toEqual({})
+  })
+
+  it('shows a saved location open, and the server’s error for it', async () => {
+    setup(
+      { engines: { 'claude-subscription': { cli_path: '/opt/claude' } } },
+      {
+        'PUT /api/settings': () =>
+          jsonResponse(422, {
+            error: {
+              code: 'validation_error',
+              message: 'invalid settings',
+              fields: [{ path: 'engines.claude-subscription.cli_path', message: 'must be an absolute path', type: 'value_error' }],
+            },
+          }),
+      },
+    )
+    const { dialog, user } = await openAt('engines')
+    const claude = await within(dialog).findByTestId('engine-card-claude-subscription')
+    const field = within(claude).getByLabelText('Location of claude')
+    expect(field).toHaveValue('/opt/claude')
+    expect(within(claude).getByRole('button', { name: 'Save' })).toBeDisabled()
+
+    await user.type(field, '/bin{Enter}')
+    expect(await within(claude).findByRole('alert')).toHaveTextContent('must be an absolute path')
+  })
+
   it('makes another engine the default, and shows why Ollama has no models', async () => {
     setup()
     const { dialog, user } = await openAt('engines')

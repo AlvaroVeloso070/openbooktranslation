@@ -86,7 +86,10 @@ async def test_options_isolate_the_call() -> None:
     assert options.strict_mcp_config is True
     assert options.verbatim_prompts is True
     assert options.cli_path == "/usr/local/bin/claude"
-    assert options.env == ISOLATION_ENV
+    # the isolation switches, plus PATH with the tool's folder first (engines/locate.py)
+    assert set(options.env) == {*ISOLATION_ENV, "PATH"}
+    assert {name: options.env[name] for name in ISOLATION_ENV} == ISOLATION_ENV
+    assert "/usr/local/bin" in options.env["PATH"].split(os.pathsep)
     assert options.extra_args == ISOLATION_FLAGS
     assert options.client_app is not None
     assert options.client_app.startswith("openbooktranslation/")

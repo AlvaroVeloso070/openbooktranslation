@@ -49,6 +49,9 @@ class EngineOut(BaseModel):
     subscription_based: bool
     setup_hint: str
     capabilities: EngineCapabilities
+    cli_name: str | None = None
+    """The vendor command the engine runs (``claude``, ``codex``, ``gemini``); only these
+    engines take a ``cli_path`` setting."""
 
 
 class EngineHealthOut(BaseModel):
@@ -94,6 +97,23 @@ class NumberSetting(BaseModel):
     source: SettingSource
 
 
+class EngineSettingsOut(BaseModel):
+    """Settings of one command-line engine."""
+
+    cli_path: str | None = None
+    """Where its tool is, when the user set it (else it is looked for on ``PATH`` and in the
+    standard install folders)."""
+
+
+class EngineSettingsIn(BaseModel):
+    """New settings of one command-line engine."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    cli_path: str | None = None
+    """An absolute path to the tool or to its folder; ``null`` or empty: look for it again."""
+
+
 class SettingsOut(BaseModel):
     """The app's resolved settings. The first group is editable with ``PUT /api/settings``."""
 
@@ -110,6 +130,8 @@ class SettingsOut(BaseModel):
     pipeline_defaults: dict[str, Any]
     """A partial pipeline config applied over the preset of new projects (existing projects
     keep their ``pipeline.yaml``)."""
+    engines: dict[str, EngineSettingsOut] = Field(default_factory=dict[str, EngineSettingsOut])
+    """Per-engine settings, by engine id (only engines with something set)."""
     overridden: list[str]
     """Editable settings whose value comes from a flag or an environment variable, so an edit
     is saved but has no effect until it is removed there."""
@@ -135,6 +157,9 @@ class SettingsIn(BaseModel):
     max_upload_mb: int | None = None
     log_level: LogLevel | None = None
     pipeline_defaults: dict[str, Any] | None = None
+    engines: dict[str, EngineSettingsIn | None] | None = None
+    """Per-engine settings, merged by engine id: engines left out keep theirs, an engine set to
+    ``null`` (or with ``cli_path: null``) loses them; ``engines: null`` resets every engine."""
 
 
 # ---------------------------------------------------------------- projects

@@ -374,23 +374,30 @@ class Engine(Protocol):
 
 - Errors (`engines/errors.py`): `RateLimited(retry_after: float | None)`, `AuthRequired(hint)`, `EngineUnavailable`, `InvalidOutput(reason, details)`, `ContentRefused(category)` (a `refusal` stop reason) and the base `EngineError`.
 - **Output contract.** `render_user_message()` (`engines/base.py`) sends a fixed output instruction plus the chunk as JSON (`{"context": [...], "blocks": [...]}`), then, for a block with a reviewer note (`BlockIn.note`, at most 2000 characters, E12), a "Reviewer guidance for block <id>" paragraph. `parse_translation_output()` (`engines/output.py`) decodes the answer (a fenced code block is tolerated), checks the id set (duplicate, missing, extra) and placeholders, and raises `InvalidOutput` with a precise reason; it never returns a partial result. Placeholder checks delegate to E01's `placeholders.validate` (the expected placeholders are read from the source text); the pipeline re-checks each translation against the block's stored spans before saving it.
-- **Registry** (`engines/registry.py`): engine id → factory, display name, `subscription_based`, a setup hint for the UI, capabilities. Factories import their SDK lazily. An unknown id raises `UnknownEngineError`.
+- **Registry** (`engines/registry.py`): engine id → factory, display name, `subscription_based`, a setup hint for the UI, capabilities, and `cli_name` (the vendor command of `claude-subscription`, `codex-cli` and `gemini-cli`). Factories import their SDK lazily. An unknown id raises `UnknownEngineError`.
+- **Finding the tools** (`engines/locate.py`, E15-1, [ADR 0012](adr/0012-guided-engine-setup.md)): an app started from the macOS Finder, a Linux menu or a Windows shortcut gets a minimal `PATH`, so the CLI engines do not rely on `shutil.which` alone.
+  - `find_cli(name, override, *, which, platform, home, env, root)` returns `LocatedTool(path, source)` or `None`. It looks at, in order: the engine's `cli_path` setting (`settings`; an executable file or a folder holding `name`; one that is neither is skipped), `which` (`path`), then the standard install folders of `standard_dirs()` (`standard`):
+    - Linux and macOS: `~/.local/bin`, `~/.claude/local` (the Claude CLI's legacy binary folder), npm's global prefix (`npm_config_prefix`, then `~/.npm-global/bin`), `~/.volta/bin`, the newest nvm Node.js (`$NVM_DIR` or `~/.nvm`), Homebrew (`/opt/homebrew/bin` on macOS, `/home/linuxbrew/.linuxbrew/bin` on Linux), `/usr/local/bin`, `/snap/bin` (Linux), `/usr/bin`, and on macOS the Ollama app bundle.
+    - Windows: `npm_config_prefix`, `%APPDATA%\npm`, `%USERPROFILE%\.local\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links`, `%LOCALAPPDATA%\Programs\Ollama`, `%NVM_SYMLINK%`, `%ProgramFiles%\nodejs`; each `PATHEXT` extension is tried (`.exe`, `.cmd`, ...), never the extensionless npm shell script.
+  - Only the existence of an executable file is checked (`stat`, plus the execute bit outside Windows). Nothing in a tool's configuration or credential folders is opened or listed; in `~/.claude/local` only the `claude` executable's own path is checked.
+  - `child_env(tool_path, *, env, ...)` copies the environment and puts the tool's folder and the folder of `node` (found the same way) first on `PATH` when they are not on it, since npm-installed CLIs are `#!/usr/bin/env node` scripts. `codex-cli` and `gemini-cli` run with it; `claude-subscription` passes that `PATH` to the SDK in `env`.
+  - Each CLI engine takes `cli_path=` (and still `which=`, for tests) and has `locate()`. `pipeline/jobs.py::settings_engine_factory` passes `engines.<id>.cli_path` from the settings to `default_engine_factory`; the server's health checks do the same, and changing the setting drops the engine's cached health. `obt doctor` prints each tool's path and where it was found (`settings`, `PATH`, `standard location`).
 - **Model lists** (`engines/models.py`, E12): `engine_models(info)` gives `{engine, models: [{id, display_name, default}], unavailable_reason}`. The Claude engines, `codex-cli` (`default` only: the CLI's own model) and `gemini-cli` (`auto`, `pro`, `flash`, `flash-lite`) have static lists with exactly one default; `ollama` lists the installed models (`GET /api/tags`, its `default_model` marked), or none with `unavailable_reason` when the server is unreachable.
 - Every engine must pass the shared **contract test suite** (`tests/contract/`).
 
 ### `claude-subscription` (MVP)
-- Uses the official **`claude-agent-sdk`** for Python (`query()`). The SDK runs the user's installed `claude` binary under the user's own login. We pass `cli_path` = the `claude` found on `PATH`, rather than the CLI copy bundled in the SDK wheel.
+- Uses the official **`claude-agent-sdk`** for Python (`query()`). The SDK runs the user's installed `claude` binary under the user's own login. We pass `cli_path` = the `claude` found by `engines/locate.py` (setting, `PATH`, standard folders), rather than the CLI copy bundled in the SDK wheel.
 - **Configured as a pure text-completion call** (`ClaudeAgentOptions`, claude-agent-sdk 0.2.x):
   - `tools=[]` (no built-in tools), `allowed_tools=[]`, `permission_mode="dontAsk"`, `max_turns=1`
   - `system_prompt=<our prompt>`, `model`, `effort`
   - `cwd=<fresh temporary directory>`, removed after the call
   - `setting_sources=[]` (no user, project or local settings), `skills=[]`, `plugins=[]`, `mcp_servers={}` + `strict_mcp_config=True`
   - `verbatim_prompts=True` (no `@path` expansion of book text)
-  - `env`: `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (these only switch features off)
+  - `env`: `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (these only switch features off), plus `PATH` from `child_env`
   - `extra_args`: `--no-session-persistence` (no transcripts of book text on disk), `--disable-slash-commands`
   - `client_app="openbooktranslation/<version>"`
 - No structured output: the answer is parsed and validated with `parse_translation_output()`.
-- `health()`: `claude` missing from `PATH` → `not_installed` with a setup hint; otherwise a minimal probe (`claude-haiku-5-5`, effort `low`). An auth failure → `auth_required` with the hint "run `claude`, then `/login`". It **never reads credential files** or token environment variables.
+- `health()`: `claude` not found (setting, `PATH`, standard folders) → `not_installed` with a setup hint; otherwise a minimal probe (`claude-haiku-5-5`, effort `low`). An auth failure → `auth_required` with the hint "run `claude`, then `/login`". It **never reads credential files** or token environment variables.
 - **Error mapping:** a `RateLimitEvent` with status `rejected`, `AssistantMessage.error == "rate_limit"`, `api_error_status == 429` or usage-limit text → `RateLimited` (`retry_after` from `resets_at`, or from `usage limit reached|<epoch>`); `authentication_failed`, 401/403 or login text → `AuthRequired`; `server_error`, 5xx, `ProcessError`, `CLINotFoundError`, `CLIConnectionError` → `EngineUnavailable`; bad output → `InvalidOutput`.
 - Usage comes from `ResultMessage.usage` and `total_cost_usd`.
 - Concurrency is bounded by a semaphore (default 1). Cancellation closes the SDK's message stream, which terminates the CLI process.
@@ -433,7 +440,7 @@ class Engine(Protocol):
   - `translate` passes `TRANSLATION_OUTPUT_SCHEMA` as `--output-schema` (structured output); `complete_json` does not (OpenAI's strict schemas reject many pydantic schemas) and parses the answer instead
 - Events: the last `item.completed` with an `agent_message` item is the answer; `turn.completed.usage` gives `input_tokens` (minus `cached_input_tokens`, which become cache reads) and `output_tokens`; `turn.failed`/`error` carry failures. A completed turn with an answer wins over transient `error` events (reconnects).
 - **Error mapping:** usage-limit/429/quota text → `RateLimited` (`retry_after` from "try again in …"); 401, "log in again", token refresh failures → `AuthRequired` ("run `codex login`"); unknown CLI arguments → `EngineUnavailable` with an update hint; unsupported model → `EngineError`; 5xx, disconnects, crashes without events → `EngineUnavailable`.
-- `health()`: `codex` on `PATH`, then `codex login status` (exit 0 = signed in). Only the exit status is used; the CLI reads its own credentials, we never open `~/.codex`.
+- `health()`: `codex` found (`engines/locate.py`), then `codex login status` (exit 0 = signed in). Only the exit status is used; the CLI reads its own credentials, we never open `~/.codex`.
 - Concurrency semaphore (default 1); per-call timeout 900 s.
 
 ### `gemini-cli` (E09)
@@ -443,7 +450,7 @@ class Engine(Protocol):
   - `GEMINI_TELEMETRY_ENABLED=false`, `NO_COLOR=1` in the environment
 - Events: assistant `message` deltas are concatenated; `init.model` is the serving model; the final `result` event decides success and carries `stats` (`input` = fresh input tokens, `cached` = cache reads, `output_tokens`). `error` events are non-fatal.
 - **Error mapping:** 429/`RESOURCE_EXHAUSTED`/quota text → `RateLimited` (`retry_after` from "retry in 30s" / "reset after 1h2m3s"); exit status 41 or auth text (no auth method, 401/403, invalid key) → `AuthRequired`; unknown arguments → `EngineUnavailable` with an update hint; unknown model → `EngineError`; 5xx, overloaded, crashes without a `result` → `EngineUnavailable`.
-- `health()`: `gemini` on `PATH`, then a tiny probe (`--model flash-lite`).
+- `health()`: `gemini` found (`engines/locate.py`), then a tiny probe (`--model flash-lite`).
 - Since 18 June 2026 the Gemini CLI only serves paid Gemini API keys and Gemini Code Assist Standard/Enterprise licenses (Google AI Pro/Ultra and free personal sign-ins moved to the Antigravity CLI), so the engine is not marked `subscription_based`.
 
 ### `ollama` (E09)
@@ -459,7 +466,8 @@ All CLI and local engines follow ADR 0002: they invoke the vendor's own tool or 
 ```
 <data_dir>/                                  # --data-dir > $OBT_DATA_DIR > platformdirs.user_data_dir("openbooktranslation")
   settings.yaml                              # optional app settings: log_level, host, port, max_upload_mb, default_engine,
-                                             #   default_model, default_target_language, default_preset, pipeline_defaults (E12)
+                                             #   default_model, default_target_language, default_preset, pipeline_defaults (E12),
+                                             #   engines.<id>.cli_path (E15-1: where a CLI engine's tool is)
   tmp/                                       # uploads in progress (obt serve)
   logs/obt.log                               # rotating log file
   projects/<slug>/                           # slug: ASCII, lowercase, hyphenated; -2, -3, ... on collision
@@ -529,7 +537,7 @@ All routes live under `/api`; `obt serve` also serves the built UI at `/` (unkno
 | `GET /api/engines` · `GET /api/engines/{id}/health` | List engines (capabilities, setup hint); health check, on demand only, cached 30 s |
 | `GET /api/engines/{id}/models` | Models of an engine (E12): `{engine, models: [{id, display_name, default}], unavailable_reason}` |
 | `GET /api/engines/{id}/credential` · `PUT/DELETE /api/engines/{id}/key` | The `anthropic-api` key in the OS keychain (E12, ADR 0010): status `{source: environment\|keychain\|sdk\|none, stored, last4, keychain_available, backend}`; save (`{"key": ...}`, 204; 409 `keychain_unavailable` with a hint; 422 without echoing the key; 503 `keychain_error`); remove (204, idempotent). Other engines: 404 `credential_not_supported` |
-| `GET/PUT /api/settings` | App settings (E12): the editable ones (`default_engine`, `default_model`, `default_target_language`, `default_preset`, `max_upload_mb`, `log_level`, `pipeline_defaults`) plus read-only `data_dir`, `host`, `port` with their `source` (`flag`, `env`, `file`, `default`), `overridden` and `restart_required`. PUT merges (omitted keys kept, `null` resets, unknown keys dropped), validates (`pipeline_defaults` against the pipeline schema, without languages or engine), refuses anything credential-like (422) and writes `settings.yaml` atomically; the changes apply at once |
+| `GET/PUT /api/settings` | App settings (E12): the editable ones (`default_engine`, `default_model`, `default_target_language`, `default_preset`, `max_upload_mb`, `log_level`, `pipeline_defaults`, and `engines` = `{<engine id>: {cli_path}}` for the CLI engines, E15-1: merged by engine id, an absolute path, `null` to look for the tool again) plus read-only `data_dir`, `host`, `port` with their `source` (`flag`, `env`, `file`, `default`), `overridden` and `restart_required`. PUT merges (omitted keys kept, `null` resets, unknown keys dropped), validates (`pipeline_defaults` against the pipeline schema, without languages or engine), refuses anything credential-like (422) and writes `settings.yaml` atomically; the changes apply at once |
 | `GET /api/presets` · `GET /api/schema/pipeline` | Pipeline presets; JSON schema of `pipeline.yaml` |
 | `GET /api/projects` · `POST /api/projects` (multipart upload) | List (with progress, `cover_url`, `cover`: `custom`\|`found`, `chapters`) and import (`file`, `target_language` (default: `default_target_language`), optional `preset` (default: `default_preset`), `source_language`, `title`) |
 | `GET /api/projects/{slug}` · `DELETE /api/projects/{slug}` | Details (incl. progress counts, the latest job, `tokens`/`tokens_done` for the book and each document), delete (409 while a job runs) |

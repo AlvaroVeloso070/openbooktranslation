@@ -44,6 +44,7 @@ async def test_get_reports_values_and_sources(api: Api) -> None:
         "max_upload_mb": 200,
         "log_level": "INFO",
         "pipeline_defaults": {},
+        "engines": {},
         "overridden": [],
         "data_dir": {"value": str(api.settings.data_dir), "source": "default"},
         "host": {"value": "127.0.0.1", "source": "default"},

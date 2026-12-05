@@ -1,5 +1,5 @@
 // Sample E12 settings, engines and credential objects for the settings window's tests.
-import type { CredentialStatus, SettingsOut } from '@/features/settings/settingsApi'
+import type { CredentialStatus, SettingsIn, SettingsOut } from '@/features/settings/settingsApi'
 import type { EngineOut, ModelList } from '@/lib/api/types'
 import { config } from './fixtures'
 
@@ -12,6 +12,7 @@ export function settingsOut(overrides: Partial<SettingsOut> = {}): SettingsOut {
     max_upload_mb: 200,
     log_level: 'INFO',
     pipeline_defaults: {},
+    engines: {},
     overridden: [],
     data_dir: { value: '/home/reader/.local/share/openbooktranslation', source: 'default' },
     host: { value: '127.0.0.1', source: 'default' },
@@ -36,6 +37,7 @@ export const ENGINES: EngineOut[] = [
     subscription_based: true,
     setup_hint: 'Install Claude Code so that `claude` is on your PATH, then run `claude` and `/login`.',
     capabilities: caps({ subscription_based: true }),
+    cli_name: 'claude',
   },
   {
     id: 'anthropic-api',
@@ -102,8 +104,17 @@ export function settingsRoutes(state: { settings: SettingsOut }) {
     'GET /api/engines/ollama/models': models('ollama'),
     'GET /api/engines/fake/models': models('fake'),
     'PUT /api/settings': async (request: Request) => {
-      const body = (await request.json()) as Partial<SettingsOut>
+      const { engines, ...body } = (await request.json()) as SettingsIn
       state.settings = { ...state.settings, ...body } as SettingsOut
+      if (engines !== undefined) {
+        // Merged by engine id, as the server does; null drops an engine's settings.
+        const merged = { ...(engines === null ? {} : state.settings.engines) }
+        for (const [id, entry] of Object.entries(engines ?? {})) {
+          if (entry?.cli_path) merged[id] = { cli_path: entry.cli_path }
+          else delete merged[id]
+        }
+        state.settings = { ...state.settings, engines: merged }
+      }
       return state.settings
     },
   }

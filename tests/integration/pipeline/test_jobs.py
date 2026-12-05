@@ -9,14 +9,17 @@ import pytest
 
 from openbooktranslation.engines.anthropic_api import AnthropicApiEngine
 from openbooktranslation.engines.base import TranslationRequest
+from openbooktranslation.engines.codex_cli import CodexCliEngine
 from openbooktranslation.engines.errors import AuthRequired, RateLimited
 from openbooktranslation.engines.fake import FakeEngine
+from openbooktranslation.engines.gemini_cli import GeminiCliEngine
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.jobs import (
     JobManager,
     JobNotRunning,
     JobSpec,
     default_engine_factory,
+    settings_engine_factory,
 )
 from openbooktranslation.storage.project import Project
 from openbooktranslation.storage.repository import JobStatus, StatusCounts, TranslationStatus
@@ -471,3 +474,41 @@ def test_default_engine_factory() -> None:
     )
     assert isinstance(api, AnthropicApiEngine)
     assert api.concurrency == 1
+
+
+def test_default_engine_factory_passes_the_cli_path() -> None:
+    config = PipelineConfig.model_validate(
+        {"target_language": "de", "engine": {"id": "gemini-cli"}}
+    )
+
+    engine = default_engine_factory(config, cli_path="/opt/gemini/bin/gemini")
+    without = default_engine_factory(config)
+
+    assert isinstance(engine, GeminiCliEngine)
+    assert engine.cli_path == "/opt/gemini/bin/gemini"
+    assert isinstance(without, GeminiCliEngine)
+    assert without.cli_path is None
+
+
+def test_settings_engine_factory_asks_for_the_path_each_time() -> None:
+    paths = {"codex-cli": "/first/codex"}
+    asked: list[str] = []
+
+    def cli_path_for(engine_id: str) -> str | None:
+        asked.append(engine_id)
+        return paths.get(engine_id)
+
+    factory = settings_engine_factory(cli_path_for)
+    codex = PipelineConfig.model_validate({"target_language": "de", "engine": {"id": "codex-cli"}})
+    fake = PipelineConfig.model_validate({"target_language": "de", "engine": {"id": "fake"}})
+
+    first = factory(codex)
+    paths["codex-cli"] = "/second/codex"
+    second = factory(codex)
+
+    assert isinstance(first, CodexCliEngine)
+    assert first.cli_path == "/first/codex"
+    assert isinstance(second, CodexCliEngine)
+    assert second.cli_path == "/second/codex"
+    assert isinstance(factory(fake), FakeEngine)
+    assert asked == ["codex-cli", "codex-cli", "fake"]
