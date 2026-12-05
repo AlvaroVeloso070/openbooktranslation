@@ -53,6 +53,8 @@ The web UI in `web/` becomes the React app designed in the prototype (`prototype
 ## Stories
 
 ### E13-1 Scaffold, tooling, CI
+**Progress:** done.
+
 As a contributor, I want the new app to build, test and ship like the old one.
 
 **Acceptance criteria**
@@ -69,6 +71,8 @@ As a contributor, I want the new app to build, test and ship like the old one.
 - The SvelteKit sources, configs and dependencies are removed.
 
 ### E13-2 Shell, themes, settings window
+**Progress:** shell, themes, the settings window's panels, *Appearance* and *About* done. *Engines*, *Translation defaults*, *Quality*, *E-readers* and *Advanced* are placeholders (`NotWiredYet`) until E12's endpoints are in `openapi.json`; the API key field comes with *Engines*.
+
 As a user, I want a calm, consistent app with all settings in one place.
 
 **Acceptance criteria**
@@ -88,6 +92,8 @@ As a user, I want a calm, consistent app with all settings in one place.
   - the key is never kept in client state after saving and never written to `localStorage`.
 
 ### E13-3 API client and job events
+**Progress:** done, except that the time-left estimate is ported (`src/lib/eta.ts`, with its tests) but first fed by real events in the Translate screen (E13-5).
+
 As a developer, I want one typed client and a reliable event stream.
 
 **Acceptance criteria**
@@ -100,6 +106,8 @@ As a developer, I want one typed client and a reliable event stream.
 - The time-left estimate (`lib/eta.ts` from the prototype) is fed by real events and E12's token counts.
 
 ### E13-4 Library and import
+**Progress:** done. `cover_url` and `chapters` are read when present (`LibraryBook` in `src/lib/api/types.ts`); until E12 adds them to the project summary, every card shows a generated cover and no chapter count. "Export…" in the context menu opens the Export screen, still a placeholder (E13-8).
+
 **Acceptance criteria**
 - Grid of covers (`cover_url`, or a cover generated from the title) and list view.
 - Each card shows languages, format, chapters, progress and status.
@@ -173,20 +181,20 @@ As a developer, I want one typed client and a reliable event stream.
 ## Required tests
 
 - [ ] Vitest, pure logic moved from the MVP and the prototype with their tests:
-  - placeholders, chip editor, run countdown, format, languages, CSV;
-  - ETA, progress, reader location;
-  - review filter, diff, checks wording if any is left client-side.
+  - [x] placeholders, chip editor, run countdown, format, languages, CSV;
+  - [x] ETA, progress; [ ] reader location;
+  - [ ] review filter, diff, checks wording if any is left client-side.
 - [ ] Vitest component tests (Testing Library):
-  - settings window: theme switch persists; API key save, remove and no-keychain states, with the key not kept after save;
-  - library: cards, filter and sort, import sheet;
+  - settings window: [x] theme switch persists; [ ] API key save, remove and no-keychain states, with the key not kept after save;
+  - [x] library: cards, filter and sort, import sheet;
   - translate screen: SSE-driven progress via a fake `EventSource`, pause waits for `job.paused`, rate-limit countdown and auto-resume;
   - review: edit and save with 422 problems, dismiss and undo, retranslate with a note, paging;
   - preview: layout switch keeps the chapter;
   - export: device fills `output.ereader`, cover upload, report.
-- [ ] JobStream reconnects with `last_event_id` and stops on terminal events.
-- [ ] Stale-schema test for `schema.d.ts`.
+- [x] JobStream reconnects with `last_event_id` and stops on terminal events.
+- [x] Stale-schema test for `schema.d.ts`.
 - [ ] Playwright e2e (CI `e2e` job): all ported specs plus review, settings and export; axe clean in both themes; no CSP violation.
-- [ ] `check_dist.py` and `wheel_smoke.py` pass with the new build.
+- [x] `check_dist.py` and `wheel_smoke.py` pass with the new build.
 
 ## Deliverables
 
@@ -206,3 +214,14 @@ As a developer, I want one typed client and a reliable event stream.
 > Implement epic E13 following docs/epics/E13-web-ui-v2.md and ADR 0009, porting the design from prototype/web-v2 and wiring it to the real API (E12).
 
 ## Notes / follow-ups
+
+- **Foundation (E13-1 to E13-4)** is in: the React app, shell, themes, settings window (Appearance and About), API client, `JobStream`, Library and import. The book screens (`/books/:slug`, `/review`, `/preview`, `/export`) render a `ScreenPlaceholder` naming their story.
+- **New npm dependencies** (all permissive): react, react-dom, react-router, radix-ui, cmdk, cn, motion, sonner, zustand, lucide-react (ISC), class-variance-authority (Apache-2.0), openapi-fetch, `@fontsource-variable/inter` (fonts under OFL-1.1, like Literata); dev: vite, `@vitejs/plugin-react`, tailwindcss, `@tailwindcss/vite`, tw-animate-css, shadcn, oxlint, `@testing-library/react`, `@testing-library/user-event`, `@types/react`, `@types/react-dom`, `@types/node`, typescript (Apache-2.0). MIT unless stated. Removed: Svelte, SvelteKit, ESLint and the Atkinson Hyperlegible font.
+- **TypeScript 6**, not 7: `openapi-typescript` (and `pnpm gen:api`) needs the TypeScript JS API, which TS 7 does not ship yet.
+- **The e2e specs** (`web/e2e/`) still describe the MVP screens, so the CI `e2e` job fails until E13-9 ports them. The Playwright config (two `obt serve --engine-override fake` servers) is unchanged.
+- **Backend follow-ups (not changed here):**
+  - `server/security.py`'s `inline_script_hashes` docstring still says SvelteKit boots from an inline script; the React build has one inline script too (the appearance boot script), so only the wording is stale.
+  - The sidebar footer shows the server version (and the fake-engine override); it should show the default engine and its health once E12's settings and `/health` data are in the schema.
+  - Library cards need `cover_url` and `chapters` on `ProjectSummaryOut` (E12).
+- **Repo follow-ups:** the root `.gitignore` keeps `web/.svelte-kit/` so old clones stay clean; drop it after E13. The main bundle is about 700 kB (gzip about 220 kB); split routes with `React.lazy` when the screens land, so foliate-js loads only with Preview.
+- **To reconcile in E13-6/7:** the MVP's `quality.ts` (`diffWords`) and the prototype's `diff.ts`; the prototype imports `foliate-js/view.js`, while ADR 0004/0009 keep the paginator-only import (`src/lib/foliate.ts`).

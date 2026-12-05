@@ -6,7 +6,7 @@ This document is the technical reference for OpenBookTranslation. The epics in [
 
 ```
 ┌──────────────────────── Browser (127.0.0.1) ────────────────────────┐
-│ SvelteKit static SPA                                                │
+│ React static SPA (Vite)                                             │
 │ Library │ Configure │ Run (SSE) │ Review (side-by-side) │ Preview  │
 └───────────────▲─────────────────────────────────────────────────────┘
                 │ REST (JSON) + Server-Sent Events
@@ -90,7 +90,7 @@ src/openbooktranslation/
     openapi.py            # exports the schema to web/src/lib/api/openapi.json
     routers/              # system.py, projects.py, blocks.py, config.py, jobs.py, exports.py, quality.py
     static/               # built frontend (generated; git-ignored; shipped in the wheel)
-web/                      # SvelteKit source
+web/                      # React + Vite source (ADR 0009)
 scripts/                  # build and release helpers: hatch_build.py, check_dist.py, wheel_smoke.py, release_notes.py
 tests/                    # mirrors src/ ; fixtures/ ; contract/ ; packaging/ ; e2e lives in web/
 ```
@@ -547,7 +547,7 @@ Job ids are numbered per project (each project has its own database), so job rou
 
 ## 8. Web UI
 
-Built with SvelteKit and `adapter-static`, then served by FastAPI.
+A React 19 + TypeScript single-page app built with Vite, Tailwind v4 and shadcn/ui ([ADR 0009](adr/0009-frontend-react-shadcn.md)), then served by FastAPI. E13 replaces the SvelteKit MVP UI screen by screen; the table below lists the MVP screens, and E13's stories say where each one lands in the new app.
 
 | Screen | Content |
 |---|---|
@@ -559,13 +559,17 @@ Built with SvelteKit and `adapter-static`, then served by FastAPI.
 | **Export** | Pick a format (bilingual EPUB for EPUB books), build, download. For EPUB: choose or remove the cover; the result shows pages, cover and warnings (E11) |
 
 **Implementation notes** (`web/`):
-- **API types** are generated from the OpenAPI export: `pnpm -C web gen:api` writes `src/lib/api/schema.d.ts` with `openapi-typescript` (a Vitest test fails while it is stale). `src/lib/api/client.ts` wraps `openapi-fetch`; failures become an `ApiError` (`code`, `message`, `fields`, `problems`, `hint`, `resumeAfter`) and show a toast with the server's message unless a call opts out. Uploads use `XMLHttpRequest` for progress.
-- **Job events:** `JobStream` (`src/lib/stores/jobStream.svelte.ts`) owns its `EventSource`: on an error it closes it and reconnects after a delay with `?last_event_id=<last id>`, and it stops after a terminal event or a terminal snapshot. Pause and cancel answer with the job *before* the change, so the Run screen keeps its buttons disabled until `job.paused` / `job.cancelled` arrives.
+- **Layout:** `src/app/` holds the shell (sidebar, toolbar, command palette, router, keyboard shortcuts); `src/features/<screen>/` one folder per screen (library, book, translate, review, preview, export, settings); `src/components/` shared components, with the shadcn/ui primitives in `src/components/ui/`; `src/lib/` framework-free logic with its tests; `src/stores/` zustand stores (`appearance`, `ui`, `library`, `server`). Routes: `/` (Library), `/books/:slug` (Translate), `/books/:slug/review`, `/preview` and `/export`; the server falls back to `index.html` for them.
+- **Build:** `pnpm -C web build` writes `src/openbooktranslation/server/static`; hashed assets go to `_app/immutable/`, which the server caches as immutable. Fonts stay separate `woff2` files (no inlining). In dev, Vite proxies `/api` to `OBT_API` (default `http://127.0.0.1:8765`).
+- **CSP:** `index.html` has one inline script, which applies the saved appearance (`localStorage["obt.appearance"]`) before the first paint, so there is no flash of the wrong theme. The server allows it by its SHA-256 hash, computed from the built file; `src/lib/indexHtml.test.ts` keeps it the only inline script.
+- **Appearance:** theme (Graphite, Paper or follow the system), accent colour, interface size and reduce motion live in the persisted `appearance` store and are applied as the `dark` class and `data-accent` / `data-scale` attributes on `<html>`.
+- **API types** are generated from the OpenAPI export: `pnpm -C web gen:api` writes `src/lib/api/schema.d.ts` with `openapi-typescript` (a Vitest test fails while it is stale). `src/lib/api/client.ts` wraps `openapi-fetch`: `api.<name>(…)` for the routes the UI uses, or `call(() => client.GET(…))` for any other. Failures become an `ApiError` (`code`, `message`, `fields`, `problems`, `hint`, `resumeAfter`) and show a toast with the server's message unless the call passes `{ toast: false }`. Uploads (`src/lib/api/upload.ts`) use `XMLHttpRequest` for progress.
+- **Job events:** `JobStream` (`src/lib/jobStream.ts`, used through the `useJobStream` hook) owns its `EventSource`: on an error it closes it and reconnects after a delay with `?last_event_id=<last id>`, and it stops after a terminal event or a terminal snapshot. Pause and cancel answer with the job *before* the change, so `stream.control('pause', …)` keeps the action pending until `job.paused` / `job.cancelled` arrives.
 - **Auto-resume after a rate limit** is a per-book toggle kept in the browser (`localStorage`); it resumes when the countdown to `resume_after` ends while the Run screen is open. `obt serve --auto-resume` remains the server-side option.
-- **Chip editor** (`src/lib/chipEditor.ts`, `ChipEditor.svelte`): a `contenteditable` box where each placeholder is a non-editable chip (`data-kind`, `data-n`; the label is the tag, or the raw text of an opaque span). The text is serialized from the chips' data attributes, so a chip can only be removed whole (Backspace/Delete remove the adjacent chip). Cut, copy and paste carry placeholders (custom MIME type plus plain text); typed or pasted brackets become literal (escaped) text. Dragging a chip moves it; a move that breaks nesting is undone. The text is validated with a TypeScript port of the placeholder rules before saving; the server's 422 `problems` are shown too.
+- **Chip editor** (`src/lib/chipEditor.ts`): a `contenteditable` box where each placeholder is a non-editable chip (`data-kind`, `data-n`; the label is the tag, or the raw text of an opaque span). The text is serialized from the chips' data attributes, so a chip can only be removed whole (Backspace/Delete remove the adjacent chip). Cut, copy and paste carry placeholders (custom MIME type plus plain text); typed or pasted brackets become literal (escaped) text. Dragging a chip moves it; a move that breaks nesting is undone. The text is validated with a TypeScript port of the placeholder rules before saving; the server's 422 `problems` are shown too.
 - **Review** loads blocks in pages of 200 as the table scrolls (`IntersectionObserver`, plus a *Load more* button); rows use `content-visibility: auto` so only visible rows are laid out. Retranslating a block that was edited by hand asks first and then sends `force`.
 - **Preview** imports only foliate-js's paginator, EPUB parser and zip reader. The original comes from `/api/projects/{slug}/source`; text and Markdown exports are shown as plain text.
-- **Fonts** (Atkinson Hyperlegible Next for the interface, Literata for book text) are bundled from `@fontsource-variable` packages; nothing is fetched from a CDN.
+- **Fonts** (Inter for the interface, Literata for book text) are bundled from `@fontsource-variable` packages; nothing is fetched from a CDN.
 
 ## 9. Cross-cutting concerns
 
