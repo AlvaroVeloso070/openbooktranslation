@@ -35,9 +35,11 @@ async def list_blocks(
     revised: bool | None = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 100,
+    include_dismissed: bool = False,
 ) -> BlockPage:
     """The blocks of one document in reading order, optionally filtered by status, by QA
-    finding (``check``: one check, or ``any``) and by whether the LLM review revised them."""
+    finding (``check``: one check, or ``any``; findings the user dismissed do not count
+    unless ``include_dismissed``) and by whether the LLM review revised them."""
     progress = await project.repo.progress()
     counts = next((doc.counts for doc in progress.documents if doc.idx == idx), None)
     if counts is None:
@@ -46,8 +48,18 @@ async def list_blocks(
     if check is None and revised is None:
         total = counts.total if status is None else counts.count(status)
     else:
-        total = await repo.count_blocks(idx, status, check=check, revised=revised)
-    blocks = await repo.blocks(idx, status, offset, limit, check=check, revised=revised)
+        total = await repo.count_blocks(
+            idx, status, check=check, revised=revised, include_dismissed=include_dismissed
+        )
+    blocks = await repo.blocks(
+        idx,
+        status,
+        offset,
+        limit,
+        check=check,
+        revised=revised,
+        include_dismissed=include_dismissed,
+    )
     items = await blocks_out(project, blocks)
     return BlockPage(items=items, total=total, offset=offset, limit=limit)
 
@@ -92,11 +104,19 @@ async def retranslate_block(
 ) -> RetranslateOut:
     """Translate one block again, now, and return the result (one-chunk job, with a timeout).
 
-    409 while a job runs, and for an ``edited`` block unless ``force`` is true.
+    409 while a job runs, and for an ``edited`` block unless ``force`` is true. ``note``
+    tells the engine what was wrong (it is not stored); ``model`` picks another model of the
+    project's engine for this retranslation only.
     """
     request = body or RetranslateIn()
+    note = request.note.strip() if request.note else ""
     outcome = await state.manager.retranslate(
-        project, [block_id], force=request.force, timeout=state.options.retranslate_timeout
+        project,
+        [block_id],
+        force=request.force,
+        timeout=state.options.retranslate_timeout,
+        notes={block_id: note} if note else None,
+        model=request.model,
     )
     if outcome.failed:
         message = outcome.error or "the engine could not translate the block"

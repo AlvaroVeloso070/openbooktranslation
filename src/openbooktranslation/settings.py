@@ -1,4 +1,4 @@
-"""Application settings: data directory, logging level, server address and default engine.
+"""Application settings: data directory, logging, server address and the defaults of new projects.
 
 Resolution order for every field (highest first):
 
@@ -8,31 +8,81 @@ Resolution order for every field (highest first):
 4. built-in defaults (``platformdirs.user_data_dir("openbooktranslation")``, ``INFO``,
    ``127.0.0.1``, port ``0`` = pick a free port)
 
-``default_engine`` comes from ``settings.yaml`` only: the engine of new projects when
-``obt translate`` gets no ``--engine`` (otherwise the preset's engine is used). So does
-``max_upload_mb``, the largest book the web UI accepts (default 200 MB).
+:attr:`Settings.sources` records where each value came from (``flag``, ``env``, ``file``,
+``default``).
+
+These come from ``settings.yaml`` only (the settings window of the web UI edits them through
+``PUT /api/settings``):
+
+- ``default_engine`` and ``default_model``: the engine and model of new projects;
+- ``default_target_language`` and ``default_preset``: used when an import names none;
+- ``pipeline_defaults``: a partial pipeline config (``quality.*``-like sections such as
+  ``stages.review``, ``output.ereader``, ``stages.translate.concurrency``, ``engine.effort``)
+  applied over the preset of every new project. Existing projects keep their ``pipeline.yaml``;
+- ``max_upload_mb``: the largest book the web UI accepts (default 200 MB).
+
+``settings.yaml`` never holds a credential: :func:`save_settings_file` refuses any key or value
+that looks like one (the Anthropic API key lives in the OS keychain, ADR 0010).
 """
 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 import platformdirs
 import yaml
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+)
+
+from openbooktranslation.engines.registry import UnknownEngineError, get_engine_info
+from openbooktranslation.pipeline.config import (
+    PipelineDefaultsError,
+    atomic_write_text,
+    available_presets,
+    dump_yaml,
+    is_language_tag,
+    validate_pipeline_defaults,
+)
 
 APP_NAME = "openbooktranslation"
 SETTINGS_FILENAME = "settings.yaml"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_MAX_UPLOAD_MB = 200
+SETTINGS_HEADER = (
+    "# OpenBookTranslation settings (docs/architecture.md §9). Edited by the web UI too;\n"
+    "# never put a credential here (the API key goes to the OS keychain).\n"
+)
 
 ENV_DATA_DIR = "OBT_DATA_DIR"
 ENV_LOG_LEVEL = "OBT_LOG_LEVEL"
 ENV_HOST = "OBT_HOST"
 ENV_PORT = "OBT_PORT"
+
+SettingSource = Literal["flag", "env", "file", "default"]
+
+EDITABLE_FIELDS = (
+    "default_engine",
+    "default_model",
+    "default_target_language",
+    "default_preset",
+    "max_upload_mb",
+    "log_level",
+    "pipeline_defaults",
+)
+"""Settings the web UI may change (``PUT /api/settings``); none of them needs a restart."""
+RESTART_FIELDS: frozenset[str] = frozenset()
+"""Editable settings that only take effect after a restart (none today)."""
+_FILE_FIELDS = ("host", "port", *EDITABLE_FIELDS)
 
 
 def _upper(value: object) -> object:
@@ -45,7 +95,78 @@ LogLevel = Annotated[
 
 
 class SettingsError(Exception):
-    """Raised when settings cannot be loaded (bad YAML, invalid values)."""
+    """Raised when settings cannot be loaded or saved (bad YAML, invalid values)."""
+
+
+# ---------------------------------------------------------------- credentials never go here
+
+_CREDENTIAL_NAME = re.compile(
+    r"(?:^|[_\-.])(?:api[_-]?key|apikey|key|token|secret|password|passwd|credentials?)"
+    r"(?:$|[_\-.])",
+    re.IGNORECASE,
+)
+_CREDENTIAL_VALUE = re.compile(
+    r"\bsk-[A-Za-z0-9_\-]{16,}"  # Anthropic / OpenAI style keys (sk-ant-..., sk-proj-...)
+    r"|\bAIza[0-9A-Za-z_\-]{20,}"  # Google API keys
+    r"|\b(?:api[_-]?key|token|secret|password)\s*[:=]\s*\S{8,}",
+    re.IGNORECASE,
+)
+
+
+def credential_paths(data: Any, path: str = "") -> list[str]:
+    """Dotted paths of the keys and string values in ``data`` that look like credentials.
+
+    Key names count when ``key``, ``token``, ``secret`` or ``password`` is a whole word of
+    them (``api_key``, ``auth-token``; not ``chunk_tokens``). String values count when they
+    look like an API key (``sk-...``, ``AIza...``) or an assignment (``token=...``).
+    """
+    found: list[str] = []
+    if isinstance(data, Mapping):
+        for key, value in cast("Mapping[object, Any]", data).items():
+            name = str(key)
+            child = f"{path}.{name}" if path else name
+            if _CREDENTIAL_NAME.search(name):
+                found.append(child)
+            else:
+                found.extend(credential_paths(value, child))
+    elif isinstance(data, list | tuple):
+        for index, item in enumerate(cast("list[Any]", data)):
+            found.extend(credential_paths(item, f"{path}.{index}" if path else str(index)))
+    elif isinstance(data, str) and _CREDENTIAL_VALUE.search(data):
+        found.append(path or "<root>")
+    return found
+
+
+# ---------------------------------------------------------------- models
+
+
+def _check_engine(value: str | None) -> str | None:
+    if value is None:
+        return value
+    try:
+        get_engine_info(value)
+    except UnknownEngineError as exc:
+        raise ValueError(str(exc)) from None
+    return value
+
+
+def _check_language(value: str | None) -> str | None:
+    if value is not None and not is_language_tag(value):
+        raise ValueError(f"not a language tag: {value!r}")
+    return value
+
+
+def _check_preset(value: str | None) -> str | None:
+    if value is not None and value not in available_presets():
+        raise ValueError(f"unknown preset {value!r}; available: {', '.join(available_presets())}")
+    return value
+
+
+def _check_pipeline_defaults(value: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return validate_pipeline_defaults(value)
+    except PipelineDefaultsError as exc:
+        raise ValueError(str(exc)) from None
 
 
 class FileSettings(BaseModel):
@@ -57,9 +178,22 @@ class FileSettings(BaseModel):
     host: str | None = None
     port: int | None = Field(default=None, ge=0, le=65535)
     default_engine: str | None = None
-    """Engine id for new projects (``claude-subscription``, ``anthropic-api``, ``fake``)."""
+    """Engine id of new projects (``claude-subscription``, ``anthropic-api``, ``fake``, ...)."""
+    default_model: str | None = Field(default=None, min_length=1, max_length=200)
+    """Model of new projects (free text, like ``engine.model``)."""
+    default_target_language: str | None = None
+    """Target language (BCP 47) used when an import names none."""
+    default_preset: str | None = None
+    """Preset (``fast``, ``quality``) used when an import names none."""
     max_upload_mb: int | None = Field(default=None, ge=1)
     """The largest book file the web UI accepts, in MB."""
+    pipeline_defaults: dict[str, Any] = Field(default_factory=dict[str, Any])
+    """A partial pipeline config applied over the preset of every new project."""
+
+    _engine = field_validator("default_engine")(_check_engine)
+    _language = field_validator("default_target_language")(_check_language)
+    _preset = field_validator("default_preset")(_check_preset)
+    _defaults = field_validator("pipeline_defaults")(_check_pipeline_defaults)
 
 
 class Settings(BaseModel):
@@ -72,7 +206,13 @@ class Settings(BaseModel):
     host: str = DEFAULT_HOST
     port: int = Field(default=0, ge=0, le=65535)
     default_engine: str | None = None
+    default_model: str | None = None
+    default_target_language: str | None = None
+    default_preset: str | None = None
     max_upload_mb: int = Field(default=DEFAULT_MAX_UPLOAD_MB, ge=1)
+    pipeline_defaults: dict[str, Any] = Field(default_factory=dict[str, Any])
+    sources: dict[str, SettingSource] = Field(default_factory=dict[str, SettingSource])
+    """Where each value came from; fields missing here have their built-in default."""
 
     @property
     def settings_file(self) -> Path:
@@ -82,6 +222,22 @@ class Settings(BaseModel):
     def logs_dir(self) -> Path:
         return self.data_dir / "logs"
 
+    def source(self, name: str) -> SettingSource:
+        return self.sources.get(name, "default")
+
+    def project_defaults(self) -> dict[str, Any]:
+        """What new projects get over their preset: ``pipeline_defaults`` plus the default
+        engine and model."""
+        defaults = dict(self.pipeline_defaults)
+        engine: dict[str, Any] = dict(defaults.get("engine") or {})
+        if self.default_engine is not None:
+            engine["id"] = self.default_engine
+        if self.default_model is not None:
+            engine["model"] = self.default_model
+        if engine:
+            defaults["engine"] = engine
+        return defaults
+
 
 def default_data_dir() -> Path:
     """The per-user data directory chosen by ``platformdirs``."""
@@ -90,13 +246,18 @@ def default_data_dir() -> Path:
 
 def resolve_data_dir(flag: Path | str | None = None, env: Mapping[str, str] | None = None) -> Path:
     """Resolve the data directory: ``flag`` > ``OBT_DATA_DIR`` > platformdirs default."""
-    environ = os.environ if env is None else env
+    return _resolve_data_dir(flag, os.environ if env is None else env)[0]
+
+
+def _resolve_data_dir(
+    flag: Path | str | None, environ: Mapping[str, str]
+) -> tuple[Path, SettingSource]:
     if flag is not None and str(flag) != "":
-        return Path(flag).expanduser()
+        return Path(flag).expanduser(), "flag"
     from_env = environ.get(ENV_DATA_DIR, "")
     if from_env != "":
-        return Path(from_env).expanduser()
-    return default_data_dir()
+        return Path(from_env).expanduser(), "env"
+    return default_data_dir(), "default"
 
 
 def load_settings_file(path: Path) -> FileSettings:
@@ -117,6 +278,22 @@ def load_settings_file(path: Path) -> FileSettings:
         raise SettingsError(f"Invalid settings file {path}:\n{_format_errors(exc)}") from exc
 
 
+def save_settings_file(path: Path, settings: FileSettings) -> None:
+    """Write ``settings.yaml`` atomically (temporary file + rename), with only the values that
+    are set. Raises :class:`SettingsError` if anything in it looks like a credential."""
+    data = settings.model_dump(mode="json", exclude_none=True)
+    if not data.get("pipeline_defaults"):
+        data.pop("pipeline_defaults", None)
+    offending = credential_paths(data)
+    if offending:
+        raise SettingsError(
+            "refusing to write what looks like a credential to settings.yaml: "
+            + ", ".join(offending)
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, SETTINGS_HEADER + (dump_yaml(data) if data else ""))
+
+
 def load_settings(
     data_dir: Path | str | None = None,
     *,
@@ -127,32 +304,45 @@ def load_settings(
 ) -> Settings:
     """Build :class:`Settings` from arguments, environment, ``settings.yaml`` and defaults."""
     environ = os.environ if env is None else env
-    resolved_dir = resolve_data_dir(data_dir, environ)
+    resolved_dir, dir_source = _resolve_data_dir(data_dir, environ)
     file_settings = load_settings_file(resolved_dir / SETTINGS_FILENAME)
 
-    values: dict[str, Any] = {
-        "data_dir": resolved_dir,
-        "default_engine": file_settings.default_engine,
+    values: dict[str, Any] = {"data_dir": resolved_dir}
+    sources: dict[str, SettingSource] = {"data_dir": dir_source}
+    candidates: dict[str, tuple[Any, str | None]] = {
+        "log_level": (log_level, environ.get(ENV_LOG_LEVEL)),
+        "host": (host, environ.get(ENV_HOST)),
+        "port": (port, environ.get(ENV_PORT)),
     }
-    if file_settings.max_upload_mb is not None:
-        values["max_upload_mb"] = file_settings.max_upload_mb
-    candidates: dict[str, tuple[Any, str | None, Any]] = {
-        "log_level": (log_level, environ.get(ENV_LOG_LEVEL), file_settings.log_level),
-        "host": (host, environ.get(ENV_HOST), file_settings.host),
-        "port": (port, environ.get(ENV_PORT), file_settings.port),
-    }
-    for name, (explicit, from_env, from_file) in candidates.items():
+    for name, (explicit, from_env) in candidates.items():
         if explicit is not None:
-            values[name] = explicit
+            values[name], sources[name] = explicit, "flag"
         elif from_env:
-            values[name] = from_env
-        elif from_file is not None:
-            values[name] = from_file
-
+            values[name], sources[name] = from_env, "env"
+    values["sources"] = sources
     try:
-        return Settings.model_validate(values)
+        return apply_file_settings(Settings.model_validate(values), file_settings)
     except ValidationError as exc:
         raise SettingsError(f"Invalid settings:\n{_format_errors(exc)}") from exc
+
+
+def apply_file_settings(settings: Settings, file_settings: FileSettings) -> Settings:
+    """``settings`` with the values of ``settings.yaml`` re-applied (after an edit). Values
+    that came from a flag or the environment win, as at startup."""
+    values = settings.model_dump()
+    sources: dict[str, SettingSource] = dict(settings.sources)
+    for name in _FILE_FIELDS:
+        if sources.get(name) in ("flag", "env"):
+            continue
+        value = getattr(file_settings, name)
+        if value is None or value == {}:
+            values.pop(name)
+            sources.pop(name, None)
+        else:
+            values[name] = value
+            sources[name] = "file"
+    values["sources"] = sources
+    return Settings.model_validate(values)
 
 
 def _format_errors(exc: ValidationError) -> str:

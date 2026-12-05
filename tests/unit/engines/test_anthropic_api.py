@@ -7,7 +7,7 @@ import anthropic
 import pytest
 from pydantic import BaseModel
 
-from openbooktranslation.engines import anthropic_api
+from openbooktranslation.engines import anthropic_api, credentials
 from openbooktranslation.engines.anthropic_api import (
     AUTH_HINT,
     FALLBACK_BETA,
@@ -98,6 +98,71 @@ async def test_missing_credentials_at_construction_is_auth_required() -> None:
     with pytest.raises(AuthRequired) as info:
         await AnthropicApiEngine(client_factory=factory).translate(REQ)
     assert info.value.hint == AUTH_HINT
+    assert info.value.__cause__ is None
+
+
+# ---------------------------------------------------------------- credentials (E12, ADR 0010)
+
+STORED_KEY = "sk-ant-test-0000000000000000-WXYZ"
+
+
+def test_default_client_passes_a_keychain_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def recorder(**kwargs: Any) -> FakeAnthropicClient:
+        seen.append(kwargs)
+        return FakeAnthropicClient()
+
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", recorder)
+    REAL_DEFAULT_CLIENT(api_key=STORED_KEY)
+    assert seen == [{"api_key": STORED_KEY}]
+
+
+class _RecordingFactory:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def __call__(self, **kwargs: Any) -> anthropic.AsyncAnthropic:
+        self.calls.append(kwargs)
+        return cast(anthropic.AsyncAnthropic, FakeAnthropicClient([beta_message(GOOD)] * 3))
+
+
+async def test_the_environment_wins_over_the_keychain(monkeypatch: pytest.MonkeyPatch) -> None:
+    credentials.save_api_key("anthropic-api", STORED_KEY)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "from-the-environment")
+    factory = _RecordingFactory()
+    await AnthropicApiEngine(client_factory=factory).translate(REQ)
+    assert factory.calls == [{}]  # the SDK reads the variable itself
+
+
+async def test_a_keychain_key_is_passed_to_the_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    credentials.save_api_key("anthropic-api", STORED_KEY)
+    factory = _RecordingFactory()
+    await AnthropicApiEngine(client_factory=factory).translate(REQ)
+    assert factory.calls == [{"api_key": STORED_KEY}]
+
+
+async def test_without_any_key_the_sdk_resolves_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    factory = _RecordingFactory()
+    await AnthropicApiEngine(client_factory=factory).translate(REQ)
+    assert factory.calls == [{}]
+
+
+async def test_saving_or_removing_a_key_rebuilds_the_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    factory = _RecordingFactory()
+    engine = AnthropicApiEngine(client_factory=factory)
+    await engine.translate(REQ)
+    credentials.save_api_key("anthropic-api", STORED_KEY)
+    await engine.translate(REQ)
+    await engine.translate(REQ)  # no change: the client is reused
+    credentials.delete_api_key("anthropic-api")
+    await engine.translate(REQ)
+    assert factory.calls == [{}, {"api_key": STORED_KEY}, {}]
 
 
 # ---------------------------------------------------------------- request shape

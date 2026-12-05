@@ -65,9 +65,9 @@ class QASummary:
     checked: int
     """Blocks checked."""
     findings: int
-    """Findings stored for them."""
+    """Findings stored for them, without the ones the user dismissed."""
     flagged: int
-    """Blocks with at least one finding."""
+    """Blocks with at least one (not dismissed) finding."""
 
 
 @dataclass
@@ -115,10 +115,14 @@ async def run_qa(
     items = [QAInput(b.id, b.source, b.translation or "", b.spans) for b in blocks]
     # Language detection is CPU-bound: keep it off the event loop.
     findings = await asyncio.to_thread(run_checks, items, context)
-    await repo.replace_findings([b.id for b in blocks], findings)
-    flagged = len({finding.block_id for finding in findings})
-    logger.info("QA: %d block(s) checked, %d finding(s)", len(blocks), len(findings))
-    return QASummary(checked=len(blocks), findings=len(findings), flagged=flagged)
+    ids = [b.id for b in blocks]
+    await repo.replace_findings(ids, findings)
+    # Dismissals survive a re-run (while the text is unchanged): leave those findings out.
+    stored = await repo.findings_for(ids)
+    active = [f for records in stored.values() for f in records if not f.dismissed]
+    flagged = len({finding.block_id for finding in active})
+    logger.info("QA: %d block(s) checked, %d finding(s)", len(blocks), len(active))
+    return QASummary(checked=len(blocks), findings=len(active), flagged=flagged)
 
 
 def render_review_user(
@@ -130,7 +134,7 @@ def render_review_user(
                 "id": block.id,
                 "source": block.source,
                 "translation": block.translation or "",
-                "findings": [f.message for f in findings.get(block.id, [])],
+                "findings": [f.message for f in findings.get(block.id, []) if not f.dismissed],
             }
             for block in blocks
         ]
@@ -161,15 +165,20 @@ class LLMReviewer:
         self._should_stop = should_stop
 
     async def candidates(self, scope: Iterable[int] | None) -> list[BlockRecord]:
-        """The ``done`` blocks to send: those with findings (or all, per ``llm_scope``),
-        minus the ones this job already revised."""
+        """The ``done`` blocks to send: those with findings the user did not dismiss (or
+        all, per ``llm_scope``), minus the ones this job already revised."""
         blocks = [
             block
             for block in await self.repo.translated_blocks(scope)
             if block.status is TranslationStatus.DONE
         ]
         if self.config.stages.review.llm_scope == "findings":
-            flagged = await self.repo.findings_for([block.id for block in blocks])
+            stored = await self.repo.findings_for([block.id for block in blocks])
+            flagged = {
+                block_id
+                for block_id, records in stored.items()
+                if any(not record.dismissed for record in records)
+            }
             blocks = [block for block in blocks if block.id in flagged]
         if self.job_id is not None:
             done = await self.repo.revised_in_job(self.job_id)

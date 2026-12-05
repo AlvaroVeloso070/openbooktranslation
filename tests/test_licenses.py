@@ -41,6 +41,9 @@ ALLOWED = (
     "ISC License (ISCL)",
     # Pillow (cover images, E11): the permissive HPND/MIT-CMU license (ADR 0008).
     "MIT-CMU",
+    # cffi (keyring -> SecretStorage -> cryptography, E12 / ADR 0010): MIT No Attribution,
+    # the MIT license without the notice requirement.
+    "MIT-0",
 )
 
 COPYLEFT = re.compile(r"\b(A|L)?GPL|General Public License", re.IGNORECASE)

@@ -42,7 +42,8 @@ def check_untranslated(
                 block_id=item.block_id,
                 check="untranslated",
                 severity="warning",
-                message="the translation is identical to the original",
+                message="The translation is the same as the original.",
+                data={"detected_language": None},
             )
         ]
     source_language = context.known_source
@@ -63,9 +64,10 @@ def check_untranslated(
             block_id=item.block_id,
             check="untranslated",
             severity="warning",
-            message=(
-                f"the translation looks like {detection.name} (the source language,"
-                f" {detection.confidence:.0%} confidence), not {context.target_language}"
-            ),
+            message=f"The translation still reads as {detection.name}, the original language.",
+            data={
+                "detected_language": detection.language,
+                "confidence": round(detection.confidence, 3),
+            },
         )
     ]

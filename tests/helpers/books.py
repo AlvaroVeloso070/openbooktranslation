@@ -55,6 +55,16 @@ def build_epub(
     return out
 
 
+def fables_with_cover(cover: bytes, name: str = "cover.png") -> dict[str, Override]:
+    """Overrides that give ``public-domain-short`` a raster cover image (instead of SVG)."""
+    opf = (BOOKS / "public-domain-short" / "OEBPS" / "content.opf").read_text(encoding="utf-8")
+    media = "image/png" if name.endswith(".png") else "image/jpeg"
+    opf = opf.replace(
+        'href="cover.svg" media-type="image/svg+xml"', f'href="{name}" media-type="{media}"'
+    )
+    return {"OEBPS/content.opf": opf, f"OEBPS/{name}": cover, "OEBPS/cover.svg": None}
+
+
 def read_entry(epub: Path, name: str) -> bytes:
     with zipfile.ZipFile(epub) as archive:
         return archive.read(name)

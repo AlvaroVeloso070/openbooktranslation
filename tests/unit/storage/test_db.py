@@ -28,6 +28,7 @@ EXPECTED_TABLES = {
     "usage",
     "qa_findings",
     "revisions",
+    "qa_dismissals",
 }
 
 
@@ -222,7 +223,7 @@ async def test_migration_0003_adds_quality_tables_to_a_version_1_project(tmp_pat
     _v1_project_database(path)
 
     with closing(open_db(path)) as conn:
-        assert schema_version(conn) == latest_version() == 3
+        assert schema_version(conn) == latest_version()
         assert {"qa_findings", "revisions"} <= _tables(conn)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(project)")}
         assert {"source_sha256", "analyzed_at"} <= columns
@@ -235,6 +236,33 @@ async def test_migration_0003_adds_quality_tables_to_a_version_1_project(tmp_pat
     changes = {"0000-00000": ("Hallo.", "Hallo!")}
     assert await repo.revise_translations(changes, "fake", None, None) == ["0000-00000"]
     assert (await repo.get_block("0000-00000")).translation == "Hallo!"
+
+
+async def test_migration_0004_upgrades_an_e11_era_project(tmp_path: Path) -> None:
+    """A project written before E12 (schema 3, findings without data) keeps its findings,
+    which get empty data, and can dismiss them."""
+    assert load_migrations()[3].name == "0004_finding_data_dismissals.sql"
+    path = tmp_path / "p.sqlite"
+    _v1_project_database(path)
+    with closing(connect(path)) as conn:
+        migrate(conn, load_migrations()[:3])
+        conn.execute(
+            'INSERT INTO qa_findings (block_id, "check", severity, message, created_at)'
+            " VALUES ('0000-00000', 'length_ratio', 'warning', 'the translation is much"
+            " shorter than the original', '2026-06-01T00:00:00+00:00')"
+        )
+        assert schema_version(conn) == 3
+
+    with closing(open_db(path)) as conn:
+        assert schema_version(conn) == latest_version() == 4
+        assert "qa_dismissals" in _tables(conn)
+
+    repo = Repository(path)
+    [old] = (await repo.findings_for(["0000-00000"]))["0000-00000"]
+    assert (old.data, old.dismissed) == ({}, False)
+    assert old.message.startswith("the translation is much shorter")
+    assert await repo.dismiss_finding("0000-00000", "length_ratio") is True
+    assert (await repo.finding_summary()).total == 0
 
 
 def test_qa_findings_severity_is_constrained(tmp_path: Path) -> None:

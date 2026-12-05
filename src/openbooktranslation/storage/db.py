@@ -11,6 +11,7 @@ Connections use autocommit mode (``isolation_level=None``): every transaction is
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import sqlite3
@@ -70,13 +71,20 @@ def latest_version(migrations: list[Migration] | None = None) -> int:
     return len(load_migrations() if migrations is None else migrations)
 
 
+def text_hash(text: str | None) -> str | None:
+    """SHA-256 (hex) of a text; SQL queries call it as ``obt_text_hash(text)``."""
+    return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def connect(path: Path) -> sqlite3.Connection:
     """Open a connection in autocommit mode with foreign keys on and a busy timeout.
 
-    The database must already exist and be migrated; use :func:`open_db` for that.
+    The connection has the SQL function ``obt_text_hash(text)`` (:func:`text_hash`). The
+    database must already exist and be migrated; use :func:`open_db` for that.
     """
     conn = sqlite3.connect(path, isolation_level=None, timeout=BUSY_TIMEOUT_MS / 1000)
     try:
+        conn.create_function("obt_text_hash", 1, text_hash, deterministic=True)
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
     except BaseException:

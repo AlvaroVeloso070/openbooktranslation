@@ -18,6 +18,10 @@ Effort = Literal["low", "medium", "high"]
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
 
 
+MAX_NOTE_CHARS = 2000
+"""Longest reviewer note sent with a block (E12)."""
+
+
 class BlockIn(BaseModel):
     """One block to translate: its stable id and its text (with placeholders)."""
 
@@ -25,6 +29,9 @@ class BlockIn(BaseModel):
 
     id: str = Field(min_length=1)
     text: str
+    note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS)
+    """Guidance from the person reviewing the translation (a single-block retranslation);
+    rendered after the blocks as reviewer guidance, never stored."""
 
 
 class TranslationRequest(BaseModel):
@@ -153,7 +160,9 @@ OUTPUT_INSTRUCTIONS = (
 
 
 def render_user_message(req: TranslationRequest) -> str:
-    """Render the user turn for a translate call: fixed instructions + the chunk as JSON.
+    """Render the user turn for a translate call: fixed instructions + the chunk as JSON,
+    then the reviewer's note of a block, if any (after the glossary, in the system prompt,
+    and the context, in the JSON).
 
     The prompt templates proper (system prompt, style, glossary) are rendered by the pipeline
     (E04) into ``req.system``; this only fixes the input/output contract.
@@ -164,7 +173,15 @@ def render_user_message(req: TranslationRequest) -> str:
             {"source": source, "translation": translation} for source, translation in req.context
         ]
     payload["blocks"] = [{"id": block.id, "text": block.text} for block in req.blocks]
-    return f"{OUTPUT_INSTRUCTIONS}\n\n{json.dumps(payload, ensure_ascii=False)}"
+    message = f"{OUTPUT_INSTRUCTIONS}\n\n{json.dumps(payload, ensure_ascii=False)}"
+    for block in req.blocks:
+        if block.note and block.note.strip():
+            message += (
+                f"\n\nReviewer guidance for block {block.id} (from the person reviewing this"
+                " translation; apply it to that block only, and keep to the reply format"
+                f" above):\n{block.note.strip()}"
+            )
+    return message
 
 
 TRANSLATION_OUTPUT_SCHEMA: dict[str, object] = {

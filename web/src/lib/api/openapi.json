@@ -207,6 +207,79 @@
         }
       }
     },
+    "/api/engines/{engine_id}/models": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "List Engine Models",
+        "description": "The models an engine offers (suggestions: ``engine.model`` stays free text).\n\nStatic lists for the Claude, Codex and Gemini engines; the installed models for Ollama\n(an empty list plus ``unavailable_reason`` when Ollama cannot be reached).",
+        "operationId": "list_engine_models",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/presets": {
       "get": {
         "tags": [
@@ -337,6 +410,371 @@
         }
       }
     },
+    "/api/engines/{engine_id}/credential": {
+      "get": {
+        "tags": [
+          "engines"
+        ],
+        "summary": "Get Credential",
+        "description": "Where the engine's credentials come from: ``environment`` (``ANTHROPIC_API_KEY``,\nwhich wins), ``keychain`` (the saved key), or ``sdk`` (neither: the SDK resolves its own,\ne.g. an ``ant auth login`` profile). Only ``anthropic-api`` supports this.",
+        "operationId": "get_credential",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/engines/{engine_id}/key": {
+      "put": {
+        "tags": [
+          "engines"
+        ],
+        "summary": "Put Api Key",
+        "description": "Save the API key in the OS keychain. It is used from the next request on, unless\n``ANTHROPIC_API_KEY`` is set (the environment wins). 409 ``keychain_unavailable`` when\nthere is no secure keychain.",
+        "operationId": "put_api_key",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No secure keychain is available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The keychain failed (locked, refused)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "engines"
+        ],
+        "summary": "Delete Api Key",
+        "description": "Remove the saved key (nothing happens when there is none).",
+        "operationId": "delete_api_key",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No secure keychain is available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The keychain failed (locked, refused)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Settings",
+        "description": "The resolved settings, with where the read-only ones came from.",
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Put Settings",
+        "description": "Change the editable settings and write ``settings.yaml`` atomically.\n\nKeys left out keep their value; ``null`` resets one; unknown keys are dropped. Invalid\nvalues are a 422 with field paths. ``pipeline_defaults`` applies to projects created from\nnow on.",
+        "operationId": "put_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects": {
       "get": {
         "tags": [
@@ -407,7 +845,7 @@
           "projects"
         ],
         "summary": "Import Project",
-        "description": "Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.\n\nPDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are\nconverted to EPUB during the request, which can take minutes for a long book.",
+        "description": "Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.\n\n``target_language`` and ``preset`` default to the settings' ``default_target_language``\nand ``default_preset`` (then ``fast``); the settings' ``default_engine``,\n``default_model`` and ``pipeline_defaults`` are applied over the preset.\n\nPDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are\nconverted to EPUB during the request, which can take minutes for a long book.",
         "operationId": "import_project",
         "requestBody": {
           "content": {
@@ -785,7 +1223,7 @@
           "blocks"
         ],
         "summary": "List Blocks",
-        "description": "The blocks of one document in reading order, optionally filtered by status, by QA\nfinding (``check``: one check, or ``any``) and by whether the LLM review revised them.",
+        "description": "The blocks of one document in reading order, optionally filtered by status, by QA\nfinding (``check``: one check, or ``any``; findings the user dismissed do not count\nunless ``include_dismissed``) and by whether the LLM review revised them.",
         "operationId": "list_blocks",
         "parameters": [
           {
@@ -886,6 +1324,16 @@
               "minimum": 1,
               "default": 100,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "include_dismissed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Dismissed"
             }
           }
         ],
@@ -1121,7 +1569,7 @@
           "blocks"
         ],
         "summary": "Retranslate Block",
-        "description": "Translate one block again, now, and return the result (one-chunk job, with a timeout).\n\n409 while a job runs, and for an ``edited`` block unless ``force`` is true.",
+        "description": "Translate one block again, now, and return the result (one-chunk job, with a timeout).\n\n409 while a job runs, and for an ``edited`` block unless ``force`` is true. ``note``\ntells the engine what was wrong (it is not stored); ``model`` picks another model of the\nproject's engine for this retranslation only.",
         "operationId": "retranslate_block",
         "parameters": [
           {
@@ -2542,7 +2990,7 @@
           "exports"
         ],
         "summary": "Get Cover",
-        "description": "The cover chosen for the EPUB exports.",
+        "description": "The project's cover: the one chosen for the EPUB exports, else the book's own (found\nin the EPUB, or in the EPUB made from a PDF). 404 ``cover_not_found`` when there is\nnone. Served with an ``ETag`` and ``Cache-Control: no-cache`` (revalidate each time).",
         "operationId": "get_cover",
         "parameters": [
           {
@@ -2552,6 +3000,22 @@
             "schema": {
               "type": "string",
               "title": "Slug"
+            }
+          },
+          {
+            "name": "if-none-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
             }
           }
         ],
@@ -2602,6 +3066,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The cover matches ``If-None-Match``"
           }
         }
       },
@@ -2852,7 +3319,7 @@
           "quality"
         ],
         "summary": "List Findings",
-        "description": "QA findings in reading order, optionally for one document, check or severity.",
+        "description": "QA findings in reading order, optionally for one document, check or severity.\nFindings the user dismissed are left out (items and summary) unless\n``include_dismissed``.",
         "operationId": "list_findings",
         "parameters": [
           {
@@ -2946,6 +3413,16 @@
               "default": 100,
               "title": "Limit"
             }
+          },
+          {
+            "name": "include_dismissed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Dismissed"
+            }
           }
         ],
         "responses": {
@@ -2955,6 +3432,200 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FindingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{slug}/blocks/{block_id}/dismissals/{check}": {
+      "put": {
+        "tags": [
+          "quality"
+        ],
+        "summary": "Dismiss Finding",
+        "description": "Mark the block's ``check`` finding as fine. It stays dismissed while the translation\nis unchanged (re-running QA keeps it); editing or retranslating the block makes it lapse.\nDismissed findings keep ``dismissed: true`` on the block and are left out of finding\ncounts and filters. 404 ``finding_not_found`` when the block has no such finding.",
+        "operationId": "dismiss_finding",
+        "parameters": [
+          {
+            "name": "block_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Block Id"
+            }
+          },
+          {
+            "name": "check",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "placeholders",
+                "length_ratio",
+                "untranslated",
+                "glossary",
+                "artifacts"
+              ],
+              "type": "string",
+              "title": "Check"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "quality"
+        ],
+        "summary": "Undismiss Finding",
+        "description": "Undo a dismissal (nothing happens when there is none).",
+        "operationId": "undismiss_finding",
+        "parameters": [
+          {
+            "name": "block_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Block Id"
+            }
+          },
+          {
+            "name": "check",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "placeholders",
+                "length_ratio",
+                "untranslated",
+                "glossary",
+                "artifacts"
+              ],
+              "type": "string",
+              "title": "Check"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockOut"
                 }
               }
             }
@@ -3073,6 +3744,23 @@
         "type": "object",
         "title": "AnalyzeStage",
         "description": "Glossary and style analysis before translating (E07)."
+      },
+      "ApiKeyIn": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "format": "password",
+            "title": "Key",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "ApiKeyIn",
+        "description": "An API key to save in the OS keychain (ADR 0010). It is never echoed back."
       },
       "BilingualConfig": {
         "properties": {
@@ -3302,13 +3990,26 @@
             "title": "File"
           },
           "target_language": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Target Language"
           },
           "preset": {
-            "type": "string",
-            "title": "Preset",
-            "default": "fast"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
           },
           "source_language": {
             "anyOf": [
@@ -3335,8 +4036,7 @@
         },
         "type": "object",
         "required": [
-          "file",
-          "target_language"
+          "file"
         ],
         "title": "Body_import_project"
       },
@@ -3401,6 +4101,60 @@
         ],
         "title": "CoverOut"
       },
+      "CredentialStatus": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "environment",
+              "keychain",
+              "sdk",
+              "none"
+            ],
+            "title": "Source"
+          },
+          "stored": {
+            "type": "boolean",
+            "title": "Stored"
+          },
+          "last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last4"
+          },
+          "keychain_available": {
+            "type": "boolean",
+            "title": "Keychain Available"
+          },
+          "backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backend"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "stored",
+          "last4",
+          "keychain_available",
+          "backend"
+        ],
+        "title": "CredentialStatus",
+        "description": "What may be said about an engine's credentials (never the key itself)."
+      },
       "DocumentOut": {
         "properties": {
           "idx": {
@@ -3428,6 +4182,14 @@
           },
           "progress": {
             "$ref": "#/components/schemas/StatusCounts"
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens"
+          },
+          "tokens_done": {
+            "type": "integer",
+            "title": "Tokens Done"
           }
         },
         "type": "object",
@@ -3436,7 +4198,9 @@
           "href",
           "title",
           "blocks",
-          "progress"
+          "progress",
+          "tokens",
+          "tokens_done"
         ],
         "title": "DocumentOut"
       },
@@ -3949,6 +4713,19 @@
             "type": "string",
             "title": "Message"
           },
+          "data": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Data",
+            "default": {}
+          },
+          "dismissed": {
+            "type": "boolean",
+            "title": "Dismissed",
+            "default": false
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -4322,6 +5099,7 @@
         ],
         "title": "JobStatus"
       },
+      "JsonValue": {},
       "LengthRatioConfig": {
         "properties": {
           "min": {
@@ -4350,6 +5128,88 @@
         "type": "object",
         "title": "LengthRatioConfig",
         "description": "Length-ratio check bounds: a default range plus overrides per language pair.\n\n``pairs`` keys are ``source:target`` language tags (``en:ja``); a key with primary subtags\n(``en:zh``) also matches regional tags (``en:zh-Hant``). Built-in defaults cover pairs\nwhose scripts differ a lot in density (e.g. alphabetic → CJK)."
+      },
+      "ModelInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "default": {
+            "type": "boolean",
+            "title": "Default",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "title": "ModelInfo",
+        "description": "One model an engine can use."
+      },
+      "ModelList": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "title": "Engine"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelInfo"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine",
+          "models"
+        ],
+        "title": "ModelList",
+        "description": "The models of one engine."
+      },
+      "NumberSetting": {
+        "properties": {
+          "value": {
+            "type": "integer",
+            "title": "Value"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "flag",
+              "env",
+              "file",
+              "default"
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "source"
+        ],
+        "title": "NumberSetting",
+        "description": "A read-only numeric setting and where its value came from."
       },
       "OutputConfig": {
         "properties": {
@@ -4599,6 +5459,37 @@
               }
             ]
           },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "custom",
+                  "found"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover"
+          },
+          "chapters": {
+            "type": "integer",
+            "title": "Chapters",
+            "default": 0
+          },
           "book_language": {
             "anyOf": [
               {
@@ -4634,6 +5525,14 @@
             "type": "array",
             "title": "Documents"
           },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens"
+          },
+          "tokens_done": {
+            "type": "integer",
+            "title": "Tokens Done"
+          },
           "usage": {
             "$ref": "#/components/schemas/UsageSummary"
           },
@@ -4651,17 +5550,6 @@
           },
           "findings": {
             "$ref": "#/components/schemas/FindingSummary"
-          },
-          "cover_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cover Url"
           }
         },
         "type": "object",
@@ -4681,6 +5569,8 @@
           "engine",
           "output_formats",
           "documents",
+          "tokens",
+          "tokens_done",
           "usage",
           "analyzed_at",
           "findings"
@@ -4756,6 +5646,37 @@
                 "type": "null"
               }
             ]
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "custom",
+                  "found"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover"
+          },
+          "chapters": {
+            "type": "integer",
+            "title": "Chapters",
+            "default": 0
           }
         },
         "type": "object",
@@ -4829,6 +5750,31 @@
             "type": "boolean",
             "title": "Force",
             "default": false
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           }
         },
         "additionalProperties": false,
@@ -4968,6 +5914,203 @@
         "type": "object",
         "title": "SegmentationConfig"
       },
+      "SettingsIn": {
+        "properties": {
+          "default_engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Engine"
+          },
+          "default_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Model"
+          },
+          "default_target_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Target Language"
+          },
+          "default_preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Preset"
+          },
+          "max_upload_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Upload Mb"
+          },
+          "log_level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "DEBUG",
+                  "INFO",
+                  "WARNING",
+                  "ERROR",
+                  "CRITICAL"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Level"
+          },
+          "pipeline_defaults": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pipeline Defaults"
+          }
+        },
+        "type": "object",
+        "title": "SettingsIn",
+        "description": "New values of the editable settings. Keys left out keep their value, ``null`` resets\none to its default, and unknown keys are ignored (never written)."
+      },
+      "SettingsOut": {
+        "properties": {
+          "default_engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Engine"
+          },
+          "default_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Model"
+          },
+          "default_target_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Target Language"
+          },
+          "default_preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Preset"
+          },
+          "max_upload_mb": {
+            "type": "integer",
+            "title": "Max Upload Mb"
+          },
+          "log_level": {
+            "type": "string",
+            "enum": [
+              "DEBUG",
+              "INFO",
+              "WARNING",
+              "ERROR",
+              "CRITICAL"
+            ],
+            "title": "Log Level"
+          },
+          "pipeline_defaults": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Pipeline Defaults"
+          },
+          "overridden": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Overridden"
+          },
+          "data_dir": {
+            "$ref": "#/components/schemas/TextSetting"
+          },
+          "host": {
+            "$ref": "#/components/schemas/TextSetting"
+          },
+          "port": {
+            "$ref": "#/components/schemas/NumberSetting"
+          },
+          "restart_required": {
+            "type": "boolean",
+            "title": "Restart Required",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "default_engine",
+          "default_model",
+          "default_target_language",
+          "default_preset",
+          "max_upload_mb",
+          "log_level",
+          "pipeline_defaults",
+          "overridden",
+          "data_dir",
+          "host",
+          "port"
+        ],
+        "title": "SettingsOut",
+        "description": "The app's resolved settings. The first group is editable with ``PUT /api/settings``."
+      },
       "StagesConfig": {
         "properties": {
           "analyze": {
@@ -5069,6 +6212,31 @@
         ],
         "title": "StatusCounts",
         "description": "Number of blocks in each translation status."
+      },
+      "TextSetting": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "flag",
+              "env",
+              "file",
+              "default"
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "source"
+        ],
+        "title": "TextSetting",
+        "description": "A read-only setting and where its value came from."
       },
       "TranslateStage": {
         "properties": {

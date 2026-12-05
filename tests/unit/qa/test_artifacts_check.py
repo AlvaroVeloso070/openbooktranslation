@@ -38,14 +38,23 @@ def test_artifacts_are_errors(translation: str, label: str) -> None:
     assert finding.check == "artifacts"
     assert finding.severity == "error"
     assert label in finding.message
+    assert finding.data["match"]
+    assert str(finding.data["match"]) in translation
 
 
 def test_several_artifacts_are_listed_in_one_finding() -> None:
     [finding] = check_artifacts(item('```json\n{"id": "x"}\n```'), CONTEXT)
 
     assert finding.message == (
-        "the translation contains JSON, a code fence that the original does not"
+        "The translation contains JSON and a code fence, which the original does not have."
     )
+    assert finding.data == {"match": '{"id":'}
+
+
+def test_a_long_match_is_cut() -> None:
+    [finding] = check_artifacts(item("<span " + "x" * 200 + ">porta</span>"), CONTEXT)
+
+    assert len(str(finding.data["match"])) == 80
 
 
 def test_artifacts_also_in_the_source_are_fine() -> None:

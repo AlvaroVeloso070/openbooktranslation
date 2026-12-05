@@ -211,6 +211,26 @@ class OllamaEngine:
             shown += f", … ({len(names)} models)"
         return EngineHealth.ok(f"Ollama is running. Installed models: {shown}.")
 
+    async def installed_models(self) -> list[str]:
+        """Names of the installed models (``GET /api/tags``), for the model picker.
+
+        Raises :class:`EngineUnavailable` when Ollama cannot be reached or answers with an
+        error.
+        """
+        try:
+            async with self._client(HEALTH_TIMEOUT_SECONDS) as client:
+                response = await client.get("/api/tags")
+        except httpx2.TransportError:
+            raise EngineUnavailable(f"Ollama is not reachable at {self.base_url}.") from None
+        if response.status_code != 200:
+            raise EngineUnavailable(
+                f"Ollama error ({response.status_code}): {_error_text(response)}"
+            )
+        try:
+            return _model_names(response.json())
+        except ValueError:
+            raise EngineUnavailable("Ollama sent invalid JSON.") from None
+
     async def translate(self, req: TranslationRequest) -> TranslationResult:
         model = self._model(req.model)
         content, usage, served_by = await self._chat(

@@ -74,6 +74,10 @@ class HealthCache:
             self._results[engine_id] = (self._monotonic(), result)
             return result
 
+    def invalidate(self, engine_id: str) -> None:
+        """Forget the cached result (the engine's credentials changed)."""
+        self._results.pop(engine_id, None)
+
     async def _probe(self, engine_id: str) -> EngineHealth:
         try:
             engine = self.registry.create(engine_id)

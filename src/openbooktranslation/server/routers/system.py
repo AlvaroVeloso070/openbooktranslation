@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from openbooktranslation import __version__
+from openbooktranslation.engines.models import ModelList, engine_models
 from openbooktranslation.pipeline.config import available_presets, load_preset, pipeline_json_schema
 from openbooktranslation.server.errors import ERROR_RESPONSES
 from openbooktranslation.server.schemas import EngineHealthOut, EngineOut, HealthOut, PresetOut
@@ -53,6 +54,16 @@ async def engine_health(engine_id: str, state: StateDep) -> EngineHealthOut:
         checked_at=result.checked_at,
         cached=result.cached,
     )
+
+
+@router.get("/engines/{engine_id}/models")
+async def list_engine_models(engine_id: str, state: StateDep) -> ModelList:
+    """The models an engine offers (suggestions: ``engine.model`` stays free text).
+
+    Static lists for the Claude, Codex and Gemini engines; the installed models for Ollama
+    (an empty list plus ``unavailable_reason`` when Ollama cannot be reached).
+    """
+    return await engine_models(state.registry.get(engine_id))
 
 
 @router.get("/presets")

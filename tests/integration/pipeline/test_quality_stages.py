@@ -348,7 +348,7 @@ async def test_only_blocks_with_findings_are_sent(md_project: Project) -> None:
     first = json_payload(engine, 0)["blocks"][0]
     assert first["source"] == "Beta paragraph."
     assert first["translation"] == "[pt] Beta paragraph."
-    assert first["findings"] == ["glossary: 'Beta' should be translated as 'Bê'"]
+    assert first["findings"] == ["\u201cBeta\u201d should be translated as \u201cBê\u201d."]
     assert "- Beta → Bê" in engine.json_calls[0][0]
     assert outcome.revised == [BETA, DELTA]
     assert outcome.sent == 2
@@ -357,6 +357,33 @@ async def test_only_blocks_with_findings_are_sent(md_project: Project) -> None:
     assert revisions[BETA][0].new_text == "[pt] Bê parágrafo."
     assert revisions[BETA][0].job_id == job
     assert (await md_project.repo.get_block(BETA)).translation == "[pt] Bê parágrafo."
+
+
+async def test_dismissed_findings_are_not_counted_nor_sent(md_project: Project) -> None:
+    job = await flagged_project(md_project)
+    assert await md_project.repo.dismiss_finding(DELTA, "glossary")
+
+    summary = await run_qa(md_project.repo, await review_context(md_project))
+    engine = scripted({"translations": [{"id": BETA, "text": "[pt] Bê parágrafo."}]})
+    outcome = ReviewOutcome()
+    await reviewer(md_project, engine, job).run(None, outcome)
+
+    assert (summary.findings, summary.flagged) == (1, 1)  # Delta's is dismissed
+    assert [b["id"] for b in json_payload(engine, 0)["blocks"]] == [BETA]
+    assert outcome.revised == [BETA]
+
+
+async def test_dismissed_findings_are_not_shown_to_the_reviewer(md_project: Project) -> None:
+    await flagged_project(md_project)
+    await md_project.repo.dismiss_finding(DELTA, "glossary")
+    set_stages(md_project, review={"llm_scope": "all"})
+    engine = scripted(*[{"translations": []}, {"translations": []}])
+
+    await reviewer(md_project, engine).run(None, ReviewOutcome())
+
+    blocks = {b["id"]: b for i in range(2) for b in json_payload(engine, i)["blocks"]}
+    assert blocks[DELTA]["findings"] == []
+    assert len(blocks[BETA]["findings"]) == 1
 
 
 async def test_all_done_blocks_are_sent_with_llm_scope_all(md_project: Project) -> None:

@@ -106,15 +106,46 @@ async def list_findings(
     severity: Severity | None = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 100,
+    include_dismissed: bool = False,
 ) -> FindingPage:
-    """QA findings in reading order, optionally for one document, check or severity."""
+    """QA findings in reading order, optionally for one document, check or severity.
+    Findings the user dismissed are left out (items and summary) unless
+    ``include_dismissed``."""
     items, total = await project.repo.findings(
-        document_idx=document, check=check, severity=severity, offset=offset, limit=limit
+        document_idx=document,
+        check=check,
+        severity=severity,
+        offset=offset,
+        limit=limit,
+        include_dismissed=include_dismissed,
     )
     return FindingPage(
         items=[FindingOut.of(item) for item in items],
         total=total,
         offset=offset,
         limit=limit,
-        summary=await project.repo.finding_summary(document),
+        summary=await project.repo.finding_summary(document, include_dismissed=include_dismissed),
     )
+
+
+DISMISSAL_PATH = "/projects/{slug}/blocks/{block_id}/dismissals/{check}"
+
+
+@router.put(DISMISSAL_PATH)
+async def dismiss_finding(project: ProjectDep, block_id: str, check: CheckName) -> BlockOut:
+    """Mark the block's ``check`` finding as fine. It stays dismissed while the translation
+    is unchanged (re-running QA keeps it); editing or retranslating the block makes it lapse.
+    Dismissed findings keep ``dismissed: true`` on the block and are left out of finding
+    counts and filters. 404 ``finding_not_found`` when the block has no such finding."""
+    if not await project.repo.dismiss_finding(block_id, check):
+        raise ApiError(
+            404, "finding_not_found", f"block {block_id} has no {check} finding to dismiss"
+        )
+    return await block_out(project, block_id)
+
+
+@router.delete(DISMISSAL_PATH)
+async def undismiss_finding(project: ProjectDep, block_id: str, check: CheckName) -> BlockOut:
+    """Undo a dismissal (nothing happens when there is none)."""
+    await project.repo.undismiss_finding(block_id, check)
+    return await block_out(project, block_id)
