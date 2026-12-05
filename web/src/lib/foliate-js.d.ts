@@ -30,3 +30,31 @@ declare module 'foliate-js/epub.js' {
 declare module 'foliate-js/paginator.js' {
   export {}
 }
+
+declare module 'foliate-js/progress.js' {
+  import type { FoliateSection, TocItem } from '@/lib/foliate'
+  export class TOCProgress {
+    init(options: {
+      toc: TocItem[]
+      ids: string[]
+      splitHref: (href: string) => unknown
+      getFragment: (doc: Document, id: string) => Element | null
+    }): Promise<void>
+    getProgress(index: number, range?: Range | null): TocItem | null | undefined
+  }
+  export class SectionProgress {
+    constructor(sections: FoliateSection[], sizePerLoc: number, sizePerTimeUnit: number)
+    sectionFractions: number[]
+    getProgress(
+      index: number,
+      fractionInSection: number,
+      pageFraction?: number,
+    ): {
+      fraction: number
+      section: { current: number; total: number }
+      location: { current: number; next: number; total: number }
+      time: { section: number; total: number }
+    }
+    getSection(fraction: number): [number, number]
+  }
+}

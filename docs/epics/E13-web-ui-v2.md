@@ -156,6 +156,8 @@ As a developer, I want one typed client and a reliable event stream.
   - "Run checks" (`POST .../qa`) with the summary.
 
 ### E13-7 Preview
+**Progress:** done (`src/features/preview/`, `src/lib/foliate.ts`, `src/lib/readerLocation.ts`, `src/stores/reader.ts`). The reader opens the latest export it can show, or the one named by `?export=<file name>` (see *Notes*). The Playwright spec (`e2e/preview.spec.ts`) is ported in E13-9.
+
 **Acceptance criteria**
 - **Reader:** foliate-js, with the original (`/source`) or the latest export.
 - **Layouts:** one page, two pages as an open book, and side by side, which is built from the blocks and loads chapter by chapter as it scrolls. The place in the book is kept when the layout changes.
@@ -188,14 +190,14 @@ As a developer, I want one typed client and a reliable event stream.
 
 - [ ] Vitest, pure logic moved from the MVP and the prototype with their tests:
   - [x] placeholders, chip editor, run countdown, format, languages, CSV;
-  - [x] ETA, progress; [ ] reader location;
+  - [x] ETA, progress; [x] reader location;
   - [x] review filter, diff (`diffWords` in `quality.ts`); no checks wording is left client-side.
 - [ ] Vitest component tests (Testing Library):
   - settings window: [x] theme switch persists; [x] API key save, remove and no-keychain states, with the key not kept after save; [x] panels persist via `PUT /api/settings`, with 422 field errors;
   - [x] library: cards, filter and sort, import sheet;
   - [x] translate screen: SSE-driven progress via a fake `EventSource`, pause waits for `job.paused`, rate-limit countdown and auto-resume (plus the book settings sheet and the glossary editor);
   - [x] review: edit and save with 422 problems, dismiss and undo, retranslate with a note, paging;
-  - preview: layout switch keeps the chapter;
+  - [x] preview: layout switch keeps the chapter (also: side-by-side chapter loading, text settings kept, plain-text exports);
   - [x] export: device fills `output.ereader`, cover upload, report, earlier exports.
 - [x] JobStream reconnects with `last_event_id` and stops on terminal events.
 - [x] Stale-schema test for `schema.d.ts`.
@@ -229,8 +231,8 @@ As a developer, I want one typed client and a reliable event stream.
   - `server/security.py`'s `inline_script_hashes` docstring still says SvelteKit boots from an inline script; the React build has one inline script too (the appearance boot script), so only the wording is stale.
   - The sidebar footer shows the default engine and the result of its last on-demand check (done in E13-2; with the fake-engine override it still shows the override and the version).
   - Library cards use `cover_url` and `chapters` from `ProjectSummaryOut` since E12 was merged (done).
-- **Repo follow-ups:** The main bundle is about 700 kB (gzip about 220 kB); split routes with `React.lazy` when the screens land, so foliate-js loads only with Preview.
-- **To reconcile in E13-7:** the prototype imports `foliate-js/view.js`, while ADR 0004/0009 keep the paginator-only import (`src/lib/foliate.ts`).
+- **Repo follow-ups:** The main bundle is about 700 kB (gzip about 220 kB); split routes with `React.lazy` when the screens land, so foliate-js loads only with Preview. (Preview is lazy since E13-7: main bundle 697.3 kB → 699.3 kB, gzip 224.2 → 225.2 kB, the lazy-loading glue; the Preview chunk is 52 kB, gzip 18 kB, plus foliate's `paginator` 21 kB, `epub` 26 kB, `zip` 36 kB and `progress` 2 kB chunks, loaded on first use. The other screens are still in the main bundle.)
+- **foliate-js `view.js` (decided in E13-7): not used.** `<foliate-view>` would give the page list, locations and time left, but `view.js` imports the PDF (with the PDF.js vendor files), MOBI, FB2, comic-book, fixed-layout, search and TTS modules dynamically, and Vite would ship them all. `src/lib/foliate.ts`'s `BookReader` does instead what the reader needs from it on top of the paginator, with foliate's own `progress.js` (pure code, `SectionProgress` and `TOCProgress`): fraction, locations, time left, the current TOC item and page-list page, `goToFraction`, links inside the book. Imported from foliate-js: `paginator.js`, `epub.js` (with `epubcfi.js`), `vendor/zip.js`, `progress.js`. Checked in the build output: no PDF.js, MOBI, FB2 or comic-book code.
 - **Review (E13-6):**
   - **Paging:** each chapter section loads its blocks in pages of 200 when its placeholder comes within 1200 px of the screen (`IntersectionObserver`; a *Show more* button for the keyboard, *Try again* after a failure). The placeholder keeps room for the paragraphs not loaded yet, so the scroll bar and the chapter rail work before everything loads. Rows use `content-visibility: auto`; the prototype's per-row `layout` animations are dropped, since they measure every row on each render.
   - **Filters ask the server:** *edited* and *failed* use `status`, *corrected* `revised=true`, *needs attention* merges `check=any` (dismissed findings left out) and `status=failed`. Filtered listings are small, so each chapter loads whole (pages of 500) as it comes into view; chapters that the book's counts rule out are not asked for. The same rules run in the browser, so a block a fix takes out of the filter stays until the selection moves (as in the prototype). *Failed* shows only when the book has failed blocks.
@@ -277,3 +279,12 @@ As a developer, I want one typed client and a reliable event stream.
   - No endpoint opens the data folder in the file manager.
   - Exports have no progress events; a large book's export shows one long "Writing" step.
 - **UI follow-up:** the import sheet (E13-4) still picks its own target language (browser) and preset (`fast`); it should start from `default_target_language` and `default_preset` when they are set.
+- **Preview (E13-7) notes:**
+  - **Query parameter:** `/books/:slug/preview?export=<file name>`, the URL-encoded `name` from `GET .../exports` (the Export screen's "Open in reader" link). An unknown name shows a toast and the latest export. Without the parameter the reader opens the newest export of the book's kind (EPUB for EPUB, PDF and Word books; text or Markdown for text books), else the newest it can show; Word exports cannot be shown. A menu in the toolbar switches between exports. With no export, "Build an export" (`POST .../exports` with the pipeline's format) is offered.
+  - **Keeping the place:** each view hands the next a place (the chapter file, which is both the EPUB section's path and the document's `href`, how far into it, and the fraction of the book as the fallback). Two pages and one page keep the same paginator, so its own anchor holds. The paginator reports a chapter's last page as 1 into it: side by side then opens on that chapter's last screen, not on the next chapter (the bug the prototype fixed).
+  - **Side by side** lists the documents with blocks, except the EPUB 2 NCX (the EPUB 3 nav shows as its "Contents" chapter). A chapter loads its blocks (pages of 500) when it comes within one screen of the view, or when the reader jumps to it (contents, progress bar, the place from another layout; the chapters it passes are not loaded). Until then it holds about its height; the view keeps its place by hand as chapters above it arrive (native scroll anchoring off). Fractions and chapter marks come from the documents' token counts.
+  - **Pages in the book's frames** use the theme's colour scheme (`color-scheme: dark|light`), otherwise Chromium paints an opaque white backdrop behind a frame whose scheme differs from the page's (dark theme on a light system). The typefaces (Literata, Inter) are loaded by absolute URL from the app's own font files: a relative URL means nothing in a `blob:` document, and inlining them as data would add 300 kB to the chunk.
+  - **Text settings** (size, typeface, line spacing, margins, one or two pages) live in `localStorage["obt.reader"]` (`src/stores/reader.ts`).
+  - `src/components/ui/slider.tsx` passes `aria-label` to the thumb (the element with `role="slider"`), so the reader's sliders have names.
+  - The side-by-side view uses Review's `src/features/review/RichText.tsx` (the same file as on the Review branch).
+  - **Follow-ups:** the side-by-side footer names a chapter by the document's (source) title, while the EPUB views use the export's (translated) TOC; the backend could expose the translated title. Percent read differs slightly between the EPUB views (foliate counts to the end of the page) and side by side (top of the view). A very long chapter (thousands of blocks) still renders all its blocks once loaded; `content-visibility` or paging within a chapter can come with Review's list work.
