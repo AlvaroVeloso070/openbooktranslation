@@ -368,6 +368,8 @@ describe('Preview', () => {
     await user.click(screen.getByRole('button', { name: 'Build an export' }))
     await waitFor(() => expect(fake.readers.at(-1)?.url).toBe(EPUB.url))
     expect(server.calls('POST /api/projects/three-fables/exports')).toHaveLength(1)
+    // An EPUB the reader can show, not the book's default output format.
+    expect(await server.calls('POST /api/projects/three-fables/exports')[0].json()).toEqual({ format: 'epub' })
     expect(router.state.location.search).toBe(`?export=${encodeURIComponent(EPUB.name)}`)
   })
 

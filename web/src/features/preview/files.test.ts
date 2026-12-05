@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ExportFileOut } from '@/lib/api/types'
-import { fileKind, latestExport, readableExports } from './files'
+import { fileKind, latestExport, previewFormat, readableExports } from './files'
 
 const file = (name: string): ExportFileOut => ({ name, size: 1000, modified_at: '2026-12-05T10:00:00Z', url: `/api/projects/b/exports/${name}` })
 
@@ -33,5 +33,16 @@ describe('files the reader can show', () => {
     // Else the newest it can show; a PDF alone gives nothing to open.
     expect(latestExport([pdf, txt], 'epub')).toBe(txt)
     expect(latestExport([pdf], 'epub')).toBeNull()
+  })
+})
+
+describe('the format the reader builds', () => {
+  it('is one the reader can show, never PDF or Word', () => {
+    expect(previewFormat(['epub', 'bilingual-epub', 'pdf'])).toBe('epub')
+    expect(previewFormat(['pdf', 'epub'])).toBe('epub')
+    expect(previewFormat(['docx', 'epub', 'pdf'])).toBe('epub')
+    expect(previewFormat(['md', 'pdf'])).toBe('md')
+    expect(previewFormat(['txt', 'pdf'])).toBe('txt')
+    expect(previewFormat(['pdf'])).toBeNull()
   })
 })
