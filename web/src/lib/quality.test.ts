@@ -1,34 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHECKS, diffWords, qualityOptions, qualityQuery, stageText, type DiffPart } from './quality'
-
-const summary = {
-  total: 4,
-  blocks: 3,
-  by_check: { glossary: 2, artifacts: 1, length_ratio: 1 },
-  by_severity: { warning: 3, error: 1 },
-}
-
-describe('the quality filter', () => {
-  it('lists every check with the chapter counts', () => {
-    const options = qualityOptions(summary)
-    expect(options.map((o) => o.value)).toEqual(['', 'any', ...CHECKS, 'revised'])
-    expect(options.find((o) => o.value === 'any')?.label).toBe('With QA findings (3)')
-    expect(options.find((o) => o.value === 'glossary')?.label).toBe('Glossary (2)')
-    expect(options.find((o) => o.value === 'untranslated')?.label).toBe('Untranslated (0)')
-    expect(options.at(-1)?.label).toBe('Corrected by the review')
-  })
-
-  it('shows no counts before they are loaded', () => {
-    expect(qualityOptions(null).find((o) => o.value === 'glossary')?.label).toBe('Glossary')
-  })
-
-  it('maps to the block listing query', () => {
-    expect(qualityQuery('')).toEqual({})
-    expect(qualityQuery('any')).toEqual({ check: 'any' })
-    expect(qualityQuery('glossary')).toEqual({ check: 'glossary' })
-    expect(qualityQuery('revised')).toEqual({ revised: true })
-  })
-})
+import { diffWords, stageText, type DiffPart } from './quality'
 
 describe('stage lines on the Run screen', () => {
   it('describe the analysis', () => {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { JobOut } from '@/lib/api/types'
-import { bookStatus, emptyCounts, percent, percentLabel } from './progress'
+import type { JobOut, StatusCounts } from '@/lib/api/types'
+import { bookStatus, percent, percentLabel } from './progress'
+
+const emptyCounts = (total = 0): StatusCounts => ({ pending: total, in_progress: 0, done: 0, failed: 0, edited: 0, total })
 
 const job = (status: JobOut['status']): JobOut => ({
   id: 1,

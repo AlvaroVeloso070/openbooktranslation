@@ -31,7 +31,3 @@ export const STATUS_LABEL: Record<BookStatus, string> = {
   done: 'Translated',
   attention: 'Needs attention',
 }
-
-export function emptyCounts(total = 0): StatusCounts {
-  return { pending: total, in_progress: 0, done: 0, failed: 0, edited: 0, total }
-}

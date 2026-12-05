@@ -109,13 +109,6 @@ export const LANGUAGE_OPTIONS: LanguageOption[] = COMMON_LANGUAGE_TAGS.map((tag)
   name: languageName(tag),
 })).sort((a, b) => a.name.localeCompare(b.name))
 
-/** Options whose tag or name contains `query` (case-insensitive). */
-export function searchLanguages(query: string): LanguageOption[] {
-  const q = query.trim().toLowerCase()
-  if (!q) return LANGUAGE_OPTIONS
-  return LANGUAGE_OPTIONS.filter((o) => o.tag.toLowerCase().includes(q) || o.name.toLowerCase().includes(q))
-}
-
 /** A sensible default target language: the browser's, unless it is the book's. */
 export function defaultTargetLanguage(): string {
   const preferred = typeof navigator === 'undefined' ? 'en' : navigator.language || 'en'

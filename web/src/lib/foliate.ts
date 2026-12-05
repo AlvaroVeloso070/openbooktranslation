@@ -88,22 +88,6 @@ export async function createPaginator(): Promise<Paginator> {
   return document.createElement('foliate-paginator') as Paginator
 }
 
-/** The book's table of contents, flattened, with the section index each entry opens. */
-export function flattenToc(book: FoliateBook): { label: string; index: number; href: string; depth: number }[] {
-  const result: { label: string; index: number; href: string; depth: number }[] = []
-  const walk = (items: TocItem[] | null | undefined, depth: number) => {
-    for (const item of items ?? []) {
-      const resolved = item.href ? book.resolveHref(item.href) : null
-      if (resolved && resolved.index >= 0) {
-        result.push({ label: item.label.trim(), index: resolved.index, href: item.href, depth })
-      }
-      walk(item.subitems, depth + 1)
-    }
-  }
-  walk(book.toc, 0)
-  return result
-}
-
 /** Index of the first section in reading order (`linear` is not `no`). */
 export function firstLinearSection(book: FoliateBook): number {
   const index = book.sections.findIndex((section) => section.linear !== 'no')

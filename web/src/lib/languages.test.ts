@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defaultTargetLanguage, isLanguageTag, LANGUAGE_OPTIONS, languageName, searchLanguages } from './languages'
+import { defaultTargetLanguage, isLanguageTag, LANGUAGE_OPTIONS, languageName } from './languages'
 
 describe('languages', () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -17,12 +17,9 @@ describe('languages', () => {
     expect(languageName('not a tag!')).toBe('not a tag!')
   })
 
-  it('offers sorted options and searches tags and names', () => {
+  it('offers sorted options', () => {
     const names = LANGUAGE_OPTIONS.map((o) => o.name)
     expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
-    expect(searchLanguages('')).toBe(LANGUAGE_OPTIONS)
-    expect(searchLanguages('germ').map((o) => o.tag)).toContain('de')
-    expect(searchLanguages('PT-br').map((o) => o.tag)).toEqual(['pt-BR'])
   })
 
   it('defaults the target to the browser language', () => {

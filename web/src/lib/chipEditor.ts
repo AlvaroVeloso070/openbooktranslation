@@ -7,7 +7,7 @@
  * yields whole placeholders. A chip is either there or gone, never half-deleted.
  */
 import type { InlineSpan } from '@/lib/api/types'
-import { chipLabel, escape, nestsProperly, serialize, tokenize, type Token, type TokenKind } from '@/lib/placeholders'
+import { chipLabel, nestsProperly, serialize, tokenize, type Token, type TokenKind } from '@/lib/placeholders'
 
 export type ChipKind = Exclude<TokenKind, 'text'>
 
@@ -167,11 +167,6 @@ export function insertText(el: HTMLElement, range: Range, text: string, spans: r
     range.collapse(true)
   }
   return nodes
-}
-
-/** Plain text a clipboard holds when the copy did not come from a chip editor. */
-export function plainToEncoded(text: string): string {
-  return escape(text)
 }
 
 export type MoveResult = 'moved' | 'rejected' | 'noop'

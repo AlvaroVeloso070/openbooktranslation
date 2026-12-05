@@ -1,8 +1,8 @@
 /**
- * Quality stages in the UI (E07): labels of the QA checks, the Review screen's quality filter
- * and the word diff of a review correction.
+ * Quality stages in the UI (E07): labels of the QA checks, the lines about a run's quality
+ * stages and the word diff of a review correction.
  */
-import type { CheckFilter, CheckName, FindingSummary, Severity } from '@/lib/api/types'
+import type { CheckName } from '@/lib/api/types'
 
 export const CHECK_LABELS: Record<CheckName, string> = {
   placeholders: 'Formatting',
@@ -10,44 +10,6 @@ export const CHECK_LABELS: Record<CheckName, string> = {
   untranslated: 'Untranslated',
   glossary: 'Glossary',
   artifacts: 'Stray markup',
-}
-
-export const CHECKS = Object.keys(CHECK_LABELS) as CheckName[]
-
-export const SEVERITY_TONE: Record<Severity, 'neutral' | 'warn' | 'danger'> = {
-  info: 'neutral',
-  warning: 'warn',
-  error: 'danger',
-}
-
-/** The Review screen's quality filter: everything, one check (or any finding), or revised. */
-export type QualityFilter = '' | CheckFilter | 'revised'
-
-export interface QualityOption {
-  value: QualityFilter
-  label: string
-}
-
-/** The options of the quality filter, with the chapter's finding counts. */
-export function qualityOptions(summary: FindingSummary | null): QualityOption[] {
-  const byCheck = summary?.by_check ?? {}
-  const count = (n: number | undefined) => (summary ? ` (${n ?? 0})` : '')
-  return [
-    { value: '', label: 'All blocks' },
-    { value: 'any', label: `With QA findings${count(summary?.blocks)}` },
-    ...CHECKS.map((check) => ({
-      value: check as QualityFilter,
-      label: `${CHECK_LABELS[check]}${count(byCheck[check])}`,
-    })),
-    { value: 'revised', label: 'Corrected by the review' },
-  ]
-}
-
-/** The block listing's query parameters for a quality filter. */
-export function qualityQuery(filter: QualityFilter): { check?: CheckFilter; revised?: boolean } {
-  if (filter === '') return {}
-  if (filter === 'revised') return { revised: true }
-  return { check: filter }
 }
 
 const num = (value: unknown): number => (typeof value === 'number' ? value : 0)

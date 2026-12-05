@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   blockDocument,
-  blockNumber,
   formatBytes,
   formatCompact,
   formatCountdown,
@@ -13,20 +12,10 @@ import {
   hue,
   langCode,
   langName,
-  languagePair,
-  statusText,
-  statusTone,
   validOutputFormats,
 } from './format'
 
 describe('format', () => {
-  it('names statuses and their tone', () => {
-    expect(statusText('done')).toBe('Translated')
-    expect(statusTone('failed')).toBe('danger')
-    expect(statusText('mystery')).toBe('mystery')
-    expect(statusTone('mystery')).toBe('neutral')
-  })
-
   it('names formats and knows which outputs a source allows', () => {
     expect(formatLabel('bilingual-epub')).toBe('Bilingual EPUB')
     expect(formatLabel('epub')).toBe('EPUB')
@@ -64,12 +53,10 @@ describe('format', () => {
     expect(langCode(null)).toBe('Auto')
     expect(langName('auto')).toBe('Detected language')
     expect(langName('de')).toBe('German')
-    expect(languagePair(null, 'pt-BR')).toBe('Detected language → Brazilian Portuguese')
   })
 
   it('reads block ids and hashes text to a hue', () => {
     expect(blockDocument('0003-00012')).toBe(3)
-    expect(blockNumber('0003-00012')).toBe(12)
     expect(hue('Three Fables')).toBe(hue('Three Fables'))
     expect(hue('Three Fables')).toBeGreaterThanOrEqual(0)
     expect(hue('Three Fables')).toBeLessThan(360)

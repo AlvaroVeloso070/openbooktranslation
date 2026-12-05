@@ -4,31 +4,6 @@ import { languageName } from './languages'
 
 export { formatCountdown } from './run'
 
-type Tone = 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' | 'edited'
-
-const STATUS: Record<string, [string, Tone]> = {
-  // blocks
-  pending: ['Pending', 'neutral'],
-  in_progress: ['In progress', 'accent'],
-  done: ['Translated', 'ok'],
-  failed: ['Failed', 'danger'],
-  edited: ['Edited', 'edited'],
-  // jobs
-  running: ['Running', 'accent'],
-  paused: ['Paused', 'warn'],
-  completed: ['Completed', 'ok'],
-  cancelled: ['Cancelled', 'neutral'],
-  interrupted: ['Interrupted', 'warn'],
-}
-
-export function statusText(status: string): string {
-  return STATUS[status]?.[0] ?? status
-}
-
-export function statusTone(status: string): Tone {
-  return STATUS[status]?.[1] ?? 'neutral'
-}
-
 export const BOOK_FORMAT_LABEL: Record<BookFormat, string> = {
   epub: 'EPUB',
   pdf: 'PDF',
@@ -118,11 +93,6 @@ export function formatRelative(iso: string, now = Date.now()): string {
   return formatDate(iso)
 }
 
-/** "English → Portuguese (Brazil)"; "Detected language → …" for an unknown source. */
-export function languagePair(source: string | null | undefined, target: string): string {
-  return `${langName(source ?? null)} → ${languageName(target)}`
-}
-
 /** Short code for cards: "en", "pt-BR" → "EN", "PT-BR"; "Auto" for an unknown source. */
 export function langCode(tag: string | null): string {
   if (!tag || tag === 'auto') return 'Auto'
@@ -144,8 +114,4 @@ export function hue(text: string): number {
 /** Document index of a block id (`0003-00012` → 3). */
 export function blockDocument(blockId: string): number {
   return Number.parseInt(blockId.split('-')[0] ?? '', 10)
-}
-
-export function blockNumber(blockId: string): number {
-  return Number.parseInt(blockId.split('-')[1] ?? '', 10)
 }
