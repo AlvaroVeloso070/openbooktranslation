@@ -95,6 +95,40 @@ def test_a_successful_upgrade_relaunches_with_after_update(tmp_path: Path) -> No
     assert "update: done (0.1.0 -> 0.2.0)" in log
 
 
+@pytest.mark.parametrize("suffix", ["", ".exe"])
+def test_the_version_comes_from_obt_beside_the_windowless_launcher(
+    tmp_path: Path, suffix: str
+) -> None:
+    """On Windows the app starts again as ``obt-app.exe``, a GUI program that prints nothing:
+    ``--version`` goes to ``obt.exe`` beside it (the v0.1.0 release run reported "unknown")."""
+    gui = tmp_path / f"obt-app{suffix}"
+    console = tmp_path / f"obt{suffix}"
+    gui.touch()
+    console.touch()
+    runner = FakeRunner((0, "Updated\n"), (0, "obt 0.2.0\n"))
+    spawned: list[list[str]] = []
+    args = parse_args([*args_for(tmp_path)[:-2], str(gui)])
+
+    update_helper.upgrade(
+        args, runner=runner, spawn=lambda c: spawned.append(list(c)), wait=lambda _p: True
+    )
+
+    assert runner.calls[1] == [str(console), "--version"]
+    assert spawned == [[str(gui), "--after-update"]]
+    assert result(tmp_path)["to"] == "0.2.0"
+
+
+def test_a_windowless_launcher_alone_is_asked_itself(tmp_path: Path) -> None:
+    gui = tmp_path / "obt-app"
+    gui.touch()
+    runner = FakeRunner((0, "Updated\n"), (0, "obt 0.2.0\n"))
+    args = parse_args([*args_for(tmp_path)[:-2], str(gui)])
+
+    update_helper.upgrade(args, runner=runner, spawn=lambda _c: None, wait=lambda _p: True)
+
+    assert runner.calls[1] == [str(gui), "--version"]
+
+
 def test_a_failed_upgrade_starts_the_old_version_and_logs_why(tmp_path: Path) -> None:
     runner = FakeRunner((2, "Resolving...\nerror: Failed to fetch: network unreachable\n"))
     spawned: list[list[str]] = []

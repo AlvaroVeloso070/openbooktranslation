@@ -185,11 +185,22 @@ def write_result(path: Path | None, result: dict[str, Any]) -> None:
         pass
 
 
+def _version_program(program: str) -> str:
+    """The program to ask for the version: for the windowless ``obt-app``, the console script
+    ``obt`` beside it, because a GUI program prints nothing on Windows."""
+    path = Path(program)
+    if path.stem.lower() == "obt-app":
+        console = path.with_name("obt" + path.suffix)
+        if console.is_file():
+            return str(console)
+    return program
+
+
 def _installed_version(launcher: Sequence[str], runner: Runner) -> str | None:
     """The version the launcher reports now (``obt --version`` prints ``obt X``)."""
     if not launcher:
         return None
-    code, output = runner([launcher[0], "--version"], 60.0)
+    code, output = runner([_version_program(launcher[0]), "--version"], 60.0)
     words = output.split()
     if code != 0 or len(words) < 2 or words[0] != "obt":
         return None
