@@ -20,6 +20,7 @@ from openbooktranslation.pipeline.config import PipelineConfig, save_config
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.jobs import JobAlreadyRunning
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult, run_analysis
+from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.review import (
     LLMReviewer,
     ReviewOutcome,
@@ -94,6 +95,12 @@ ANALYSIS = {
     ],
     "style_notes": "  Dry, formal narrator.  ",
 }
+TITLE = {"title": "Um e Dois", "authors": []}
+"""The title suggestion (E16) a job asks for after the analysis."""
+
+
+def analysis_answers(system: str, user: str, schema: type[BaseModel]) -> Any:
+    return TITLE if schema is BookMetadataResult else ANALYSIS
 
 
 # ---------------------------------------------------------------- analyze
@@ -198,7 +205,7 @@ async def test_a_job_analyzes_first_once_and_uses_the_style_notes(
     md_project: Project, make_manager: ManagerFactory
 ) -> None:
     set_stages(md_project, analyze={"enabled": True})
-    engine = JsonEngine(lambda system, user, schema: ANALYSIS)
+    engine = JsonEngine(analysis_answers)
     manager = make_manager(engine)
 
     with manager.bus.subscribe() as sub:
@@ -210,10 +217,15 @@ async def test_a_job_analyzes_first_once_and_uses_the_style_notes(
 
     assert record.status is JobStatus.COMPLETED
     stages = [(e.type, e.data.get("stage")) for e in events if e.type.startswith("stage.")]
-    assert stages == [("stage.started", "analyze"), ("stage.completed", "analyze")]
+    assert stages == [
+        ("stage.started", "analyze"),
+        ("stage.completed", "analyze"),
+        ("stage.started", "metadata"),
+        ("stage.completed", "metadata"),
+    ]
     completed = next(e for e in events if e.type == "stage.completed")
     assert (completed.data["added"], completed.data["proposed"]) == (3, 3)
-    assert [schema for _, _, schema in engine.json_log] == [AnalysisResult]
+    assert [schema for _, _, schema in engine.json_log] == [AnalysisResult, BookMetadataResult]
     # The translate requests carry the new style notes and the analysis' glossary.
     assert all("Dry, formal narrator." in req.system for req in engine.log)
     assert any("- Beta → Bê (a person)" in req.system for req in engine.log)
@@ -221,7 +233,7 @@ async def test_a_job_analyzes_first_once_and_uses_the_style_notes(
     await md_project.repo.requeue([BETA])
     await manager.start(md_project)
     await manager.wait(md_project)
-    assert len(engine.json_log) == 1  # analyzed already: not run again
+    assert len(engine.json_log) == 2  # analyzed and titled already: neither runs again
 
 
 async def test_a_failed_analysis_does_not_stop_the_job(
@@ -251,7 +263,11 @@ async def test_a_rate_limited_analysis_pauses_the_job(
 ) -> None:
     set_stages(md_project, analyze={"enabled": True})
     answers: list[Any] = [RateLimited("slow down", retry_after=30), ANALYSIS]
-    engine = JsonEngine(lambda *a: answers.pop(0))
+
+    def respond(system: str, user: str, schema: type[BaseModel]) -> Any:
+        return TITLE if schema is BookMetadataResult else answers.pop(0)
+
+    engine = JsonEngine(respond)
     manager = make_manager(engine)
 
     await manager.start(md_project)
@@ -264,7 +280,11 @@ async def test_a_rate_limited_analysis_pauses_the_job(
     done = await manager.wait(md_project)
     assert done is not None
     assert done.status is JobStatus.COMPLETED
-    assert len(engine.json_log) == 2
+    assert [schema for _, _, schema in engine.json_log] == [
+        AnalysisResult,
+        AnalysisResult,
+        BookMetadataResult,
+    ]
     assert md_project.load_pipeline().stages.analyze.style_notes == "Dry, formal narrator."
 
 
@@ -535,6 +555,8 @@ async def test_review_pass_rechecks_revised_blocks(md_project: Project) -> None:
 def review_answers(system: str, user: str, schema: type[BaseModel]) -> Any:
     if schema is AnalysisResult:
         return ANALYSIS
+    if schema is BookMetadataResult:
+        return {}  # no title suggestion
     assert schema is ReviewResult
     blocks = json.loads(user)["blocks"]
     return {"translations": [{"id": b["id"], "text": b["translation"] + " (rev)"} for b in blocks]}
@@ -557,12 +579,23 @@ async def test_a_job_runs_qa_and_the_llm_pass_after_translating(
 
     assert record.status is JobStatus.COMPLETED
     types = [e.type for e in events]
-    assert types.index("stage.started") > types.index("job.progress")
+    stages = [(e.type, e.data["stage"]) for e in events if e.type.startswith("stage.")]
+    assert stages == [
+        ("stage.started", "metadata"),
+        ("stage.completed", "metadata"),
+        ("stage.started", "review"),
+        ("stage.completed", "review"),
+    ]
+    review_start = next(
+        i for i, e in enumerate(events) if e.type == "stage.started" and e.data["stage"] == "review"
+    )
+    assert review_start > types.index("job.progress")
     assert types[-1] == "job.completed"
     revised = [e for e in events if e.type == "chunk.revised"]
     assert sorted(i for e in revised for i in e.data["block_ids"]) == [BETA, DELTA]
-    completed = next(e for e in events if e.type == "stage.completed")
-    assert completed.data["stage"] == "review"
+    completed = next(
+        e for e in events if e.type == "stage.completed" and e.data["stage"] == "review"
+    )
     assert completed.data["llm_pass"] is True
     assert (completed.data["checked"], completed.data["revised"]) == (7, 2)
     assert completed.data["findings"] == 2  # the revisions did not fix the glossary terms
@@ -582,7 +615,8 @@ async def test_review_without_the_llm_pass_only_checks(
     await manager.start(md_project)
     await manager.wait(md_project)
 
-    assert engine.json_log == []
+    # Only the title suggestion asks for JSON: no review requests.
+    assert [schema for _, _, schema in engine.json_log] == [BookMetadataResult]
     assert (await md_project.repo.finding_summary()).by_check == {"glossary": 2}
 
 
@@ -608,7 +642,7 @@ async def test_a_rate_limit_in_the_review_pauses_and_resume_skips_revised_blocks
     def answers(system: str, user: str, schema: type[BaseModel]) -> Any:
         nonlocal calls
         calls += 1
-        if calls == 2:
+        if calls == 3:  # 1: the title suggestion, 2: Beta's review, 3: Delta's review
             return RateLimited("limit", retry_after=10)
         return review_answers(system, user, schema)
 
@@ -628,7 +662,19 @@ async def test_a_rate_limit_in_the_review_pauses_and_resume_skips_revised_blocks
     assert done is not None
 
     assert done.status is JobStatus.COMPLETED
-    sent = [[b["id"] for b in payload["blocks"]] for _, payload, _ in engine.json_log]
+    # No title was suggested, so the resumed job asks again.
+    assert [schema for _, _, schema in engine.json_log] == [
+        BookMetadataResult,
+        ReviewResult,
+        ReviewResult,
+        BookMetadataResult,
+        ReviewResult,
+    ]
+    sent = [
+        [b["id"] for b in payload["blocks"]]
+        for _, payload, schema in engine.json_log
+        if schema is ReviewResult
+    ]
     assert sent == [[BETA], [DELTA], [DELTA]]  # Beta was not sent again
 
 

@@ -1,6 +1,7 @@
 """Prompt templates (Jinja2) and the pure functions that render them.
 
-The templates live next to this module (``translate.j2``, ``analyze.j2``, ``review.j2``) so
+The templates live next to this module (``translate.j2``, ``analyze.j2``, ``review.j2``,
+``metadata.j2``) so
 they can be improved without code changes. Rendering is pure: the same inputs always give the
 same prompt.
 
@@ -28,6 +29,7 @@ MAX_SYSTEM_PROMPT_BYTES = 64 * 1024
 TRANSLATE_TEMPLATE = "translate.j2"
 ANALYZE_TEMPLATE = "analyze.j2"
 REVIEW_TEMPLATE = "review.j2"
+METADATA_TEMPLATE = "metadata.j2"
 
 
 class PromptTooLargeError(ValueError):
@@ -169,3 +171,26 @@ def render_analyze_system(
             f"the system prompt is larger than {MAX_SYSTEM_PROMPT_BYTES} bytes"
         )
     return text
+
+
+def render_metadata_system(
+    *,
+    source_language: str,
+    target_language: str,
+    style_prompt: str = "",
+    glossary: Sequence[GlossaryEntry] = (),
+) -> str:
+    """The system prompt of the title and authors suggestion (E16; the title and authors go in
+    the user message). ``glossary`` should already be filtered to the title and authors
+    (:func:`filter_glossary`); entries that do not fit are dropped from the end."""
+    template = _environment().get_template(METADATA_TEMPLATE)
+
+    def render(entries: Sequence[GlossaryEntry]) -> str:
+        return template.render(
+            source_language=_source(source_language),
+            target_language=target_language,
+            style_prompt=style_prompt.strip(),
+            glossary=entries,
+        )
+
+    return _render_with_glossary(render, glossary)
