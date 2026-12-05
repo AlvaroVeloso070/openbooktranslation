@@ -27,9 +27,9 @@
 ```
 tests/
   conftest.py                 # tmp data dir, network guard, factories
-  helpers/                    # books.py (build_epub), engines.py (HookEngine, JsonEngine), docx.py,
-                              # pdf.py, fake_docling.py, epubcheck.py, stub_cli.py, cli_events.py,
-                              # ollama_mock.py
+  helpers/                    # books.py (build_epub, fables_with_cover), engines.py (HookEngine,
+                              # JsonEngine), docx.py, pdf.py, fake_docling.py, epubcheck.py,
+                              # stub_cli.py, cli_events.py, ollama_mock.py, keychain.py (MemoryKeyring)
   fixtures/
     books/
       minimal-epub3/          # unpacked sources; zipped by a fixture at test time
@@ -50,6 +50,7 @@ web/e2e/*.spec.ts             # Playwright
 - **Pipeline tests** (`tests/integration/pipeline/`) drive the real `JobManager`, repository and formats with fake engines. `tests/helpers/engines.py` (`HookEngine`) is a `FakeEngine` in `prefix` mode that logs every request (including those that raised) and runs an async hook before answering: the hook raises `RateLimited`/`AuthRequired`/other errors on a given call, holds a call in flight on an `asyncio.Event` (crash and concurrency tests) or acts on the manager (pause, cancel). Assertions about "never resent" use that call log. `FakeEngine("scripted")` covers retry sequences. Timing goes through the manager's injectable `clock` and `sleep` (auto-resume is tested with a sleep that records the delay and returns at once).
 - **Quality stages** (E07): each QA check has its own module in `tests/unit/qa/` (positive and negative cases; the length bounds per language pair; detection skipped on short text). `test_untranslated_check.py` uses the real lingua detector for a few sentences and a stub detector for the rules around it (clear the `_detector` cache when patching). The analyze stage and the LLM review run with `FakeEngine("scripted")` (a `scripted(*items)` helper in `tests/integration/pipeline/test_quality_stages.py` casts dict payloads) or `JsonEngine` (`tests/helpers/engines.py`: a `HookEngine` whose `complete_json` answers through a `respond(system, user, schema)` callable and logs every call). Migration `0003` is tested on a database built at schema v1 (`tests/unit/storage/test_db.py`). The bilingual writer has structure tests and `epubcheck` tests over every fixture tree and both heading modes.
 - **E-reader pass** (E11): `tests/unit/formats/epub/test_cover.py` builds images with Pillow (CMYK, progressive, EXIF orientation, alpha, oversized, WebP, GIF) and checks when covers are re-encoded. `tests/integration/formats/test_epub_ereader.py` derives variants from the fixture trees with `build_epub(..., overrides)` (raster covers, cover pages, long chapters, EPUB 2 quirks) and checks page breaks, the page list and NCX `pageList`, cover detection, navigation, metadata, idempotency (optimize twice, same bytes) and that optimized books read back with the same blocks; its `epubcheck` cases allow only `PKG-010` (the space in a `minimal-epub3` file name) through `assert_valid_epub(path, allowed=...)`.
+- **API v2 (E12):** the book's own cover is cached per project (`tests/unit/storage/test_bookinfo.py` counts `inspect_epub` calls through a monkeypatch, damages the cache in each possible way and changes the source's mtime with `os.utime`); `fables_with_cover()` gives `public-domain-short` a raster cover (its own cover is SVG, which is never shown). Dismissals are tested in the repository (`test_dismissals.py`, including a translation changed behind the repository's back) and through the API; migration `0004` on a database built at schema v3 with an old finding. Settings tests write `settings.yaml` in the tmp data dir and never touch the user's.
 - **Crash recovery** is simulated by cancelling the job task mid-call (nothing is cleaned up, as in a real crash) and starting a fresh `JobManager` on the same project.
 - **Prompt snapshots** live in `tests/unit/pipeline/snapshots/`. After an intentional template change, regenerate them with `OBT_UPDATE_SNAPSHOTS=1 uv run pytest tests/unit/pipeline/test_prompts.py` and review the diff.
 - **CLI tests** use Typer's `CliRunner` with `--data-dir <tmp>`. `translate` runs the real fake engine (`--engine fake`), or a `HookEngine` by monkeypatching `cli.JobManager`. `doctor` tests replace `cli.create_engine`, so no real engine is ever probed.
@@ -83,6 +84,7 @@ How the markers are enforced (`tests/conftest.py`):
 - `pdf` tests are skipped unless `OBT_PDF_TESTS=1` and docling is installed. When enabled, they may open sockets (the model download from Hugging Face) and ignore `DeprecationWarning`s, which docling raises from its own code.
 - A marker-selected run (`-m ...`) drops the coverage gate, since it only exercises a slice of the code, and an opt-in marker suite with no tests yet exits 0.
 - Every test starts with the `OBT_*` environment variables cleared, and logging handlers installed by `configure_logging` are removed afterwards.
+- **No test reaches the real OS keychain** (E12, ADR 0010). A session-scoped autouse fixture installs an in-memory backend (`MemoryKeyring`, `tests/helpers/keychain.py`) with `keyring.set_keyring` and makes `keyring.core.init_backend` and `keyring.backend.get_all_keyring` raise, so loading a real backend fails the test; `PYTHON_KEYRING_BACKEND` is set to keyring's `null` backend for subprocesses (`obt serve`, packaging smoke tests). The `memory_keyring` autouse fixture gives every test a fresh, empty `MemoryKeyring`, accepted as a secure backend; set `fail_with` to simulate a locked keychain, `keyring.set_keyring(null.Keyring())` for "no keychain", and `backend_class("keyrings.alt.file")` or `FakeChainer([...])` for look-alike insecure backends and chainers. Tests that depend on where the key comes from delete `ANTHROPIC_API_KEY` themselves (live tests still see it). The "no leak" tests save a key through the API and the CLI, make failing requests that carry it, then search `caplog` records (DEBUG and up), every response body and every file of the data dir (`settings.yaml`, `project.sqlite`, `logs/obt.log`).
 - Hypothesis profiles: `dev` (default) and `ci` (`derandomize=True`), selected with `HYPOTHESIS_PROFILE`. CI sets `HYPOTHESIS_PROFILE=ci`.
 
 ## The engine contract suite
@@ -101,7 +103,7 @@ Every engine must pass these checks:
 - vendor errors map to `RateLimited` (with `retry_after` when the vendor provides one), `AuthRequired`, `EngineUnavailable` and `InvalidOutput`
 - malformed JSON, missing ids or broken placeholders raise `InvalidOutput`, never a partial result
 - `health()` returns the right state for: not installed (skipped for `anthropic-api`, which has nothing to install separately), not logged in, ok
-- no credential files are read; an autouse fixture (`tests/credential_guard.py`, also active in `tests/unit/engines/`) patches `open`, `io.open`, `os.open` and `Path.open` and fails before any path under `~/.claude`, `~/.codex` or `~/.gemini` is opened
+- no credential files are read; an autouse fixture (`tests/credential_guard.py`, also active in `tests/unit/engines/`) patches `open`, `io.open`, `os.open` and `Path.open` and fails before any path under `~/.claude`, `~/.codex` or `~/.gemini` is opened (the keychain itself is the in-memory one, see *Markers* above)
 - cancellation (`asyncio.CancelledError`) propagates and leaves no orphan subprocess
 
 New engines (E09) are only accepted once they pass this suite.

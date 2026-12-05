@@ -18,7 +18,7 @@ The implementation is split into epics. Each one is sized for one or a few focus
 | [E09](E09-more-engines.md) | More engines: Codex CLI, Gemini CLI, Ollama | E03 | | Done |
 | [E10](E10-packaging-and-release.md) | Packaging, release, user guide | E06 | ✅ (last) | Done |
 | [E11](E11-ereader-optimized-export.md) | E-reader optimized EPUB export (Kindle, Kobo) | E04, E06, E08 | | Done |
-| [E12](E12-api-for-ui-v2.md) | API for the v2 web UI: models, settings, API key in the keychain, covers, dismissals | E05, E07, E09, E11 | | In progress |
+| [E12](E12-api-for-ui-v2.md) | API for the v2 web UI: models, settings, API key in the keychain, covers, dismissals | E05, E07, E09, E11 | | Done |
 | [E13](E13-web-ui-v2.md) | Web UI v2 (React + shadcn/ui), replacing SvelteKit | E06, E07, E11, E12 | | In progress |
 
 Status values: `Not started`, `In progress`, `Done`. Update this table when an epic changes status.

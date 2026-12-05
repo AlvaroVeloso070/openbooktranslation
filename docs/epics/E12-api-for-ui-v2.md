@@ -1,6 +1,6 @@
 # E12 — API for the v2 web UI (models, settings, API key, covers, review)
 
-**Status:** In progress · **Depends on:** E05, E07, E09, E11 · **MVP:** no
+**Status:** Done · **Depends on:** E05, E07, E09, E11 · **MVP:** no
 
 ## Goal
 
@@ -130,47 +130,47 @@ As a reviewer, I want to tell the engine what was wrong when I retranslate one p
 
 ## Required tests
 
-- [ ] Models: static lists per engine with exactly one default; Ollama through a mocked transport (installed models, and the server down → empty list plus reason); unknown engine → 404.
-- [ ] Settings:
+- [x] Models: static lists per engine with exactly one default; Ollama through a mocked transport (installed models, and the server down → empty list plus reason); unknown engine → 404.
+- [x] Settings:
   - GET reports values and their sources;
   - PUT writes `settings.yaml` atomically and round-trips;
   - invalid input → 422;
   - unknown keys are dropped;
   - `pipeline_defaults` is validated and applied to new projects (CLI and API) and leaves existing ones alone;
   - no credential-like field can be written.
-- [ ] Credentials, with an in-memory keyring backend installed by an **autouse fixture for the whole test run** (no test may reach the real keychain):
+- [x] Credentials, with an in-memory keyring backend installed by an **autouse fixture for the whole test run** (no test may reach the real keychain):
   - save, load, delete and status;
   - an insecure backend (plaintext or fail) is refused;
   - a chainer is accepted only with a secure backend;
   - last4;
   - the environment variable takes precedence and is never read for its value.
-- [ ] Engine: the client is built with no arguments when the env var is set, with `api_key=` from the keychain otherwise, and with no arguments with neither. Saving or deleting a key drops the cached client and the health result.
-- [ ] API key routes:
+- [x] Engine: the client is built with no arguments when the env var is set, with `api_key=` from the keychain otherwise, and with no arguments with neither. Saving or deleting a key drops the cached client and the health result.
+- [x] API key routes:
   - 204 on PUT and DELETE;
   - 409 without a keychain;
   - 422 without echoing the value;
   - 404 for other engines;
   - cross-origin PUT → 403.
-- [ ] **No leak:** after saving a key through the API and the CLI, and after a failed request, the key does not appear in `caplog` records (all levels), any response body, `settings.yaml`, the project database or the log files.
-- [ ] CLI: `obt engines key set` (prompt and `--stdin`), `remove`, `status`, and `obt doctor`'s credential line.
-- [ ] Covers:
+- [x] **No leak:** after saving a key through the API and the CLI, and after a failed request, the key does not appear in `caplog` records (all levels), any response body, `settings.yaml`, the project database or the log files.
+- [x] CLI: `obt engines key set` (prompt and `--stdin`), `remove`, `status`, and `obt doctor`'s credential line.
+- [x] Covers:
   - the summary has `cover_url` and `chapters`;
   - the embedded cover is served when none was chosen, and is cached and invalidated;
   - a chosen cover wins;
   - 404 when there is no cover;
   - ETag;
   - TXT gives null.
-- [ ] Tokens: `DocumentOut.tokens` and `tokens_done` match the chunker's estimate; the event carries tokens.
-- [ ] Findings: the new message wording and `data` for every check.
-- [ ] Dismissals:
+- [x] Tokens: `DocumentOut.tokens` and `tokens_done` match the chunker's estimate; the event carries tokens.
+- [x] Findings: the new message wording and `data` for every check.
+- [x] Dismissals:
   - PUT and DELETE;
   - a dismissal survives a QA re-run, and lapses on edit and on retranslate;
   - summaries, filters and `QAOut` leave dismissed findings out;
   - `include_dismissed` brings them back;
   - the migration works from an E11-era database.
-- [ ] Retranslate: the note is in the prompt for that block only and is not persisted; the model override is used; the note's length is limited.
-- [ ] The exported OpenAPI schema is regenerated, and the stale-schema test passes.
-- [ ] `tests/test_licenses.py` is green with `keyring` and its dependencies.
+- [x] Retranslate: the note is in the prompt for that block only and is not persisted; the model override is used; the note's length is limited.
+- [x] The exported OpenAPI schema is regenerated, and the stale-schema test passes.
+- [x] `tests/test_licenses.py` is green with `keyring` and its dependencies.
 
 ## Deliverables
 
@@ -187,9 +187,9 @@ As a reviewer, I want to tell the engine what was wrong when I retranslate one p
 
 ## Definition of Done
 
-- [ ] Global DoD ([docs/epics/README.md](README.md#definition-of-done)). The "no credentials" item now reads: nothing but ADR 0010's keychain path handles a key, and subscription credentials are never touched.
-- [ ] `keyring` and its dependencies accepted by the licence test.
-- [ ] The existing SvelteKit UI still builds against the regenerated schema (`pnpm -C web check`), unless E13 has already replaced it.
+- [x] Global DoD ([docs/epics/README.md](README.md#definition-of-done)). The "no credentials" item now reads: nothing but ADR 0010's keychain path handles a key, and subscription credentials are never touched.
+- [x] `keyring` and its dependencies accepted by the licence test.
+- [ ] The existing SvelteKit UI still builds against the regenerated schema (`pnpm -C web check`), unless E13 has already replaced it. *Not checked:* E12 was implemented backend-only, and E13 (in progress) replaces the SvelteKit UI. `web/src/lib/api/schema.d.ts` was not regenerated, and the old ExportScreen reads `cover_url` from `ProjectOut`, which moved to the summary (see the notes below).
 
 ## Kick-off prompt
 
@@ -197,6 +197,36 @@ As a reviewer, I want to tell the engine what was wrong when I retranslate one p
 
 ## Notes / follow-ups
 
+Decisions taken during implementation (the simplest reading where the stories left room):
+
+- **Models:** `GET /api/engines/{id}/models` answers an object, `{engine, models, unavailable_reason}`, not a bare list, so Ollama can say why the list is empty.
+- **Settings:**
+  - `PUT /api/settings` is a partial merge: absent keys keep their value; unknown keys are dropped.
+  - `overridden` lists the editable settings that a CLI flag or an `OBT_*` variable currently overrides; `port` reports the configured value.
+  - `pipeline_defaults` may not hold the languages or the engine id or model (those are chosen per project).
+  - Credential-like fields are refused by name and by value patterns.
+  - `restart_required` is always false today.
+- **Credentials:**
+  - For `anthropic-api` the source is `environment`, `keychain` or `sdk` (the SDK's own resolution); `none` is never produced.
+  - A key changed from another process (the CLI) is not seen by a client already cached in the server; engines are built per job, so the next job sees it.
+  - `obt engines key set|remove|status` take an optional `ENGINE` argument that defaults to `anthropic-api`.
+  - `obt doctor` shows the source only, never `last4`.
+- **Covers:**
+  - The summary gains `cover` (`custom` or `found`) as well as `cover_url`. `cover_url` moved from `ProjectOut` to `ProjectSummaryOut` (which `ProjectOut` extends), and now also points at the book's own cover, not only a chosen one: the SvelteKit ExportScreen, which read it as "a chosen cover", is out of date (E13 replaces it).
+  - Only EPUB sources are inspected. DOCX covers are not found (follow-up). An SVG cover is never shown (it is not a raster image). A failed inspection is logged and not cached.
+  - `chapters` counts the documents with blocks that are in the linear spine (EPUB), or all documents with blocks for other formats.
+- **Tokens:** the totals `tokens` and `tokens_done` are on `ProjectOut` and `DocumentOut`, not on the library summary. `chunk.completed.tokens` is the estimate of the whole chunk.
+- **Dismissals:**
+  - Dismissing needs an existing finding and a translated text (else 404 `finding_not_found`); `DELETE` is idempotent.
+  - Dismissals are deleted when the translation changes (save, edit, revise); the stored text hash is a second guard.
+  - Dismissed findings are also left out of the LLM review and of the `obt qa` listing.
+  - Findings stored before E12 keep their old message and have empty `data` until QA runs again.
+- **Retranslate:** the model override is recorded in the job's config snapshot, so the job list shows the model used.
+
+Follow-ups:
+
+- DOCX covers (the first image of a DOCX, or its thumbnail) in the library.
+- Regenerate `web/src/lib/api/schema.d.ts` with the new UI (E13).
 - Live model listing for `anthropic-api` (`client.models.list()`) when credentials are present, cached, falling back to the static list.
 - Keys for other API-key engines (a Gemini API key for `gemini-cli`) need a new ADR (ADR 0010, *Revisit when*).
 - A per-block engine override for retranslation (not only the model).
