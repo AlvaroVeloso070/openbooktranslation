@@ -25,9 +25,15 @@ from openbooktranslation.server.schemas import (
     ProjectSummaryOut,
 )
 from openbooktranslation.server.state import ProjectDep, StateDep
+from openbooktranslation.storage.bookinfo import (
+    CoverImage,
+    book_info,
+    count_chapters,
+    project_cover,
+)
 from openbooktranslation.storage.errors import ProjectLockedError
 from openbooktranslation.storage.project import DEFAULT_PRESET, Project
-from openbooktranslation.storage.repository import ProjectInfo, StatusCounts
+from openbooktranslation.storage.repository import DocumentInfo, ProjectInfo, StatusCounts
 
 router = APIRouter(tags=["projects"], responses=ERROR_RESPONSES)
 
@@ -60,10 +66,19 @@ _UNSAFE_NAME = re.compile(r"[^\w.\- ]+")
 
 async def project_summary(project: Project, info: ProjectInfo) -> ProjectSummaryOut:
     progress = await project.repo.progress()
-    return _summary(info, progress.overall, await _latest_job(project))
+    documents = await project.repo.documents()
+    return await _summary(project, info, progress.overall, documents)
 
 
-def _summary(info: ProjectInfo, progress: StatusCounts, latest: JobOut | None) -> ProjectSummaryOut:
+def _library(project: Project, documents: list[DocumentInfo]) -> tuple[CoverImage | None, int]:
+    book = book_info(project.paths)
+    return project_cover(project.paths, book), count_chapters(documents, book.linear)
+
+
+async def _summary(
+    project: Project, info: ProjectInfo, progress: StatusCounts, documents: list[DocumentInfo]
+) -> ProjectSummaryOut:
+    cover, chapters = await asyncio.to_thread(_library, project, documents)
     return ProjectSummaryOut(
         slug=info.slug,
         title=info.title,
@@ -75,7 +90,10 @@ def _summary(info: ProjectInfo, progress: StatusCounts, latest: JobOut | None) -
         created_at=info.created_at,
         updated_at=info.updated_at,
         progress=progress,
-        latest_job=latest,
+        latest_job=await _latest_job(project),
+        cover_url=cover_url(info.slug, cover),
+        cover=None if cover is None else cover.source,
+        chapters=chapters,
     )
 
 
@@ -90,7 +108,8 @@ async def project_details(project: Project) -> ProjectOut:
     progress = await repo.progress()
     counts = {doc.idx: doc.counts for doc in progress.documents}
     config = project.load_pipeline()
-    summary = _summary(info, progress.overall, await _latest_job(project))
+    documents = await repo.documents()
+    summary = await _summary(project, info, progress.overall, documents)
     return ProjectOut(
         **summary.model_dump(),
         book_language=info.book_language,
@@ -104,12 +123,11 @@ async def project_details(project: Project) -> ProjectOut:
                 blocks=doc.blocks,
                 progress=counts.get(doc.idx, StatusCounts()),
             )
-            for doc in await repo.documents()
+            for doc in documents
         ],
         usage=await repo.usage_summary(),
         analyzed_at=info.analyzed_at,
         findings=await repo.finding_summary(),
-        cover_url=await asyncio.to_thread(cover_url, project),
     )
 
 

@@ -8,6 +8,7 @@
       pipeline.yaml
       glossary.yaml
       output/
+      cache/                # derived files, rebuilt when missing (the book's cover, E12)
       .lock                 # held while a job runs (storage/lock.py)
 
 A slug is ASCII, lowercase and hyphenated (``[a-z0-9]+(-[a-z0-9]+)*``, at most
@@ -28,6 +29,7 @@ DB_FILENAME = "project.sqlite"
 PIPELINE_FILENAME = "pipeline.yaml"
 GLOSSARY_FILENAME = "glossary.yaml"
 OUTPUT_DIRNAME = "output"
+CACHE_DIRNAME = "cache"
 LOCK_FILENAME = ".lock"
 SOURCE_STEM = "source"
 COVER_STEM = "cover"
@@ -156,6 +158,11 @@ class ProjectPaths:
     @property
     def output_dir(self) -> Path:
         return self.root / OUTPUT_DIRNAME
+
+    @property
+    def cache_dir(self) -> Path:
+        """Derived files that can be rebuilt at any time (e.g. the book's own cover)."""
+        return self.root / CACHE_DIRNAME
 
     @property
     def lock(self) -> Path:

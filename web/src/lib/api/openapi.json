@@ -2980,7 +2980,7 @@
           "exports"
         ],
         "summary": "Get Cover",
-        "description": "The cover chosen for the EPUB exports.",
+        "description": "The project's cover: the one chosen for the EPUB exports, else the book's own (found\nin the EPUB, or in the EPUB made from a PDF). 404 ``cover_not_found`` when there is\nnone. Served with an ``ETag`` and ``Cache-Control: no-cache`` (revalidate each time).",
         "operationId": "get_cover",
         "parameters": [
           {
@@ -2990,6 +2990,22 @@
             "schema": {
               "type": "string",
               "title": "Slug"
+            }
+          },
+          {
+            "name": "if-none-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
             }
           }
         ],
@@ -3040,6 +3056,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "The cover matches ``If-None-Match``"
           }
         }
       },
@@ -5202,6 +5221,37 @@
               }
             ]
           },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "custom",
+                  "found"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover"
+          },
+          "chapters": {
+            "type": "integer",
+            "title": "Chapters",
+            "default": 0
+          },
           "book_language": {
             "anyOf": [
               {
@@ -5254,17 +5304,6 @@
           },
           "findings": {
             "$ref": "#/components/schemas/FindingSummary"
-          },
-          "cover_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cover Url"
           }
         },
         "type": "object",
@@ -5359,6 +5398,37 @@
                 "type": "null"
               }
             ]
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "custom",
+                  "found"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover"
+          },
+          "chapters": {
+            "type": "integer",
+            "title": "Chapters",
+            "default": 0
           }
         },
         "type": "object",

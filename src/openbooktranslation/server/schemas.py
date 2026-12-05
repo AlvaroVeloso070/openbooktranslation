@@ -15,6 +15,7 @@ from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.qa import CheckName, Severity
 from openbooktranslation.settings import LogLevel, SettingSource
+from openbooktranslation.storage.bookinfo import CoverSource
 from openbooktranslation.storage.repository import (
     BlockRecord,
     FindingRecord,
@@ -208,6 +209,15 @@ class ProjectSummaryOut(BaseModel):
     updated_at: datetime
     progress: StatusCounts
     latest_job: JobOut | None
+    cover_url: str | None = None
+    """The cover to show (``GET .../cover``, with a ``?v=`` version that changes with the
+    image): the one chosen for exports, else the book's own, else ``None``."""
+    cover: CoverSource | None = None
+    """Where the cover comes from: ``custom`` (chosen with ``PUT .../cover``) or ``found``
+    (the book's own)."""
+    chapters: int = 0
+    """Documents with text to translate (for an EPUB, in the linear spine: the table of
+    contents and non-linear documents such as footnotes do not count)."""
 
 
 class DocumentOut(BaseModel):
@@ -236,8 +246,6 @@ class ProjectOut(ProjectSummaryOut):
     ``stages.analyze.enabled``)."""
     findings: FindingSummary
     """QA findings over the whole book."""
-    cover_url: str | None = None
-    """The cover chosen for EPUB exports (``PUT .../cover``), or ``None``."""
 
 
 # ---------------------------------------------------------------- quality (E07)

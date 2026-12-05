@@ -1,5 +1,5 @@
 """Exports: build the translated book, list the built files, download one; the cover image
-used by EPUB exports (E11)."""
+used by EPUB exports (E11) and shown in the library (E12)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Body, Query, Response, UploadFile
+from fastapi import APIRouter, Body, Header, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 
 from openbooktranslation.formats.epub.cover import CoverError, image_size
@@ -18,6 +18,7 @@ from openbooktranslation.pipeline.stages.rebuild import export, remove_cover, se
 from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorResponse
 from openbooktranslation.server.schemas import CoverOut, ExportFileOut, ExportIn, ExportOut
 from openbooktranslation.server.state import ProjectDep
+from openbooktranslation.storage.bookinfo import CoverImage, project_cover
 from openbooktranslation.storage.project import Project
 
 router = APIRouter(tags=["exports"], responses=ERROR_RESPONSES)
@@ -119,25 +120,21 @@ async def download_export(
 # ---------------------------------------------------------------- cover (E11)
 
 MAX_COVER_BYTES = 20 * 1024 * 1024
-_COVER_MEDIA_TYPES = {".jpg": "image/jpeg", ".png": "image/png"}
+_COVER_MEDIA_TYPES = ("image/jpeg", "image/png")
 
 
-def cover_url(project: Project) -> str | None:
-    """URL of the project's cover; it changes with the file, so browsers reload it."""
-    path = project.paths.cover
-    if path is None:
-        return None
-    return f"/api/projects/{project.slug}/cover?v={path.stat().st_mtime_ns}"
+def cover_url(slug: str, cover: CoverImage | None) -> str | None:
+    """URL of a cover; it carries a hash of the image, so browsers reload a new one."""
+    return None if cover is None else f"/api/projects/{slug}/cover?v={cover.version}"
 
 
 def _cover_out(project: Project) -> CoverOut:
-    path = project.paths.cover
-    url = cover_url(project)
-    size = image_size(path.read_bytes()) if path is not None else None
-    if path is None or url is None or size is None:  # pragma: no cover - just written
+    cover = project_cover(project.paths)
+    size = image_size(cover.path.read_bytes()) if cover is not None else None
+    url = cover_url(project.slug, cover)
+    if cover is None or url is None or size is None:  # pragma: no cover - just written
         raise ApiError(404, "cover_not_found", "the project has no cover")
-    media_type = "image/png" if path.suffix == ".png" else "image/jpeg"
-    return CoverOut(url=url, media_type=media_type, width=size[0], height=size[1])
+    return CoverOut(url=url, media_type=cover.media_type, width=size[0], height=size[1])
 
 
 def _store_cover(project: Project, file: UploadFile) -> CoverOut:
@@ -168,17 +165,36 @@ async def put_cover(project: ProjectDep, file: UploadFile) -> CoverOut:
     return await asyncio.to_thread(_store_cover, project, file)
 
 
+def _etag_matches(header: str | None, etag: str) -> bool:
+    if header is None:
+        return False
+    candidates = {part.strip().removeprefix("W/") for part in header.split(",")}
+    return "*" in candidates or etag in candidates
+
+
 @router.get(
     "/projects/{slug}/cover",
     response_class=FileResponse,
-    responses={200: {"content": {media: {} for media in _COVER_MEDIA_TYPES.values()}}},
+    responses={
+        200: {"content": {media: {} for media in _COVER_MEDIA_TYPES}},
+        304: {"description": "The cover matches ``If-None-Match``"},
+    },
 )
-async def get_cover(project: ProjectDep) -> FileResponse:
-    """The cover chosen for the EPUB exports."""
-    path = project.paths.cover
-    if path is None:
+async def get_cover(
+    project: ProjectDep,
+    if_none_match: Annotated[str | None, Header()] = None,
+) -> Response:
+    """The project's cover: the one chosen for the EPUB exports, else the book's own (found
+    in the EPUB, or in the EPUB made from a PDF). 404 ``cover_not_found`` when there is
+    none. Served with an ``ETag`` and ``Cache-Control: no-cache`` (revalidate each time)."""
+    cover = await asyncio.to_thread(project_cover, project.paths)
+    if cover is None:
         raise ApiError(404, "cover_not_found", "the project has no cover")
-    return FileResponse(path, media_type=_COVER_MEDIA_TYPES[path.suffix])
+    etag = f'"{cover.version}"'
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    if _etag_matches(if_none_match, etag):
+        return Response(status_code=304, headers=headers)
+    return FileResponse(cover.path, media_type=cover.media_type, headers=headers)
 
 
 @router.delete("/projects/{slug}/cover", status_code=204)
