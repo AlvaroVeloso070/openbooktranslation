@@ -68,6 +68,204 @@
         }
       }
     },
+    "/api/system/quit": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Quit App",
+        "description": "Stop the server gracefully (the UI's Quit). Running jobs stop like on Ctrl-C and are\nresumed on the next start.",
+        "operationId": "quit_app",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuitOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/update": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Update Status",
+        "description": "The update status (ADR 0011). PyPI is asked only when ``check`` is true (a click on\n\"Check now\") or, with ``updates.auto`` true, when the last check is 24 hours old.",
+        "operationId": "update_status",
+        "parameters": [
+          {
+            "name": "check",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Check"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/update/apply": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Apply Update",
+        "description": "Update and restart: start the update helper, then stop the server. Only for installs\nmade by the installer script (400 ``update_not_supported`` otherwise); 409 ``job_running``\nwhile a job runs.",
+        "operationId": "apply_update",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateApplyOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/engines": {
       "get": {
         "tags": [
@@ -5769,6 +5967,18 @@
         ],
         "title": "QAOut"
       },
+      "QuitOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "stopping",
+            "title": "Status",
+            "default": "stopping"
+          }
+        },
+        "type": "object",
+        "title": "QuitOut"
+      },
       "RatioBounds": {
         "properties": {
           "min": {
@@ -6068,6 +6278,16 @@
               }
             ],
             "title": "Engines"
+          },
+          "updates": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateSettingsIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -6146,6 +6366,9 @@
             },
             "type": "object",
             "title": "Engines"
+          },
+          "updates": {
+            "$ref": "#/components/schemas/UpdateSettingsOut"
           },
           "overridden": {
             "items": {
@@ -6356,6 +6579,222 @@
           "edited"
         ],
         "title": "TranslationStatus"
+      },
+      "UpdateApplyOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "restarting",
+            "title": "Status",
+            "default": "restarting"
+          }
+        },
+        "type": "object",
+        "title": "UpdateApplyOut"
+      },
+      "UpdateOut": {
+        "properties": {
+          "current": {
+            "type": "string",
+            "title": "Current"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "uv-tool",
+              "uvx",
+              "editable",
+              "other"
+            ],
+            "title": "Method"
+          },
+          "auto": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto"
+          },
+          "last_check": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check"
+          },
+          "checked": {
+            "type": "boolean",
+            "title": "Checked"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "can_apply": {
+            "type": "boolean",
+            "title": "Can Apply"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "after_update": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateOutcomeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "current",
+          "latest",
+          "method",
+          "auto",
+          "last_check",
+          "checked",
+          "can_apply",
+          "command"
+        ],
+        "title": "UpdateOut",
+        "description": "The update status (ADR 0011). PyPI is asked only with ``?check=1`` or, with\n``updates.auto`` true, when the last check is 24 hours old."
+      },
+      "UpdateOutcomeOut": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "old_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Version"
+          },
+          "new_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Version"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "title": "UpdateOutcomeOut",
+        "description": "How the update before this start went (``obt launch --after-update``)."
+      },
+      "UpdateSettingsIn": {
+        "properties": {
+          "auto": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto"
+          }
+        },
+        "type": "object",
+        "title": "UpdateSettingsIn"
+      },
+      "UpdateSettingsOut": {
+        "properties": {
+          "auto": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto"
+          },
+          "last_check": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check"
+          }
+        },
+        "type": "object",
+        "title": "UpdateSettingsOut",
+        "description": "The opt-in update check (ADR 0011)."
       },
       "UsageSummary": {
         "properties": {

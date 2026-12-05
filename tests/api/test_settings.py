@@ -45,6 +45,7 @@ async def test_get_reports_values_and_sources(api: Api) -> None:
         "log_level": "INFO",
         "pipeline_defaults": {},
         "engines": {},
+        "updates": {"auto": None, "last_check": None},
         "overridden": [],
         "data_dir": {"value": str(api.settings.data_dir), "source": "default"},
         "host": {"value": "127.0.0.1", "source": "default"},

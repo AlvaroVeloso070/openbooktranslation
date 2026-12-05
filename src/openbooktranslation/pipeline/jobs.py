@@ -231,6 +231,10 @@ class JobManager:
         handle = self.handle(project)
         return handle is not None and handle.running
 
+    def any_running(self) -> bool:
+        """Whether a job of any project is running now."""
+        return any(handle.running for handle in self._handles.values())
+
     # ------------------------------------------------------------ recovery
 
     async def recover(self, project: Project) -> RecoveryReport:

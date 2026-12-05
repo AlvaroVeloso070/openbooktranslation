@@ -29,6 +29,7 @@ dependencies = [
     "keyring>=25.7.0",
     "lxml>=6.2.1",
     "markdown-it-py>=4.3.0",
+    "packaging>=24",
     "pillow>=11",
     "platformdirs>=4.14.9",
     "pydantic>=2.14.4",
@@ -57,6 +58,10 @@ qa = [
 [project.scripts]
 obt = "openbooktranslation.cli:app"
 openbooktranslation = "openbooktranslation.cli:app"
+
+[project.gui-scripts]
+# `obt launch` without a console window (Windows shortcuts; elsewhere the same as `obt launch`).
+obt-app = "openbooktranslation.cli:launch_gui"
 
 [project.urls]
 Homepage = "https://github.com/AlvaroVeloso070/openbooktranslation"

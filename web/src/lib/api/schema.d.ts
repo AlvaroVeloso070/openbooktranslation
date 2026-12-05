@@ -24,6 +24,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/quit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Quit App
+         * @description Stop the server gracefully (the UI's Quit). Running jobs stop like on Ctrl-C and are
+         *     resumed on the next start.
+         */
+        post: operations["quit_app"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Update Status
+         * @description The update status (ADR 0011). PyPI is asked only when ``check`` is true (a click on
+         *     "Check now") or, with ``updates.auto`` true, when the last check is 24 hours old.
+         */
+        get: operations["update_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/update/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Update
+         * @description Update and restart: start the update helper, then stop the server. Only for installs
+         *     made by the installer script (400 ``update_not_supported`` otherwise); 409 ``job_running``
+         *     while a job runs.
+         */
+        post: operations["apply_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/engines": {
         parameters: {
             query?: never;
@@ -1606,6 +1670,15 @@ export interface components {
             flagged: number;
             summary: components["schemas"]["FindingSummary"];
         };
+        /** QuitOut */
+        QuitOut: {
+            /**
+             * Status
+             * @default stopping
+             * @constant
+             */
+            status: "stopping";
+        };
         /**
          * RatioBounds
          * @description Accepted ``len(translation) / len(source)`` range (characters, placeholders ignored).
@@ -1726,6 +1799,7 @@ export interface components {
             engines?: {
                 [key: string]: components["schemas"]["EngineSettingsIn"] | null;
             } | null;
+            updates?: components["schemas"]["UpdateSettingsIn"] | null;
         };
         /**
          * SettingsOut
@@ -1755,6 +1829,7 @@ export interface components {
             engines?: {
                 [key: string]: components["schemas"]["EngineSettingsOut"];
             };
+            updates?: components["schemas"]["UpdateSettingsOut"];
             /** Overridden */
             overridden: string[];
             data_dir: components["schemas"]["TextSetting"];
@@ -1883,6 +1958,75 @@ export interface components {
          * @enum {string}
          */
         TranslationStatus: "pending" | "in_progress" | "done" | "failed" | "edited";
+        /** UpdateApplyOut */
+        UpdateApplyOut: {
+            /**
+             * Status
+             * @default restarting
+             * @constant
+             */
+            status: "restarting";
+        };
+        /**
+         * UpdateOut
+         * @description The update status (ADR 0011). PyPI is asked only with ``?check=1`` or, with
+         *     ``updates.auto`` true, when the last check is 24 hours old.
+         */
+        UpdateOut: {
+            /** Current */
+            current: string;
+            /** Latest */
+            latest: string | null;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "uv-tool" | "uvx" | "editable" | "other";
+            /** Auto */
+            auto: boolean | null;
+            /** Last Check */
+            last_check: string | null;
+            /** Checked */
+            checked: boolean;
+            /** Error */
+            error?: string | null;
+            /** Can Apply */
+            can_apply: boolean;
+            /** Command */
+            command: string;
+            after_update?: components["schemas"]["UpdateOutcomeOut"] | null;
+        };
+        /**
+         * UpdateOutcomeOut
+         * @description How the update before this start went (``obt launch --after-update``).
+         */
+        UpdateOutcomeOut: {
+            /** Ok */
+            ok: boolean;
+            /** Old Version */
+            old_version?: string | null;
+            /** New Version */
+            new_version?: string | null;
+            /** Error */
+            error?: string | null;
+            /** At */
+            at?: string | null;
+        };
+        /** UpdateSettingsIn */
+        UpdateSettingsIn: {
+            /** Auto */
+            auto?: boolean | null;
+        };
+        /**
+         * UpdateSettingsOut
+         * @description The opt-in update check (ADR 0011).
+         */
+        UpdateSettingsOut: {
+            /** Auto */
+            auto?: boolean | null;
+            /** Last Check */
+            last_check?: string | null;
+        };
         /** UsageSummary */
         UsageSummary: {
             /**
@@ -1988,6 +2132,176 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    quit_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuitOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_status: {
+        parameters: {
+            query?: {
+                check?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    apply_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateApplyOut"];
                 };
             };
             /** @description Bad request */

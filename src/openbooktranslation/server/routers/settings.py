@@ -17,6 +17,7 @@ from openbooktranslation.server.schemas import (
     SettingsIn,
     SettingsOut,
     TextSetting,
+    UpdateSettingsOut,
 )
 from openbooktranslation.server.state import StateDep
 from openbooktranslation.settings import (
@@ -49,6 +50,9 @@ def settings_out(settings: Settings, *, restart_required: bool = False) -> Setti
             engine_id: EngineSettingsOut(cli_path=entry.cli_path)
             for engine_id, entry in settings.engines.items()
         },
+        updates=UpdateSettingsOut(
+            auto=settings.updates.auto, last_check=settings.updates.last_check
+        ),
         overridden=[name for name in EDITABLE_FIELDS if settings.source(name) in ("flag", "env")],
         data_dir=TextSetting(value=str(settings.data_dir), source=settings.source("data_dir")),
         host=TextSetting(value=settings.host, source=settings.source("host")),
@@ -92,6 +96,8 @@ def _new_file_settings(current: FileSettings, body: SettingsIn) -> FileSettings:
         value = getattr(body, name)
         if name == "engines":
             data[name] = _merged_engines(data[name], body)
+        elif name == "updates":  # only `auto` is editable; `last_check` is the app's
+            data[name] = {**data[name], "auto": None if body.updates is None else body.updates.auto}
         else:
             data[name] = {} if name == "pipeline_defaults" and value is None else value
     try:

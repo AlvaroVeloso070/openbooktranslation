@@ -115,6 +115,7 @@ def create_app(
         or HealthCache(registry, ttl=opts.health_ttl, engine_options=engine_options),
         run_id=secrets.token_hex(4),
         sleep=sleep,
+        latest_version=opts.latest_version,
     )
 
     @asynccontextmanager

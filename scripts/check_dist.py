@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 
 PACKAGE = "openbooktranslation"
 STATIC = f"{PACKAGE}/server/static"
+ICONS = f"{PACKAGE}/assets/icons"
 
 WHEEL_REQUIRED = (
     f"{PACKAGE}/__init__.py",
@@ -31,7 +32,12 @@ WHEEL_REQUIRED = (
     f"{PACKAGE}/pipeline/presets/fast.yaml",
     f"{PACKAGE}/pipeline/presets/quality.yaml",
     f"{PACKAGE}/pipeline/prompts/translate.j2",
+    f"{PACKAGE}/update_helper.py",
     f"{STATIC}/index.html",
+    # Desktop shortcut icons (E14-2): hicolor PNGs, macOS .icns, Windows .ico.
+    *(f"{ICONS}/{PACKAGE}-{size}.png" for size in (16, 32, 48, 64, 128, 256, 512)),
+    f"{ICONS}/{PACKAGE}.icns",
+    f"{ICONS}/{PACKAGE}.ico",
 )
 # Each pattern must match at least one file of the built UI.
 WHEEL_REQUIRED_PATTERNS = {
@@ -47,6 +53,8 @@ WHEEL_FORBIDDEN = re.compile(
     r"|\.sqlite$"
 )
 ENTRY_POINTS = ("obt", "openbooktranslation")
+GUI_ENTRY_POINTS = ("obt-app",)
+"""``obt launch`` without a console window, for the Windows shortcuts (E14-1)."""
 
 SDIST_REQUIRED = (
     "PKG-INFO",
@@ -132,10 +140,28 @@ def check_wheel(path: Path, expected_version: str | None = None) -> list[str]:
         entry_points = (
             wheel.read(entry_points_name).decode("utf-8") if entry_points_name in names else ""
         )
+        sections = _sections(entry_points)
         for script in ENTRY_POINTS:
-            if not re.search(rf"^{script}\s*=", entry_points, re.MULTILINE):
+            if not re.search(rf"^{script}\s*=", sections.get("console_scripts", ""), re.MULTILINE):
                 problems.append(f"missing console script {script!r}")
+        for script in GUI_ENTRY_POINTS:
+            if not re.search(rf"^{script}\s*=", sections.get("gui_scripts", ""), re.MULTILINE):
+                problems.append(f"missing GUI script {script!r}")
     return problems
+
+
+def _sections(ini: str) -> dict[str, str]:
+    """The text of each ``[section]`` of an ``entry_points.txt``."""
+    sections: dict[str, str] = {}
+    name = ""
+    for line in ini.splitlines():
+        header = re.fullmatch(r"\s*\[([^\]]+)\]\s*", line)
+        if header:
+            name = header.group(1).strip()
+            sections.setdefault(name, "")
+        else:
+            sections[name] = sections.get(name, "") + line + "\n"
+    return sections
 
 
 def check_sdist(path: Path, expected_version: str | None = None) -> list[str]:

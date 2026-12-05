@@ -122,8 +122,10 @@ def serve(
     announce: Callable[[str], None] = print,
     open_url: Callable[[str], object] = webbrowser.open,
     runner: Callable[[uvicorn.Server, socket.socket], None] = run_uvicorn,
+    on_ready: Callable[[int], None] | None = None,
 ) -> None:
-    """Check the address, bind it, build the app and serve until interrupted."""
+    """Check the address, bind it, build the app and serve until interrupted or until
+    ``POST /api/system/quit``. ``on_ready`` gets the port once connections are accepted."""
     check_bind_host(config.host, config.allow_remote)
     app = create_app(settings.model_copy(update={"host": config.host}), options=config.options)
     sock = bind_socket(config.host, config.port)
@@ -131,6 +133,8 @@ def serve(
     url = url_for(config.host, port)
 
     def started() -> None:
+        if on_ready is not None:
+            on_ready(port)
         announce(f"OpenBookTranslation is running at {url} (press Ctrl-C to stop)")
         if config.open_browser:
             threading.Thread(target=open_url, args=(url,), daemon=True).start()
@@ -144,7 +148,14 @@ def serve(
         timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
     )
     try:
-        stopping: asyncio.Event = app.state.obt.stopping
-        runner(_Server(uvicorn_config, started, stopping.set), sock)
+        state = app.state.obt
+        stopping: asyncio.Event = state.stopping
+        server = _Server(uvicorn_config, started, stopping.set)
+
+        def quit_server() -> None:
+            server.should_exit = True  # uvicorn's main loop notices it and shuts down
+
+        state.quit = quit_server
+        runner(server, sock)
     finally:
         sock.close()
