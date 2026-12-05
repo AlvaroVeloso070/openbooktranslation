@@ -14,6 +14,16 @@ export type Accent = 'violet' | 'blue' | 'teal' | 'green' | 'amber' | 'rose'
 export type Scale = 'small' | 'medium' | 'large'
 export type Device = 'generic' | 'kindle' | 'kobo'
 
+/** How the preview lays out and sets the book. */
+export interface ReaderPrefs {
+  fontSize: number
+  typeface: 'publisher' | 'serif' | 'sans'
+  lineHeight: number
+  margin: 'narrow' | 'normal' | 'wide'
+  /** One centred page, or two pages side by side. */
+  spread: 'single' | 'double'
+}
+
 export interface StoredKey {
   last4: string
   savedAt: string
@@ -53,12 +63,13 @@ export interface SettingsState {
     logLevel: 'debug' | 'info' | 'warning' | 'error'
     openBrowser: boolean
   }
+  reader: ReaderPrefs
   anthropicKey: StoredKey | null
   ollamaHost: string
   /** Simulated results of each engine's health check. */
   health: Record<EngineId, HealthStatus>
   set: (patch: Partial<Omit<SettingsState, 'set' | 'patch'>>) => void
-  patch: <K extends 'defaults' | 'quality' | 'ereader' | 'advanced'>(key: K, value: Partial<SettingsState[K]>) => void
+  patch: <K extends 'defaults' | 'quality' | 'ereader' | 'advanced' | 'reader'>(key: K, value: Partial<SettingsState[K]>) => void
 }
 
 export const useSettings = create<SettingsState>()(
@@ -81,6 +92,7 @@ export const useSettings = create<SettingsState>()(
       quality: { analyze: true, checks: true, llmReview: true, llmScope: 'findings' },
       ereader: { device: 'generic', pageNumbers: true, charsPerPage: 1850 },
       advanced: { dataDir: '~/.local/share/openbooktranslation', port: 8765, logLevel: 'info', openBrowser: true },
+      reader: { fontSize: 100, typeface: 'serif', lineHeight: 1.6, margin: 'normal', spread: 'single' },
       anthropicKey: null,
       ollamaHost: 'http://127.0.0.1:11434',
       health: {

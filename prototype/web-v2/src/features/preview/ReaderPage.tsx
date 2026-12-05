@@ -1,6 +1,6 @@
-import { ChevronLeft, ChevronRight, Expand, List, Minimize, Type } from 'lucide-react'
+import { BookOpen, ChevronLeft, ChevronRight, Expand, List, Minimize, RectangleVertical, Type } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Link, useParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -14,16 +14,20 @@ import { READER_COLORS, useResolvedTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { sampleFor } from '@/mocks/books'
 import { useProject } from '@/stores/library'
-import { useReader, type ReaderLook, type TocEntry } from './useReader'
+import { useReview } from '@/stores/review'
+import { useSettings, type ReaderPrefs } from '@/stores/settings'
+import type { DocumentOut } from '@/api/types'
+import { ParallelView, type ParallelHandle, type ParallelPosition } from './ParallelView'
+import { measure, useReader, type ReaderLook, type TocEntry } from './useReader'
 
-type Version = 'translation' | 'original'
+type Version = 'translation' | 'original' | 'parallel'
 
 export function ReaderPage() {
   const { slug } = useParams()
   const p = useProject(slug)!
   const sample = sampleFor(p.slug)
   if (!sample) return <NoExport slug={p.slug} title={p.title} />
-  return <Reader slug={p.slug} title={p.title} from={p.source_language} to={p.target_language} files={sample} />
+  return <Reader slug={p.slug} title={p.title} from={p.source_language} to={p.target_language} files={sample} documents={p.documents} />
 }
 
 function NoExport({ slug, title }: { slug: string; title: string }) {
@@ -53,45 +57,86 @@ function Reader({
   from,
   to,
   files,
+  documents,
 }: {
   slug: string
   title: string
   from: string | null
   to: string
   files: { original: string; translation: string }
+  documents: DocumentOut[]
 }) {
   const theme = useResolvedTheme()
   const [version, setVersion] = useState<Version>('translation')
-  const [fontSize, setFontSize] = useState(100)
-  const [typeface, setTypeface] = useState<ReaderLook['typeface']>('serif')
-  const [lineHeight, setLineHeight] = useState(1.6)
-  const [margin, setMargin] = useState<ReaderLook['margin']>('normal')
-  const [spread, setSpread] = useState<ReaderLook['spread']>('double')
+  const prefs = useSettings((st) => st.reader)
+  const setPref =
+    <K extends keyof ReaderPrefs>(key: K) =>
+    (value: ReaderPrefs[K]) =>
+      useSettings.getState().patch('reader', { [key]: value })
+  const blocks = useReview((st) => st.books[slug])
   const [tocOpen, setTocOpen] = useState(false)
   const [startAt, setStartAt] = useState<number | null>(null)
   const [scrub, setScrub] = useState<number | null>(null)
   const [chromeVisible, setChromeVisible] = useState(true)
   const [fullscreen, setFullscreen] = useState(false)
   const overChrome = useRef(false)
+  const stage = useRef<HTMLDivElement>(null)
 
   const colors = READER_COLORS[theme]
-  const look = useMemo<ReaderLook>(() => ({ fontSize, typeface, lineHeight, margin, spread, colors }), [fontSize, typeface, lineHeight, margin, spread, colors])
-  const reader = useReader(version === 'translation' ? files.translation : files.original, look, startAt)
+  const look = useMemo<ReaderLook>(() => ({ ...prefs, colors }), [prefs, colors])
+  const parallel = version === 'parallel'
+  const reader = useReader(parallel ? null : version === 'translation' ? files.translation : files.original, look, startAt)
   const pos = reader.position
 
-  // Keep the place when switching between the original and the translation.
+  // Side by side keeps its own position; the EPUB's chapter list maps one onto the other.
+  const parallelRef = useRef<ParallelHandle>(null)
+  const [ppos, setPpos] = useState<ParallelPosition | null>(null)
+  const [ptoc, setPtoc] = useState<TocEntry[]>([])
+  const [parallelStart, setParallelStart] = useState<{ chapter: number; within: number } | null>(null)
+  const onParallelPosition = useCallback((p: ParallelPosition) => setPpos(p), [])
+  const onParallelToc = useCallback((t: TocEntry[]) => setPtoc(t), [])
+
+  // Keep the place when switching between the original, the translation and both.
   const switchVersion = (v: Version) => {
     if (v === version) return
-    setStartAt(reader.fraction())
+    // The EPUB's chapter list stays known while side by side is shown.
+    const toc = reader.toc
+    if (v === 'parallel') {
+      const f = reader.fraction()
+      // The chapter the reader names wins: at the end of a spread the fraction can already point
+      // into the next one.
+      const named = toc.findIndex((t) => t.label === pos?.chapter)
+      const i =
+        named >= 0
+          ? named
+          : Math.max(
+              0,
+              toc.findLastIndex((t) => t.fraction <= f + 1e-6),
+            )
+      const end = toc[i + 1]?.fraction ?? 1
+      // A spread that shows a whole chapter reports where it ends: start at the chapter's top.
+      const within = toc.length ? (f - toc[i].fraction) / Math.max(1e-6, end - toc[i].fraction) : 0
+      setParallelStart(toc.length ? { chapter: i, within: within < 0.95 ? Math.max(0, within) : 0 } : null)
+    } else if (parallel && ppos && toc[ppos.chapter]) {
+      const end = toc[ppos.chapter + 1]?.fraction ?? 1
+      setStartAt(toc[ppos.chapter].fraction + ppos.withinChapter * (end - toc[ppos.chapter].fraction))
+    } else if (!parallel) setStartAt(reader.fraction())
     setVersion(v)
   }
+
+  const goLeft = () => (parallel ? parallelRef.current?.page(-1) : reader.goLeft())
+  const goRight = () => (parallel ? parallelRef.current?.page(1) : reader.goRight())
+  const toc = parallel ? ptoc : reader.toc
+  const chapterLabel = parallel ? (ptoc[ppos?.chapter ?? 0]?.label ?? '') : (pos?.chapter ?? '')
+  const percentRead = parallel ? (ppos ? ppos.fraction * 100 : null) : (pos?.percent ?? null)
+  const minutesLeft = parallel ? (ppos?.minutesLeftInChapter ?? null) : (pos?.minutesLeftInChapter ?? null)
 
   // Keyboard: arrows and Page Up/Down turn pages, T opens the contents, F hides the chrome.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey) return
-      if (e.key === 'ArrowLeft' || e.key === 'PageUp') reader.goLeft()
-      else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') reader.goRight()
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp' || (parallel && e.key === 'ArrowUp')) goLeft()
+      else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ' || (parallel && e.key === 'ArrowDown')) goRight()
       else if (e.key.toLowerCase() === 't') setTocOpen((o) => !o)
       else if (e.key.toLowerCase() === 'f') setChromeVisible((v) => !v)
       else return
@@ -99,7 +144,7 @@ function Reader({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [reader])
+  })
 
   // Tuck the toolbar and footer away after a few idle seconds; any movement brings them back.
   useEffect(() => {
@@ -122,8 +167,8 @@ function Reader({
     return () => document.removeEventListener('fullscreenchange', onChange)
   }, [])
 
-  const chapterAt = (f: number) => [...reader.toc].reverse().find((t) => t.fraction <= f + 1e-6)?.label ?? ''
-  const shown = scrub ?? (pos ? pos.percent / 100 : 0)
+  const chapterAt = (f: number) => [...toc].reverse().find((t) => t.fraction <= f + 1e-6)?.label ?? ''
+  const shown = scrub ?? (percentRead !== null ? percentRead / 100 : 0)
   const chromeMotion = { animate: { opacity: chromeVisible ? 1 : 0 }, transition: { duration: 0.35 } }
 
   return (
@@ -160,9 +205,25 @@ function Reader({
                 </>
               ),
             },
+            ...(blocks ? [{ value: 'parallel' as const, label: 'Side by side' }] : []),
           ]}
         />
         <div className="flex items-center justify-end gap-1">
+          <AnimatePresence initial={false}>
+            {!parallel && (
+              <motion.div key="pages" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="mr-1">
+                <Segmented
+                  aria-label="Pages"
+                  value={prefs.spread}
+                  onValueChange={(v) => setPref('spread')(v)}
+                  items={[
+                    { value: 'single', label: <RectangleVertical />, ariaLabel: 'One page' },
+                    { value: 'double', label: <BookOpen />, ariaLabel: 'Two pages' },
+                  ]}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant="ghost" size="icon-sm" onClick={() => setTocOpen(true)} aria-label="Contents">
@@ -172,16 +233,14 @@ function Reader({
             <TooltipContent>Contents (T)</TooltipContent>
           </Tooltip>
           <LookPopover
-            fontSize={fontSize}
-            setFontSize={setFontSize}
-            typeface={typeface}
-            setTypeface={setTypeface}
-            lineHeight={lineHeight}
-            setLineHeight={setLineHeight}
-            margin={margin}
-            setMargin={setMargin}
-            spread={spread}
-            setSpread={setSpread}
+            fontSize={prefs.fontSize}
+            setFontSize={setPref('fontSize')}
+            typeface={prefs.typeface}
+            setTypeface={setPref('typeface')}
+            lineHeight={prefs.lineHeight}
+            setLineHeight={setPref('lineHeight')}
+            margin={prefs.margin}
+            setMargin={setPref('margin')}
           />
           <Tooltip>
             <TooltipTrigger asChild>
@@ -199,17 +258,32 @@ function Reader({
         </div>
       </motion.header>
 
-      <div className="relative min-h-0 flex-1">
-        <motion.div
-          key={version}
-          ref={reader.hostRef}
-          className="absolute inset-0"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: reader.state === 'ready' ? 1 : 0 }}
-          transition={{ duration: 0.35, ease: 'easeOut' }}
-        />
+      <div ref={stage} className="relative min-h-0 flex-1">
+        <AnimatePresence>{!parallel && prefs.spread === 'double' && <PageSpread key="spread" stage={stage} look={look} />}</AnimatePresence>
+        {parallel && blocks ? (
+          <ParallelView
+            ref={parallelRef}
+            blocks={blocks}
+            documents={documents}
+            from={from}
+            to={to}
+            look={look}
+            start={parallelStart}
+            onPosition={onParallelPosition}
+            onToc={onParallelToc}
+          />
+        ) : (
+          <motion.div
+            key={version}
+            ref={reader.hostRef}
+            className="absolute inset-0"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: reader.state === 'ready' ? 1 : 0 }}
+            transition={{ duration: 0.35, ease: 'easeOut' }}
+          />
+        )}
         <AnimatePresence>
-          {reader.state === 'loading' && (
+          {!parallel && reader.state === 'loading' && (
             <motion.p
               initial={{ opacity: 0 }}
               animate={{ opacity: 1, transition: { delay: 0.3 } }}
@@ -220,9 +294,15 @@ function Reader({
             </motion.p>
           )}
         </AnimatePresence>
-        {reader.state === 'error' && <p className="absolute inset-0 grid place-items-center text-destructive">This book could not be opened: {reader.error}</p>}
-        <PageZone side="left" onClick={() => reader.goLeft()} />
-        <PageZone side="right" onClick={() => reader.goRight()} />
+        {!parallel && reader.state === 'error' && (
+          <p className="absolute inset-0 grid place-items-center text-destructive">This book could not be opened: {reader.error}</p>
+        )}
+        {!parallel && (
+          <>
+            <PageZone side="left" onClick={goLeft} />
+            <PageZone side="right" onClick={goRight} />
+          </>
+        )}
       </div>
 
       <motion.footer
@@ -233,38 +313,51 @@ function Reader({
         style={{ pointerEvents: chromeVisible ? 'auto' : 'none' }}
       >
         <div className="mb-2 flex items-baseline justify-between gap-6 text-[0.85rem]">
-          <span className="truncate font-book text-foreground/75">{scrub !== null ? chapterAt(scrub) : (pos?.chapter ?? '')}</span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="shrink-0 text-foreground/75 tabular">
-                {pos?.page ? (
-                  <>
-                    Page {pos.page} <span className="text-muted-foreground">of {pos.pageTotal}</span>
-                  </>
-                ) : (
-                  '—'
-                )}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>
-              {pos?.pageSource === 'page-list'
-                ? 'Page numbers from the book’s page list, the same on every device.'
-                : 'Approximate pages: this book has no page list.'}
-            </TooltipContent>
-          </Tooltip>
+          <span className="truncate font-book text-foreground/75">{scrub !== null ? chapterAt(scrub) : chapterLabel}</span>
+          {parallel ? (
+            <span className="shrink-0 text-foreground/75 tabular">
+              {ppos ? (
+                <>
+                  Paragraph {ppos.paragraph} <span className="text-muted-foreground">of {ppos.paragraphs}</span>
+                </>
+              ) : (
+                '—'
+              )}
+            </span>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="shrink-0 text-foreground/75 tabular">
+                  {pos?.page ? (
+                    <>
+                      Page {pos.page} <span className="text-muted-foreground">of {pos.pageTotal}</span>
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                {pos?.pageSource === 'page-list'
+                  ? 'Page numbers from the book’s page list, the same on every device.'
+                  : 'Approximate pages: this book has no page list.'}
+              </TooltipContent>
+            </Tooltip>
+          )}
         </div>
         <ProgressScrubber
           value={shown}
-          toc={reader.toc}
+          toc={toc}
           onScrub={setScrub}
           onCommit={(f) => {
             setScrub(null)
-            reader.goToFraction(f)
+            if (parallel) parallelRef.current?.goToFraction(f)
+            else reader.goToFraction(f)
           }}
         />
         <div className="mt-2 flex justify-between text-[0.8rem] text-muted-foreground">
-          <span>{formatMinutes(pos?.minutesLeftInChapter ?? null, 'chapter') ?? ''}</span>
-          <span className="tabular">{scrub !== null ? `${Math.round(scrub * 100)}%` : pos ? `${Math.round(pos.percent)}% read` : ''}</span>
+          <span>{formatMinutes(minutesLeft, 'chapter') ?? ''}</span>
+          <span className="tabular">{scrub !== null ? `${Math.round(scrub * 100)}%` : percentRead !== null ? `${Math.round(percentRead)}% read` : ''}</span>
         </div>
       </motion.footer>
 
@@ -272,17 +365,18 @@ function Reader({
         <SheetContent side="left" className="w-80 gap-0">
           <SheetHeader className="border-b border-border">
             <SheetTitle className="font-book text-lg font-normal">{reader.title || title}</SheetTitle>
-            <SheetDescription>{reader.toc.length} chapters</SheetDescription>
+            <SheetDescription>{toc.length} chapters</SheetDescription>
           </SheetHeader>
           <nav className="flex-1 overflow-y-auto p-2" aria-label="Contents">
-            {reader.toc.map((t) => {
-              const current = pos?.chapter === t.label
+            {toc.map((t, i) => {
+              const current = parallel ? ppos?.chapter === i : pos?.chapter === t.label
               return (
                 <button
                   key={t.href}
                   type="button"
                   onClick={() => {
-                    reader.goTo(t.href)
+                    if (parallel) parallelRef.current?.goToChapter(i)
+                    else reader.goTo(t.href)
                     setTocOpen(false)
                   }}
                   className={cn(
@@ -300,6 +394,57 @@ function Reader({
         </SheetContent>
       </Sheet>
     </div>
+  )
+}
+
+/**
+ * Two sheets of paper behind a two-page spread, so a chapter that ends on the left page reads as a
+ * blank right page rather than as text pushed to one side. The geometry follows foliate's
+ * paginator: a centred box of `min(2 × measure, width − gap)` split in two.
+ */
+function PageSpread({ stage, look }: { stage: RefObject<HTMLDivElement | null>; look: ReaderLook }) {
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null)
+  useLayoutEffect(() => {
+    const el = stage.current
+    if (!el) return
+    const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [stage])
+  if (!size) return null
+  const gap = 0.06 * size.width
+  const box = Math.min(2 * measure(look.fontSize), size.width - gap)
+  // The paginator falls back to one page when two would not fit, or in a portrait window.
+  if (box < measure(look.fontSize) * 1.5 || size.height > size.width) return null
+  const margin = { narrow: 24, normal: 44, wide: 72 }[look.margin]
+  const inset = Math.max(14, margin * 0.55)
+  const dark = look.colors.bg === READER_COLORS.dark.bg
+  const paper = dark ? 'color-mix(in oklch, ' + look.colors.bg + ', white 3.5%)' : 'color-mix(in oklch, ' + look.colors.bg + ', #fffdf8 70%)'
+  const edge = dark ? 'rgb(0 0 0 / 0.35)' : 'rgb(60 50 30 / 0.12)'
+  const gutter = dark ? 'rgb(0 0 0 / 0.22)' : 'rgb(60 50 30 / 0.08)'
+  return (
+    <motion.div
+      aria-hidden
+      initial={{ opacity: 0, scale: 0.985 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.985 }}
+      transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+      className="pointer-events-none absolute flex"
+      style={{ left: '50%', marginLeft: -box / 2 - 12, width: box + 24, top: margin - inset, bottom: margin - inset }}
+    >
+      {[0, 1].map((side) => (
+        <div
+          key={side}
+          className="flex-1"
+          style={{
+            // A soft shadow along the fold.
+            background: `linear-gradient(to ${side === 0 ? 'left' : 'right'}, ${gutter}, transparent 28px), ${paper}`,
+            borderRadius: side === 0 ? '6px 2px 2px 6px' : '2px 6px 6px 2px',
+            boxShadow: `0 1px 2px ${edge}, 0 14px 40px -18px ${edge}`,
+          }}
+        />
+      ))}
+    </motion.div>
   )
 }
 
@@ -355,8 +500,6 @@ interface LookProps {
   setLineHeight: (n: number) => void
   margin: ReaderLook['margin']
   setMargin: (m: ReaderLook['margin']) => void
-  spread: ReaderLook['spread']
-  setSpread: (s: ReaderLook['spread']) => void
 }
 
 function LookPopover(p: LookProps) {
@@ -405,34 +548,19 @@ function LookPopover(p: LookProps) {
           </div>
           <Slider min={1.2} max={2.2} step={0.1} value={[p.lineHeight]} onValueChange={([v]) => p.setLineHeight(v)} />
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-2">
-            <span className="text-sm">Margins</span>
-            <Segmented
-              fill
-              aria-label="Margins"
-              value={p.margin}
-              onValueChange={p.setMargin}
-              items={[
-                { value: 'narrow', label: 'S', ariaLabel: 'Narrow' },
-                { value: 'normal', label: 'M', ariaLabel: 'Normal' },
-                { value: 'wide', label: 'L', ariaLabel: 'Wide' },
-              ]}
-            />
-          </div>
-          <div className="space-y-2">
-            <span className="text-sm">Pages</span>
-            <Segmented
-              fill
-              aria-label="Pages"
-              value={p.spread}
-              onValueChange={p.setSpread}
-              items={[
-                { value: 'single', label: 'One' },
-                { value: 'double', label: 'Two' },
-              ]}
-            />
-          </div>
+        <div className="space-y-2">
+          <span className="text-sm">Margins</span>
+          <Segmented
+            fill
+            aria-label="Margins"
+            value={p.margin}
+            onValueChange={p.setMargin}
+            items={[
+              { value: 'narrow', label: 'Narrow' },
+              { value: 'normal', label: 'Normal' },
+              { value: 'wide', label: 'Wide' },
+            ]}
+          />
         </div>
       </PopoverContent>
     </Popover>

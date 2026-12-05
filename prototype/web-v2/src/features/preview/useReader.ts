@@ -2,35 +2,37 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createView, openEpub, tocWithFractions, type FoliateView } from '@/lib/foliate'
 import { readerPosition, type ReaderPosition, type RelocateDetail } from '@/lib/readerLocation'
+import type { ReaderPrefs } from '@/stores/settings'
 // The book's pages live in sandboxed frames that cannot load the app's fonts by URL, so the
 // reader typeface goes in as data.
 import literataNormal from '@fontsource-variable/literata/files/literata-latin-opsz-normal.woff2?inline'
 import literataItalic from '@fontsource-variable/literata/files/literata-latin-opsz-italic.woff2?inline'
 
-export interface ReaderLook {
-  fontSize: number
-  typeface: 'publisher' | 'serif' | 'sans'
-  lineHeight: number
-  margin: 'narrow' | 'normal' | 'wide'
-  spread: 'single' | 'double'
+export interface ReaderLook extends ReaderPrefs {
   colors: { bg: string; fg: string; muted: string; link: string }
 }
 
 export type TocEntry = { label: string; href: string; fraction: number; depth: number }
 
-const FONTS = {
+/** A comfortable line length, kept as the text grows. */
+export function measure(fontSize: number): number {
+  return Math.round(660 * Math.max(1, fontSize / 100))
+}
+
+export const FONTS = {
   publisher: null,
   serif: '"Literata Variable", Literata, Georgia, serif',
   sans: '-apple-system, BlinkMacSystemFont, "Inter Variable", system-ui, sans-serif',
 }
 
+/** The page's own background stays transparent: the reader draws the paper behind it. */
 function css(look: ReaderLook): string {
   const font = FONTS[look.typeface]
   return `
     @font-face { font-family: "Literata Variable"; font-style: normal; font-weight: 200 900; src: url(${literataNormal}) format("woff2"); }
     @font-face { font-family: "Literata Variable"; font-style: italic; font-weight: 200 900; src: url(${literataItalic}) format("woff2"); }
     html { color-scheme: light dark; }
-    html, body { background: ${look.colors.bg} !important; color: ${look.colors.fg} !important; }
+    html, body { background: transparent !important; color: ${look.colors.fg} !important; }
     html { font-size: ${look.fontSize}% !important; }
     body * { color: inherit !important; }
     ${font ? `body, body p, body h1, body h2, body h3, body li { font-family: ${font} !important; }` : ''}
@@ -77,7 +79,7 @@ export function useReader(url: string | null, look: ReaderLook, startAt: number 
     view.renderer.setAttribute('margin', margin)
     view.renderer.setAttribute('gap', l.margin === 'wide' ? '9%' : '6%')
     view.renderer.setAttribute('max-column-count', l.spread === 'double' ? '2' : '1')
-    view.renderer.setAttribute('max-inline-size', '680px')
+    view.renderer.setAttribute('max-inline-size', `${measure(l.fontSize)}px`)
     view.renderer.setStyles(css(l))
   }, [])
 
