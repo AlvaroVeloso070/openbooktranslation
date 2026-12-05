@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { InlineSpan } from '@/lib/api/types'
-import { chipLabel, describeProblem, escape, localName, nestsProperly, rawText, serialize, stripPlaceholders, tokenize, validate } from './placeholders'
+import {
+  chipLabel,
+  describeProblem,
+  escape,
+  localName,
+  missingPlaceholders,
+  nestsProperly,
+  rawText,
+  serialize,
+  stripPlaceholders,
+  tokenize,
+  validate,
+} from './placeholders'
 
 const XHTML = '{http://www.w3.org/1999/xhtml}'
 const spans: InlineSpan[] = [
@@ -106,5 +118,21 @@ describe('chip labels', () => {
   it('describes problems in plain words', () => {
     expect(describeProblem({ kind: 'missing', n: 1, message: '' }, spans)).toContain('“em”')
     expect(describeProblem({ kind: 'unknown', n: 9, message: '' }, spans)).toContain('#9')
+  })
+})
+
+describe('missing placeholders', () => {
+  const spans: InlineSpan[] = [
+    { n: 1, tag: 'strong', void: false },
+    { n: 2, tag: 'br', void: true },
+  ]
+  it('lists what the text lacks, in order', () => {
+    expect(missingPlaceholders('Moral: be kind.', spans)).toEqual([
+      { kind: 'open', n: 1 },
+      { kind: 'close', n: 1 },
+      { kind: 'void', n: 2 },
+    ])
+    expect(missingPlaceholders('⟦1⟧Moral:⟦/1⟧ be ⟦2/⟧kind.', spans)).toEqual([])
+    expect(missingPlaceholders('⟦1⟧Moral: be kind.⟦2/⟧', spans)).toEqual([{ kind: 'close', n: 1 }])
   })
 })

@@ -252,3 +252,18 @@ export function describeProblem(problem: PlaceholderProblem, spans: readonly Inl
       return problem.message
   }
 }
+
+/** Placeholders of `spans` that `text` lacks, in order: what an editor can offer to put back. */
+export function missingPlaceholders(text: string, spans: readonly InlineSpan[]): { kind: Exclude<TokenKind, 'text'>; n: number }[] {
+  const present = new Set(
+    tokenize(text)
+      .tokens.filter((t) => t.kind !== 'text')
+      .map((t) => `${t.n}:${t.kind}`),
+  )
+  const missing: { kind: Exclude<TokenKind, 'text'>; n: number }[] = []
+  for (const span of spans) {
+    const kinds: Exclude<TokenKind, 'text'>[] = span.void ? ['void'] : ['open', 'close']
+    for (const kind of kinds) if (!present.has(`${span.n}:${kind}`)) missing.push({ kind, n: span.n })
+  }
+  return missing
+}

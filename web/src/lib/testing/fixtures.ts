@@ -142,3 +142,45 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
     ...overrides,
   }
 }
+
+type BlockOut = import('@/lib/api/types').BlockOut
+type FindingOut = import('@/lib/api/types').FindingOut
+
+/** A block of chapter `doc` (`GET .../documents/{idx}/blocks`), translated, with an `em` span. */
+export function block(seq: number, overrides: Partial<BlockOut> = {}, doc = 0): BlockOut {
+  return {
+    id: `${String(doc).padStart(4, '0')}-${String(seq).padStart(5, '0')}`,
+    document_idx: doc,
+    seq,
+    kind: 'paragraph',
+    locator: `/p[${seq + 1}]`,
+    source: `The ⟦1⟧fox⟦/1⟧ ran ${seq}.`,
+    spans: [{ n: 1, tag: '{http://www.w3.org/1999/xhtml}em', attrs: {}, void: false, nsmap: {}, raw: null }],
+    translation: `A ⟦1⟧raposa⟦/1⟧ correu ${seq}.`,
+    status: 'done',
+    error: null,
+    attempts: 1,
+    engine: 'fake',
+    model: 'm',
+    updated_at: '2026-12-04T10:00:00Z',
+    findings: [],
+    revision: null,
+    ...overrides,
+  }
+}
+
+/** A QA finding of a block (E12-6: a message for readers, `data` and `dismissed`). */
+export function finding(blockId: string, overrides: Partial<FindingOut> = {}): FindingOut {
+  return {
+    id: 1,
+    block_id: blockId,
+    document_idx: Number(blockId.split('-')[0]) || 0,
+    check: 'glossary',
+    severity: 'warning',
+    message: '“fox” should be translated as “raposa”.',
+    data: { term: 'fox', rendering: 'raposa' },
+    dismissed: false,
+    created_at: '2026-12-04T10:00:00Z',
+    ...overrides,
+  }
+}

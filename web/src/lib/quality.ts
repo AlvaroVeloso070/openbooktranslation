@@ -5,7 +5,7 @@
 import type { CheckFilter, CheckName, FindingSummary, Severity } from '@/lib/api/types'
 
 export const CHECK_LABELS: Record<CheckName, string> = {
-  placeholders: 'Formatting markers',
+  placeholders: 'Formatting',
   length_ratio: 'Length',
   untranslated: 'Untranslated',
   glossary: 'Glossary',
