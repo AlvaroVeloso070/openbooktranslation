@@ -72,13 +72,14 @@ jobs:
           name: release-notes
           path: release-notes.md
 
-  # 4. Install the wheel into a clean venv: obt --version (= the tag), obt doctor, obt serve.
+  # 4. Install the wheel into a clean venv: obt --version (= the tag), obt doctor, obt serve;
+  #    on Linux, macOS and Windows.
   smoke:
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.12", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:

@@ -1,4 +1,5 @@
-"""The release workflow keeps the shape E10 asks for (tag → CI → build → smoke → publish)."""
+"""The workflows keep the shape E10 asks for: the release (tag → CI → build → smoke → publish)
+and the platforms CI covers (Linux, Windows and macOS)."""
 
 from __future__ import annotations
 
@@ -85,3 +86,50 @@ def test_ci_builds_checks_and_smoke_tests_the_package() -> None:
     assert text.index("pnpm -C web build") < text.index("uv build")
     assert "scripts/check_dist.py dist/" in text
     assert "scripts/wheel_smoke.py dist/" in text
+
+
+# ---------------------------------------------------------------- platforms (E10 follow-up, E14)
+
+
+def test_ci_runs_lint_types_and_tests_on_linux_windows_and_macos() -> None:
+    python = load("ci.yml")["jobs"]["python"]
+    assert python["runs-on"] == "${{ matrix.os }}"
+    assert python["strategy"]["fail-fast"] is False
+    matrix = python["strategy"]["matrix"]
+    # every supported Python on Linux, the oldest one on Windows and macOS
+    assert matrix["os"] == ["ubuntu-latest"]
+    assert matrix["python-version"] == ["3.12", "3.13"]
+    assert matrix["include"] == [
+        {"os": "windows-latest", "python-version": "3.12"},
+        {"os": "macos-latest", "python-version": "3.12"},
+    ]
+    text = steps_text(python)
+    for command in ("ruff check", "ruff format --check", "pyright", "pytest"):
+        assert f"uv run {command}" in text
+
+
+def test_ci_builds_and_smoke_tests_the_package_on_linux_and_windows() -> None:
+    package = load("ci.yml")["jobs"]["package"]
+    assert package["runs-on"] == "${{ matrix.os }}"
+    assert package["strategy"]["fail-fast"] is False
+    assert package["strategy"]["matrix"] == {"os": ["ubuntu-latest", "windows-latest"]}
+    # one artifact per OS: matrix legs must not upload under the same name
+    [upload] = [s for s in package["steps"] if "upload-artifact" in str(s.get("uses", ""))]
+    assert upload["with"]["name"] == "dist-${{ matrix.os }}"
+
+
+@pytest.mark.parametrize("job", ["web", "detect", "e2e", "epubcheck", "pdf"])
+def test_the_other_ci_jobs_stay_on_linux(job: str) -> None:
+    assert load("ci.yml")["jobs"][job]["runs-on"] == "ubuntu-latest"
+
+
+def test_release_smoke_tests_the_wheel_on_linux_macos_and_windows(
+    release: dict[Any, Any],
+) -> None:
+    smoke = release["jobs"]["smoke"]
+    assert smoke["runs-on"] == "${{ matrix.os }}"
+    assert smoke["strategy"]["matrix"] == {
+        "os": ["ubuntu-latest", "macos-latest", "windows-latest"],
+        "python-version": ["3.12", "3.13"],
+    }
+    assert '--python "${{ matrix.python-version }}"' in steps_text(smoke)
