@@ -1,18 +1,38 @@
 /**
  * Export (`/books/:slug/export`): check the title and authors the exports are named after (E16),
- * pick a format the source allows, the device the EPUB is for, and the cover; build the book (`POST .../exports`) with staged progress; read the report; and
- * download or open earlier exports.
+ * pick a format the source allows, the device the EPUB is for or the PDF's page size, and the
+ * cover; build the book (`POST .../exports`) with staged progress; read the report; and download
+ * or open earlier exports.
  *
  * The device fills the book's `output.ereader` (E11), which the export reads from `pipeline.yaml`:
  * "Any reading app" turns the e-reader pass off; Kindle and Kobo turn it on, with the page-number
  * options. The two devices get the same EPUB today, so which of them was chosen is remembered in
  * this browser only, for the labels.
  *
- * "Open in reader" links to `/books/:slug/preview?export=<file name>`. File names carry the
- * book's title, so they may have spaces and any letter: the link encodes the name, and the
- * download links use the URLs the server gives (already encoded).
+ * The PDF's page size and table of contents fill the book's `output.pdf` (E16) the same way; the
+ * e-reader pass does not apply to a PDF, so the device choice is hidden for it.
+ *
+ * "Open in reader" links to `/books/:slug/preview?export=<file name>` for the files the reader
+ * can show (`fileKind`). A PDF opens instead in a new tab, at the URL the server serves it
+ * inline from, and a Word document has no open link. File names carry the book's title, so they
+ * may have spaces and any letter: the link encodes the name, and the download links use the URLs
+ * the server gives (already encoded).
  */
-import { AlertTriangle, BookOpen, Check, ChevronLeft, Download, FileText, ImagePlus, Languages, Loader2, Printer, TabletSmartphone } from 'lucide-react'
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  ChevronLeft,
+  Download,
+  ExternalLink,
+  FileText,
+  ImagePlus,
+  Languages,
+  Loader2,
+  Printer,
+  RectangleVertical,
+  TabletSmartphone,
+} from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
@@ -27,8 +47,9 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useBook } from '@/features/book/useBook'
 import { api } from '@/lib/api/client'
-import type { ExportFileOut, ExportOut, OutputFormat, PipelineConfig, ProjectOut } from '@/lib/api/types'
-import { formatBytes, formatNumber, formatRelative, OUTPUT_FORMAT_LABEL, validOutputFormats } from '@/lib/format'
+import { fileKind } from '@/features/preview/files'
+import type { ExportFileOut, ExportOut, OutputFormat, PdfConfig, PdfPageSize, PipelineConfig, ProjectOut } from '@/lib/api/types'
+import { formatBytes, formatNumber, formatRelative, OUTPUT_FORMAT_LABEL, PDF_PAGE_SIZE_LABEL, validOutputFormats } from '@/lib/format'
 import { numberProblem } from '@/lib/pipelineDefaults'
 import { percent } from '@/lib/progress'
 import { cn } from '@/lib/utils'
@@ -50,14 +71,22 @@ const DEVICES: { id: Device; name: string; text: string }[] = [
   { id: 'kobo', name: 'Kobo', text: 'Ready to copy over USB: the cover and page numbers Kobo shows in the library.' },
 ]
 
+const PAGE_SIZES: { id: PdfPageSize; text: string }[] = [
+  { id: 'a5', text: '148 × 210 mm, a paperback page. Easy to read on a tablet.' },
+  { id: 'a4', text: '210 × 297 mm, the usual printer paper outside North America.' },
+  { id: 'us-letter', text: '8.5 × 11 in, the usual printer paper in North America.' },
+  { id: '6x9in', text: 'A common size for printed books.' },
+]
+
 const CPP_BOUNDS = { min: 500, max: 10_000 }
 const COVER_TYPES = /^image\/(jpeg|png|webp|gif)$/
 
 const isEpub = (f: OutputFormat) => f === 'epub' || f === 'bilingual-epub'
 const downloadUrl = (url: string) => `${url}${url.includes('?') ? '&' : '?'}download=1`
-/** The reader on an export (E13-7 reads `?export=`). Word documents cannot be shown. */
-const readerUrl = (slug: string, name: string) =>
-  name.toLowerCase().endsWith('.docx') ? null : `${bookPath(slug, 'preview')}?export=${encodeURIComponent(name)}`
+/** The reader on an export (E13-7 reads `?export=`), for the files it can show: not PDFs or Word documents. */
+const readerUrl = (slug: string, name: string) => (fileKind(name) ? `${bookPath(slug, 'preview')}?export=${encodeURIComponent(name)}` : null)
+/** PDFs open in the browser's own viewer, in a new tab. */
+const isPdf = (name: string) => /\.pdf$/i.test(name)
 
 type Stage = { label: string; step: number; steps: number }
 
@@ -70,6 +99,8 @@ export function ExportPage() {
   const [device, setDevice] = useState<Device>(savedDevice)
   const [pageNumbers, setPageNumbers] = useState(true)
   const [charsPerPage, setCharsPerPage] = useState('1850')
+  const [pageSize, setPageSize] = useState<PdfPageSize>('a5')
+  const [toc, setToc] = useState(true)
   const [stage, setStage] = useState<Stage | null>(null)
   const [result, setResult] = useState<ExportOut | null>(null)
   const [history, setHistory] = useState<ExportFileOut[] | null>(null)
@@ -77,6 +108,7 @@ export function ExportPage() {
   // The format picked here, else the book's (`output.format`), else the first the source allows.
   const format = picked && formats.includes(picked) ? picked : config && formats.includes(config.output.format) ? config.output.format : formats[0]
   const epub = isEpub(format)
+  const pdf = format === 'pdf'
   const cppProblem = epub && device !== 'generic' && pageNumbers ? numberProblem(charsPerPage, null, CPP_BOUNDS) : null
 
   const loadHistory = useCallback(async () => {
@@ -97,6 +129,8 @@ export function ExportPage() {
         setDevice(deviceOf(e))
         setPageNumbers(e.page_numbers !== 'off')
         setCharsPerPage(String(e.chars_per_page))
+        setPageSize(c.output.pdf.page_size)
+        setToc(c.output.pdf.toc)
       },
       () => live && setConfigFailed(true),
     )
@@ -112,19 +146,27 @@ export function ExportPage() {
   const run = async () => {
     if (cppProblem) return
     setResult(null)
+    // The book's settings this format reads: the e-reader pass for an EPUB, the page for a PDF.
     const ereader = config && epub ? ereaderFor(device, config.output.ereader, pageNumbers, Number(charsPerPage)) : null
-    const save = !!config && !!ereader && JSON.stringify(ereader) !== JSON.stringify(config.output.ereader)
+    const pdfOptions: PdfConfig | null = config && pdf ? { ...config.output.pdf, page_size: pageSize, toc } : null
+    const output = !config
+      ? null
+      : ereader && JSON.stringify(ereader) !== JSON.stringify(config.output.ereader)
+        ? { ...config.output, ereader }
+        : pdfOptions && JSON.stringify(pdfOptions) !== JSON.stringify(config.output.pdf)
+          ? { ...config.output, pdf: pdfOptions }
+          : null
     const labels = [
-      ...(save ? [device === 'generic' ? 'Saving the export settings' : `Preparing for ${DEVICE_NAME[device]}`] : []),
-      epub ? 'Writing the EPUB' : `Writing the ${OUTPUT_FORMAT_LABEL[format]}`,
+      ...(output ? [pdf || device === 'generic' ? 'Saving the export settings' : `Preparing for ${DEVICE_NAME[device]}`] : []),
+      epub ? 'Writing the EPUB' : pdf ? 'Laying out the pages' : `Writing the ${OUTPUT_FORMAT_LABEL[format]}`,
       'Checking the file',
     ]
     let step = 0
     const next = () => setStage({ label: labels[step], step: step++, steps: labels.length })
     try {
-      if (save && config && ereader) {
+      if (output && config) {
         next()
-        setConfig(await api.savePipeline(book.slug, { ...config, output: { ...config.output, ereader } }))
+        setConfig(await api.savePipeline(book.slug, { ...config, output }))
       }
       rememberDevice(device)
       next()
@@ -244,7 +286,35 @@ export function ExportPage() {
             )}
           </AnimatePresence>
 
-          {epub && <CoverSection book={book} reload={reload} busy={!!stage} />}
+          <AnimatePresence initial={false}>
+            {pdf && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="overflow-hidden"
+              >
+                <Section title="Page size">
+                  <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4" role="radiogroup" aria-label="Page size">
+                    {PAGE_SIZES.map((p) => (
+                      <Choice key={p.id} selected={pageSize === p.id} onSelect={() => setPageSize(p.id)} disabled={!!stage || !config}>
+                        <RectangleVertical className="mb-2 size-4 text-muted-foreground" />
+                        <p className="text-[0.92rem] font-medium">{PDF_PAGE_SIZE_LABEL[p.id]}</p>
+                        <p className="mt-0.5 text-[0.82rem] leading-relaxed text-muted-foreground">{p.text}</p>
+                      </Choice>
+                    ))}
+                  </div>
+                  <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg bg-foreground/[0.03] px-4 py-3">
+                    <Switch id="ex-toc" checked={toc} onCheckedChange={setToc} disabled={!!stage || !config} />
+                    <Label htmlFor="ex-toc">Add a table of contents</Label>
+                    <span className="text-[0.82rem] text-muted-foreground">After the title page, with the page of each chapter.</span>
+                  </div>
+                </Section>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {(epub || pdf) && <CoverSection book={book} reload={reload} busy={!!stage} pdf={pdf} />}
 
           <AnimatePresence>{result && <ResultCard key={result.modified_at + result.name} result={result} slug={book.slug} />}</AnimatePresence>
 
@@ -268,6 +338,12 @@ export function ExportPage() {
                           <Link to={reader} aria-label={`Open ${f.name} in the reader`}>
                             <BookOpen /> Open
                           </Link>
+                        </Button>
+                      ) : isPdf(f.name) ? (
+                        <Button variant="ghost" size="sm" asChild>
+                          <a href={f.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${f.name} in a new tab`}>
+                            <ExternalLink /> Open
+                          </a>
                         </Button>
                       ) : (
                         <span className="w-[4.4rem]" />
@@ -317,7 +393,8 @@ export function ExportPage() {
                 className="truncate text-[0.85rem] text-muted-foreground"
               >
                 {OUTPUT_FORMAT_LABEL[format]}
-                {epub && device !== 'generic' ? ` for ${DEVICE_NAME[device]}` : ''}, {formatNumber(book.progress.total)} paragraphs
+                {epub && device !== 'generic' ? ` for ${DEVICE_NAME[device]}` : ''}
+                {pdf ? `, ${PDF_PAGE_SIZE_LABEL[pageSize]}` : ''}, {formatNumber(book.progress.total)} paragraphs
               </motion.p>
             )}
           </AnimatePresence>
@@ -370,7 +447,7 @@ function Choice({ selected, onSelect, disabled, children }: { selected: boolean;
   )
 }
 
-function CoverSection({ book, reload, busy }: { book: ProjectOut; reload: () => Promise<ProjectOut | null>; busy: boolean }) {
+function CoverSection({ book, reload, busy, pdf }: { book: ProjectOut; reload: () => Promise<ProjectOut | null>; busy: boolean; pdf: boolean }) {
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const [working, setWorking] = useState(false)
@@ -443,7 +520,13 @@ function CoverSection({ book, reload, busy }: { book: ProjectOut; reload: () => 
         </motion.div>
         <div className="min-w-0 flex-1">
           <p className="text-[0.92rem]" data-testid="cover-label">
-            {custom ? 'Your image' : book.cover === 'found' ? 'The book’s own cover' : 'The book has no cover. E-readers show its title instead.'}
+            {custom
+              ? 'Your image'
+              : book.cover === 'found'
+                ? 'The book’s own cover'
+                : pdf
+                  ? 'The book has no cover. The PDF starts with its title page.'
+                  : 'The book has no cover. E-readers show its title instead.'}
           </p>
           <p className="mt-0.5 text-[0.82rem] text-muted-foreground">Drop an image here to replace it. JPEG, PNG, WebP or GIF, up to 20 MB.</p>
           <div className="mt-3 flex gap-2">
@@ -524,6 +607,13 @@ function ResultCard({ result, slug }: { result: ExportOut; slug: string }) {
           {reader && (
             <Button size="sm" variant="outline" asChild>
               <Link to={reader}>Open in reader</Link>
+            </Button>
+          )}
+          {isPdf(result.name) && (
+            <Button size="sm" variant="outline" asChild>
+              <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label="Open the PDF in a new tab">
+                <ExternalLink /> Open
+              </a>
             </Button>
           )}
           <Button size="sm" asChild>

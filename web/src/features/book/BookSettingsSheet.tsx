@@ -1,8 +1,8 @@
 /**
  * Per-book settings in an inspector sheet: everything the MVP's Configure screen had. Languages,
  * engine, preset, chunking, style prompt, output format, the quality stages (analysis with its
- * style notes and "Run analysis now", checks, LLM review and its scope), bilingual headings, the
- * e-reader settings of EPUB exports, and the glossary. Saves `pipeline.yaml`
+ * style notes and "Run analysis now", checks, LLM review and its scope), bilingual headings, the PDF
+ * page size, the e-reader settings of EPUB exports, and the glossary. Saves `pipeline.yaml`
  * (`PUT /api/projects/{slug}/pipeline`) and the glossary (`PUT .../glossary`); the server's
  * validation errors appear next to their fields.
  */
@@ -21,9 +21,9 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { EngineModelSelect } from '@/features/translate/EngineModelSelect'
 import { ApiError, api, reportError } from '@/lib/api/client'
-import type { PipelineConfig, PresetOut, ProjectOut } from '@/lib/api/types'
+import type { PdfPageSize, PipelineConfig, PresetOut, ProjectOut } from '@/lib/api/types'
 import { applyPreset, cleanGlossary, clone, fieldId, glossaryPath, isFormField, mapFieldErrors, matchingPreset, sameData } from '@/lib/configForm'
-import { formatDateTime, formatLabel } from '@/lib/format'
+import { formatDateTime, formatLabel, PDF_PAGE_SIZE_LABEL } from '@/lib/format'
 import { languageName } from '@/lib/languages'
 import { cn } from '@/lib/utils'
 import { useEngines } from '@/stores/engines'
@@ -374,6 +374,22 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
                 <SelectContent position="popper">
                   <SelectItem value="both">Original / translation</SelectItem>
                   <SelectItem value="translation">Translation only</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+          {book.output_formats.includes('pdf') && (
+            <Field label="PDF page size" path="output.pdf.page_size" error={err('output.pdf.page_size')} inline>
+              <Select value={config.output.pdf.page_size} onValueChange={(v) => edit((d) => void (d.output.pdf.page_size = v as PdfPageSize))}>
+                <SelectTrigger id={fieldId('output.pdf.page_size')} className="min-w-44">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  {(Object.keys(PDF_PAGE_SIZE_LABEL) as PdfPageSize[]).map((s) => (
+                    <SelectItem key={s} value={s}>
+                      {PDF_PAGE_SIZE_LABEL[s]}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </Field>
