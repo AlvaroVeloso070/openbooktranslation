@@ -74,6 +74,50 @@ class ApiKeyIn(_In):
     """20 to 400 printable ASCII characters, without spaces."""
 
 
+class QuitOut(BaseModel):
+    status: Literal["stopping"] = "stopping"
+
+
+class UpdateOutcomeOut(BaseModel):
+    """How the update before this start went (``obt launch --after-update``)."""
+
+    ok: bool
+    old_version: str | None = None
+    new_version: str | None = None
+    error: str | None = None
+    """Why the update failed (the details are in ``logs/update.log``)."""
+    at: datetime | None = None
+    """When the helper finished (tells one update's notice from the next)."""
+
+
+class UpdateOut(BaseModel):
+    """The update status (ADR 0011). PyPI is asked only with ``?check=1`` or, with
+    ``updates.auto`` true, when the last check is 24 hours old."""
+
+    current: str
+    """The installed version."""
+    latest: str | None
+    """A newer version found by a check in this run (``None``: none found, or not checked)."""
+    method: Literal["uv-tool", "uvx", "editable", "other"]
+    """How the app was installed; only ``uv-tool`` (the installer script) updates itself."""
+    auto: bool | None
+    """``updates.auto``: ``null`` means the user was not asked yet."""
+    last_check: datetime | None
+    checked: bool
+    """Whether this request asked PyPI."""
+    error: str | None = None
+    """Why a check asked for with ``?check=1`` failed."""
+    can_apply: bool
+    """``POST /api/system/update/apply`` would update to ``latest``."""
+    command: str
+    """The command that updates this kind of install by hand."""
+    after_update: UpdateOutcomeOut | None = None
+
+
+class UpdateApplyOut(BaseModel):
+    status: Literal["restarting"] = "restarting"
+
+
 class PresetOut(BaseModel):
     name: str
     config: dict[str, Any]
@@ -116,6 +160,22 @@ class EngineSettingsIn(BaseModel):
     """An absolute path to the tool or to its folder; ``null`` or empty: look for it again."""
 
 
+class UpdateSettingsOut(BaseModel):
+    """The opt-in update check (ADR 0011)."""
+
+    auto: bool | None = None
+    """``true``: check daily and update by itself; ``false``: only when asked; ``null``: the
+    user was not asked yet (no automatic check)."""
+    last_check: datetime | None = None
+    """When PyPI was last asked (read-only)."""
+
+
+class UpdateSettingsIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    auto: bool | None = None
+
+
 class SettingsOut(BaseModel):
     """The app's resolved settings. The first group is editable with ``PUT /api/settings``."""
 
@@ -134,6 +194,7 @@ class SettingsOut(BaseModel):
     keep their ``pipeline.yaml``)."""
     engines: dict[str, EngineSettingsOut] = Field(default_factory=dict[str, EngineSettingsOut])
     """Per-engine settings, by engine id (only engines with something set)."""
+    updates: UpdateSettingsOut = Field(default_factory=UpdateSettingsOut)
     overridden: list[str]
     """Editable settings whose value comes from a flag or an environment variable, so an edit
     is saved but has no effect until it is removed there."""
@@ -162,6 +223,9 @@ class SettingsIn(BaseModel):
     engines: dict[str, EngineSettingsIn | None] | None = None
     """Per-engine settings, merged by engine id: engines left out keep theirs, an engine set to
     ``null`` (or with ``cli_path: null``) loses them; ``engines: null`` resets every engine."""
+    updates: UpdateSettingsIn | None = None
+    """``{"auto": true|false|null}``; ``null`` (or ``updates: null``) means "not asked yet".
+    ``last_check`` is kept."""
 
 
 # ---------------------------------------------------------------- projects

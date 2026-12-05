@@ -97,9 +97,14 @@ jobs:
           --expect-version "${{ needs.build.outputs.version }}"
           --python "${{ matrix.python-version }}"
 
+  # 4b. The installer scripts, shortcuts, launcher and self-update on Linux, macOS and Windows.
+  installer-e2e:
+    needs: build
+    uses: ./.github/workflows/installer-e2e.yml
+
   # 5. Publish with trusted publishing (OIDC): no API token is stored anywhere.
   publish-testpypi:
-    needs: [build, smoke]
+    needs: [build, smoke, installer-e2e]
     if: needs.build.outputs.prerelease == 'true'
     runs-on: ubuntu-latest
     environment:
@@ -117,7 +122,7 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
 
   publish-pypi:
-    needs: [build, smoke]
+    needs: [build, smoke, installer-e2e]
     if: needs.build.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     environment:
@@ -132,7 +137,8 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
 
-  # 6. A GitHub release with the changelog section and the artifacts.
+  # 6. A GitHub release with the changelog section, the artifacts and the installer scripts
+  #    (…/releases/latest/download/install.sh and install.ps1 are the stable one-liner URLs).
   github-release:
     needs: [build, publish-testpypi, publish-pypi]
     if: >-
@@ -142,6 +148,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7 # for scripts/install/
       - uses: actions/download-artifact@v4
         with:
           name: release-dist
@@ -157,6 +164,7 @@ jobs:
           flags=()
           if [[ "$PRERELEASE" == "true" ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" dist/* \
+            scripts/install/install.sh scripts/install/install.ps1 \
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
             --notes-file release-notes.md \

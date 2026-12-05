@@ -1,11 +1,13 @@
-import { BookOpen, Download, Languages, Library, PenLine, Search, Settings } from 'lucide-react'
+import { BookOpen, Download, Info, Languages, Library, MoreHorizontal, PenLine, Power, Search, Settings } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, type ReactNode } from 'react'
 import { Link, useLocation, useMatch } from 'react-router'
 import { CoverArt } from '@/components/CoverArt'
 import { Ring } from '@/components/Motion'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { activeBooks, livePercent } from '@/features/library/libraryView'
+import { requestQuit } from '@/features/system/quit'
 import { cn } from '@/lib/utils'
 import { useLibrary, useLibraryBook } from '@/stores/library'
 import { useServer } from '@/stores/server'
@@ -96,6 +98,33 @@ function ServerStatus() {
       <span className={cn('size-1.5 shrink-0 rounded-full', dot)} />
       <span className="min-w-0 truncate text-[0.85rem] text-muted-foreground">{label}</span>
     </button>
+  )
+}
+
+/** The ⋯ menu in the footer: About, and Quit (stops the local server, E14-1). */
+function AppMenu() {
+  const openSettings = useUi((s) => s.openSettings)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="More"
+          className="grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <MoreHorizontal className="size-4" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="w-52">
+        <DropdownMenuItem onSelect={() => openSettings('about')}>
+          <Info /> About OpenBookTranslation
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={requestQuit}>
+          <Power /> Quit
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -217,6 +246,7 @@ export function Sidebar() {
           </TooltipTrigger>
           <TooltipContent side="top">Settings {modKey()},</TooltipContent>
         </Tooltip>
+        <AppMenu />
       </div>
     </aside>
   )

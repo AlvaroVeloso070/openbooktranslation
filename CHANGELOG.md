@@ -31,10 +31,14 @@ The first release (MVP). Rename this section to `## [0.1.0] - YYYY-MM-DD` before
 - **Command line:** `obt translate`, `obt projects list|show|delete`, `obt export`, `obt analyze`, `obt qa`, `obt doctor`, `obt serve`, `obt version`.
 - **Packaging:** one command runs everything: `uvx openbooktranslation serve`. The wheel ships the built interface, so Node.js is not needed.
 - **Windows:** the tests and the wheel's install-and-serve check run on Windows in CI (and the tests on macOS). On Windows, a Codex or Gemini run that times out or is cancelled is stopped with its whole process tree, Ctrl-Break stops `obt serve` cleanly, and a busy port is never shared with another server.
+- **One-line installer** for Linux, macOS (`curl -LsSf …/releases/latest/download/install.sh | sh`) and Windows (`powershell -ExecutionPolicy Bypass -c "irm …/install.ps1 | iex"`): installs uv if needed, the app with `uv tool install` (options `--with pdf,qa`, `--no-launch`, `--no-desktop`), an **OpenBookTranslation** entry in the app menu / `~/Applications` / Start menu and on the desktop, and opens the app. `obt uninstall [--purge]` removes it again (keeping your books unless `--purge`).
+- **App launcher:** `obt launch` (what the icons run; `obt-app` without a console window) starts the app in the background or brings you back to the one already running; **Quit** in the sidebar's ⋯ menu or the command palette stops it. `obt shortcuts install|remove` manages the icons.
+- **Updates, opt-in:** Settings → About asks once whether the app may check PyPI for new releases (at most daily, no identifier; see [ADR 0011](docs/adr/0011-opt-in-update-check.md)); **Check now** checks on demand. Installs made by the installer update with **Update and restart** (or at launch, with automatic checks on) and say "Updated to X" afterwards; other installs are shown the command to run.
 - **Documentation:** a [user guide](docs/user-guide.md).
 
 ### Security
 
 - The server binds to `127.0.0.1`, checks `Host` and `Origin`, limits upload sizes and sends a strict Content Security Policy. FastAPI's built-in OpenTelemetry support is switched off: there is no telemetry.
+- The app contacts nothing by itself unless you turn on the update check; then only `pypi.org`, once a day at most.
 
 [Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/commits/main

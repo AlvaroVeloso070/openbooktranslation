@@ -131,6 +131,7 @@ def create_app(
         sleep=sleep,
         installs=install_runner or InstallRunner(),
         fake_setup=fake_setup,
+        latest_version=opts.latest_version,
     )
 
     def on_install_finished(run: InstallRun) -> str | None:

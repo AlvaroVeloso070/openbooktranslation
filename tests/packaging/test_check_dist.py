@@ -34,10 +34,20 @@ PACKAGE_FILES = {
     "openbooktranslation/pipeline/presets/fast.yaml": "",
     "openbooktranslation/pipeline/presets/quality.yaml": "",
     "openbooktranslation/pipeline/prompts/translate.j2": "",
+    "openbooktranslation/update_helper.py": "",
+    **{
+        f"openbooktranslation/assets/icons/openbooktranslation{suffix}": "icon"
+        for suffix in (
+            *(f"-{size}.png" for size in (16, 32, 48, 64, 128, 256, 512)),
+            ".icns",
+            ".ico",
+        )
+    },
 }
 ENTRY_POINTS = (
     "[console_scripts]\nobt = openbooktranslation.cli:app\n"
     "openbooktranslation = openbooktranslation.cli:app\n"
+    "\n[gui_scripts]\nobt-app = openbooktranslation.cli:launch_gui\n"
 )
 
 
@@ -150,7 +160,32 @@ def test_a_wheel_without_the_console_scripts_fails(tmp_path: Path) -> None:
     assert check_wheel(wheel) == [
         "missing console script 'obt'",
         "missing console script 'openbooktranslation'",
+        "missing GUI script 'obt-app'",
     ]
+
+
+def test_the_gui_script_must_be_a_gui_script(tmp_path: Path) -> None:
+    files = wheel_files()
+    files[f"openbooktranslation-{VERSION}.dist-info/entry_points.txt"] = (
+        "[console_scripts]\nobt = a:b\nopenbooktranslation = a:b\nobt-app = a:c\n"
+    )
+    wheel = write_wheel(tmp_path / "a.whl", files)
+
+    assert check_wheel(wheel) == ["missing GUI script 'obt-app'"]
+
+
+def test_a_wheel_without_the_icons_or_the_update_helper_fails(tmp_path: Path) -> None:
+    files = {
+        k: v for k, v in wheel_files().items() if "/assets/" not in k and "update_helper" not in k
+    }
+    wheel = write_wheel(tmp_path / "a.whl", files)
+
+    problems = check_wheel(wheel)
+
+    assert "missing openbooktranslation/update_helper.py" in problems
+    assert "missing openbooktranslation/assets/icons/openbooktranslation.icns" in problems
+    assert "missing openbooktranslation/assets/icons/openbooktranslation.ico" in problems
+    assert "missing openbooktranslation/assets/icons/openbooktranslation-512.png" in problems
 
 
 def test_a_wheel_without_metadata_fails(tmp_path: Path) -> None:

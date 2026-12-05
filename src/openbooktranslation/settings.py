@@ -24,6 +24,9 @@ These come from ``settings.yaml`` only (the settings window of the web UI edits 
   a command-line engine (``claude``, ``codex``, ``gemini``) is when it is not found on ``PATH``
   or in a standard install folder (``engines/locate.py``, ADR 0012). An absolute path to the
   executable or to its folder.
+- ``updates``: the opt-in update check (ADR 0011). ``updates.auto`` is ``true``, ``false`` or
+  ``null`` (not asked yet, the default); only ``true`` allows automatic checks.
+  ``updates.last_check`` is the time of the last check, written by the app.
 
 ``settings.yaml`` never holds a credential: :func:`save_settings_file` refuses any key or value
 that looks like one (the Anthropic API key lives in the OS keychain, ADR 0010).
@@ -34,6 +37,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 
@@ -83,6 +87,7 @@ EDITABLE_FIELDS = (
     "log_level",
     "pipeline_defaults",
     "engines",
+    "updates",
 )
 """Settings the web UI may change (``PUT /api/settings``); none of them needs a restart."""
 RESTART_FIELDS: frozenset[str] = frozenset()
@@ -211,6 +216,22 @@ def _check_engines(value: dict[str, EngineSettings]) -> dict[str, EngineSettings
     return {engine_id: entry for engine_id, entry in value.items() if entry.cli_path is not None}
 
 
+class UpdateSettings(BaseModel):
+    """The opt-in update check (``updates`` in ``settings.yaml``, ADR 0011)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auto: bool | None = None
+    """``True``: check (and, for installer-based installs, apply) updates by themselves.
+    ``False``: never check unless asked. ``None``: not asked yet; behaves like ``False``."""
+    last_check: datetime | None = None
+    """When PyPI was last asked for the newest version (written by the app)."""
+
+    @property
+    def is_empty(self) -> bool:
+        return self.auto is None and self.last_check is None
+
+
 class FileSettings(BaseModel):
     """The optional ``settings.yaml`` file. Unknown keys are rejected."""
 
@@ -233,6 +254,8 @@ class FileSettings(BaseModel):
     """A partial pipeline config applied over the preset of every new project."""
     engines: dict[str, EngineSettings] = Field(default_factory=dict[str, EngineSettings])
     """Per-engine settings, by engine id (only command-line engines have any)."""
+    updates: UpdateSettings = Field(default_factory=UpdateSettings)
+    """The opt-in update check (ADR 0011)."""
 
     _engine = field_validator("default_engine")(_check_engine)
     _engines = field_validator("engines")(_check_engines)
@@ -257,6 +280,7 @@ class Settings(BaseModel):
     max_upload_mb: int = Field(default=DEFAULT_MAX_UPLOAD_MB, ge=1)
     pipeline_defaults: dict[str, Any] = Field(default_factory=dict[str, Any])
     engines: dict[str, EngineSettings] = Field(default_factory=dict[str, EngineSettings])
+    updates: UpdateSettings = Field(default_factory=UpdateSettings)
     sources: dict[str, SettingSource] = Field(default_factory=dict[str, SettingSource])
     """Where each value came from; fields missing here have their built-in default."""
 
@@ -267,6 +291,11 @@ class Settings(BaseModel):
     @property
     def logs_dir(self) -> Path:
         return self.data_dir / "logs"
+
+    @property
+    def run_dir(self) -> Path:
+        """Files of the running app (``instance.json``), removed when it stops."""
+        return self.data_dir / "run"
 
     def source(self, name: str) -> SettingSource:
         return self.sources.get(name, "default")
@@ -333,7 +362,7 @@ def save_settings_file(path: Path, settings: FileSettings) -> None:
     """Write ``settings.yaml`` atomically (temporary file + rename), with only the values that
     are set. Raises :class:`SettingsError` if anything in it looks like a credential."""
     data = settings.model_dump(mode="json", exclude_none=True)
-    for name in ("pipeline_defaults", "engines"):
+    for name in ("pipeline_defaults", "engines", "updates"):
         if not data.get(name):
             data.pop(name, None)
     offending = credential_paths(data)
@@ -387,7 +416,7 @@ def apply_file_settings(settings: Settings, file_settings: FileSettings) -> Sett
         if sources.get(name) in ("flag", "env"):
             continue
         value = getattr(file_settings, name)
-        if value is None or value == {}:
+        if value is None or value == {} or (isinstance(value, UpdateSettings) and value.is_empty):
             values.pop(name)
             sources.pop(name, None)
         else:
@@ -395,6 +424,16 @@ def apply_file_settings(settings: Settings, file_settings: FileSettings) -> Sett
             sources[name] = "file"
     values["sources"] = sources
     return Settings.model_validate(values)
+
+
+def record_update_check(path: Path, when: datetime) -> FileSettings:
+    """Write ``updates.last_check`` into ``settings.yaml`` (the rest of the file is kept) and
+    return the new file settings."""
+    current = load_settings_file(path)
+    updates = current.updates.model_copy(update={"last_check": when})
+    new_file = current.model_copy(update={"updates": updates})
+    save_settings_file(path, new_file)
+    return new_file
 
 
 def _format_errors(exc: ValidationError) -> str:

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import os
 import platform
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
@@ -1117,3 +1118,207 @@ def serve(
         _fail(str(exc), EXIT_USAGE)
     except OSError as exc:
         _fail(f"cannot listen on {config.host}:{config.port}: {exc}")
+
+
+# ---------------------------------------------------------------- launch (E14)
+
+
+def _launch(ctx: typer.Context, no_browser: bool, after_update: bool, gui: bool) -> None:
+    from openbooktranslation.launcher import LaunchOptions
+    from openbooktranslation.launcher import launch as run_launcher
+
+    settings = _state(ctx).settings()
+    configure_logging(settings.log_level, settings.data_dir)
+    options = LaunchOptions(open_browser=not no_browser, after_update=after_update, gui=gui)
+    try:
+        code = run_launcher(settings, options, announce=typer.echo)
+    except KeyboardInterrupt:
+        typer.echo("Stopped.")
+        return
+    except OSError as exc:
+        _fail(f"cannot start the server: {exc}")
+    if code:
+        raise typer.Exit(code=code)
+
+
+NoBrowser = Annotated[bool, typer.Option("--no-browser", help="Do not open the browser.")]
+AfterUpdate = Annotated[
+    bool,
+    typer.Option("--after-update", hidden=True, help="Started by the update helper."),
+]
+
+
+@app.command()
+def launch(
+    ctx: typer.Context, no_browser: NoBrowser = False, after_update: AfterUpdate = False
+) -> None:
+    """Open the app: start it on a free local port, or reuse it if it already runs.
+
+    What the desktop shortcuts run. Rate-limited jobs resume by themselves; Quit in the app's
+    menu stops it. With automatic updates on (Settings → About), a newer version is installed
+    first, at most once a day.
+    """
+    _launch(ctx, no_browser, after_update, gui=False)
+
+
+def launch_gui() -> None:
+    """Entry point of ``obt-app``: ``obt launch`` as a GUI script (no console window on
+    Windows), so the standard streams may be missing."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+    app(["launch", *sys.argv[1:]], prog_name="obt-app")
+
+
+# ---------------------------------------------------------------- shortcuts (E14)
+
+
+shortcuts_app = typer.Typer(
+    help="Add or remove the OpenBookTranslation icon in the app menu.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+app.add_typer(shortcuts_app, name="shortcuts")
+
+
+@shortcuts_app.command("install")
+def shortcuts_install(
+    desktop_icon: Annotated[
+        bool,
+        typer.Option("--desktop/--no-desktop", help="Also put an icon on the desktop."),
+    ] = True,
+) -> None:
+    """Add the app to the app menu (and the desktop). Running it again rewrites them."""
+    from openbooktranslation import desktop
+
+    try:
+        launcher = desktop.find_launcher()
+        written = desktop.install_shortcuts(
+            launcher,
+            version=__version__,
+            home=Path.home(),
+            env=dict(os.environ),
+            desktop=desktop_icon,
+        )
+    except (desktop.LauncherNotFound, desktop.ShortcutError, OSError) as exc:
+        _fail(str(exc))
+    typer.echo(f"Shortcuts for {' '.join(launcher.command())}:")
+    for path in written:
+        typer.echo(f"  {path}")
+
+
+@shortcuts_app.command("remove")
+def shortcuts_remove() -> None:
+    """Remove the app's icons from the app menu and the desktop."""
+    from openbooktranslation import desktop
+
+    try:
+        removed = desktop.remove_shortcuts(home=Path.home(), env=dict(os.environ))
+    except (desktop.ShortcutError, OSError) as exc:
+        _fail(str(exc))
+    if not removed:
+        typer.echo("No shortcuts to remove.")
+    for path in removed:
+        typer.echo(f"Removed {path}")
+
+
+# ---------------------------------------------------------------- install / uninstall (E14)
+
+
+@app.command("record-install", hidden=True)
+def record_install(
+    ctx: typer.Context,
+    uv_path: Annotated[Path, typer.Option("--uv-path", help="Absolute path of uv.")],
+    tool_dir: Annotated[
+        Path | None, typer.Option("--tool-dir", help="uv's tool folder (`uv tool dir`).")
+    ] = None,
+) -> None:
+    """Write install.json for the installer scripts (the app may then update itself)."""
+    from openbooktranslation import updates
+
+    settings = _state(ctx).settings()
+    info = updates.InstallInfo(
+        method="uv-tool",
+        uv_path=str(uv_path.absolute()),
+        installed_at=datetime.now(UTC),
+        tool_dir=None if tool_dir is None else str(tool_dir.absolute()),
+    )
+    typer.echo(f"Wrote {updates.write_install_info(settings.data_dir, info)}")
+
+
+def _stop_running_app(settings: Settings) -> list[int]:
+    """Ask a running app to quit; the pids to wait for."""
+    from openbooktranslation import instance
+
+    running = instance.find_running(instance.instance_path(settings.run_dir))
+    if running is None:
+        return []
+    typer.echo(f"Stopping the running app (pid {running.pid})…")
+    if not instance.request_quit(running.url):
+        typer.echo("It did not agree to stop; close it with Quit in its menu.", err=True)
+    return [running.pid]
+
+
+def _data_contents(data_dir: Path) -> list[str]:
+    if not data_dir.is_dir():
+        return []
+    return [str(child) for child in sorted(data_dir.iterdir())]
+
+
+@app.command()
+def uninstall(
+    ctx: typer.Context,
+    purge: Annotated[
+        bool,
+        typer.Option("--purge", help="Also delete the data folder: every book and translation."),
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Remove the app: its shortcuts, install.json and (for installer-based installs) the
+    program. Your books and translations stay in the data folder unless --purge."""
+    from openbooktranslation import desktop, updates
+    from openbooktranslation.update_helper import wait_for_exit
+
+    settings = _state(ctx).settings()
+    data_dir = settings.data_dir
+    method = updates.detect_install_method(data_dir)
+    info = updates.read_install_info(data_dir)
+    if purge:
+        contents = _data_contents(data_dir)
+        typer.echo(f"--purge deletes the data folder {data_dir}:")
+        for item in contents or ["(empty)"]:
+            typer.echo(f"  {item}")
+        if not yes:
+            typer.confirm("Delete all of it, books and translations included?", abort=True)
+    elif not yes:
+        typer.confirm(f"Remove OpenBookTranslation? Your books stay in {data_dir}.", abort=True)
+
+    waiting = _stop_running_app(settings)
+    if waiting and not wait_for_exit(waiting, timeout=30):
+        _fail("the running app did not stop; close it with Quit, then try again")
+    try:
+        for path in desktop.remove_shortcuts(home=Path.home(), env=dict(os.environ)):
+            typer.echo(f"Removed {path}")
+    except (desktop.ShortcutError, OSError) as exc:
+        typer.echo(f"Could not remove the shortcuts: {exc}", err=True)
+    updates.install_info_path(data_dir).unlink(missing_ok=True)
+    if purge and data_dir.is_dir():
+        shutil.rmtree(data_dir)
+        typer.echo(f"Deleted {data_dir}")
+    elif data_dir.is_dir():
+        typer.echo(f"Your books stay in {data_dir}")
+
+    if method == "uv-tool" and info is not None and Path(info.uv_path).is_file():
+        log = None if purge else data_dir / "logs" / updates.UPDATE_LOG
+        updates.start_uninstall(uv_path=info.uv_path, wait_pids=[os.getpid()], log=log)
+        typer.echo("Removing the program (uv tool uninstall openbooktranslation)…")
+    else:
+        typer.echo(f"Remove the program itself with: {_uninstall_command(method)}")
+
+
+def _uninstall_command(method: str) -> str:
+    if method == "uvx":
+        return "nothing to do (uvx keeps no installation; `uv cache clean` frees the space)"
+    if method == "editable":
+        return "delete the checkout folder"
+    return "uv tool uninstall openbooktranslation (or pip uninstall openbooktranslation)"
