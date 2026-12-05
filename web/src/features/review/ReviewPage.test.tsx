@@ -129,7 +129,6 @@ async function openReview() {
 
 beforeEach(() => {
   resetStores()
-  useReviewStore.setState({ pageSize: 200 })
   FakeObserver.all = []
   vi.stubGlobal('IntersectionObserver', FakeObserver)
   stored = {

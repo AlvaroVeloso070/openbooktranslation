@@ -11,7 +11,7 @@ import { Slider } from '@/components/ui/slider'
 import { defaultTargetLanguage, languageName } from '@/lib/languages'
 import { schemaField } from '@/lib/pipelineDefaults'
 import { defaultEngine, FALLBACK_PRESET, useAppSettings } from '@/stores/appSettings'
-import { modelName, useEngineStatus } from '@/stores/engineStatus'
+import { modelName, useEngines } from '@/stores/engines'
 import { useUi } from '@/stores/ui'
 import { presetName } from '../labels'
 import { Alert, Group, Lead, NumberField, ResetDefaults, Row, SettingsGate } from '../parts'
@@ -35,9 +35,9 @@ export function TranslationPanel() {
 function TranslationForm({ panel }: { panel: SettingsPanel }) {
   const settings = panel.settings!
   const presets = useAppSettings((s) => s.presets)
-  const engines = useEngineStatus((s) => s.engines)
+  const engines = useEngines((s) => s.engines)
   const current = defaultEngine({ settings, presets })
-  const models = useEngineStatus((s) => s.models[current.id])
+  const models = useEngines((s) => s.models[current.id])
   const preset = settings.default_preset ?? FALLBACK_PRESET
   const presetNames = presets.length > 0 ? presets.map((p) => p.name) : ['fast', 'quality']
   const concurrencyField = schemaField(panel.schema, 'engine.concurrency')
@@ -47,8 +47,8 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
   const [problems, setProblems] = useState<Record<string, string | null>>({})
 
   useEffect(() => {
-    void useEngineStatus.getState().load()
-    void useEngineStatus.getState().loadModels(current.id)
+    void useEngines.getState().load()
+    void useEngines.getState().loadModels(current.id)
   }, [current.id])
 
   const engineName = engines.find((e) => e.id === current.id)?.display_name ?? current.id
@@ -82,7 +82,7 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
             items={presetNames.map((name) => ({ value: name, label: presetName(name) }))}
           />
         </Row>
-        <Row label="Engine and model" hint={[engineName, modelName(models, current.model)].filter(Boolean).join(' · ')}>
+        <Row label="Engine and model" hint={[engineName, current.model && modelName(models, current.model)].filter(Boolean).join(' · ')}>
           <Button size="sm" variant="outline" onClick={() => useUi.getState().set({ settingsSection: 'engines', settingsEngine: current.id })}>
             Change…
           </Button>

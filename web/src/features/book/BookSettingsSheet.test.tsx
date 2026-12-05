@@ -1,7 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useEngines } from '@/features/translate/engines'
 import type { GlossaryEntry, PipelineConfig } from '@/lib/api/types'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { config, jsonResponse, project, summary } from '@/lib/testing/fixtures'
@@ -51,7 +50,6 @@ const saveButton = () => screen.getByRole('button', { name: 'Save' })
 
 beforeEach(() => {
   resetStores()
-  useEngines.getState().reset()
   MockEventSource.reset()
   vi.stubGlobal('EventSource', MockEventSource)
   vi.spyOn(toast, 'error').mockImplementation(() => 1)

@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { EngineOut } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { defaultEngine, useAppSettings } from '@/stores/appSettings'
-import { useEngineStatus } from '@/stores/engineStatus'
+import { useEngines } from '@/stores/engines'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import { ApiKeyField } from '../ApiKeyField'
@@ -23,8 +23,8 @@ import { Alert, Lead, SettingsGate, WithCommands } from '../parts'
 import { useSettingsPanel } from '../useSettingsPanel'
 
 export function EnginesPanel() {
-  const engines = useEngineStatus((s) => s.engines)
-  const status = useEngineStatus((s) => s.status)
+  const engines = useEngines((s) => s.engines)
+  const status = useEngines((s) => s.status)
   const override = useServer((s) => s.health?.engine_override)
   const focus = useUi((s) => s.settingsEngine)
   const panel = useSettingsPanel()
@@ -35,7 +35,7 @@ export function EnginesPanel() {
   const open = chosen === undefined ? current.id : chosen
 
   useEffect(() => {
-    void useEngineStatus.getState().load()
+    void useEngines.getState().load()
   }, [])
 
   // The fake engine is for tests and demos: listed only when it is in use.
@@ -48,7 +48,7 @@ export function EnginesPanel() {
         {status === 'error' && engines.length === 0 ? (
           <Alert>
             <p>The engines could not be listed.</p>
-            <Button size="sm" variant="outline" className="mt-2" onClick={() => void useEngineStatus.getState().load()}>
+            <Button size="sm" variant="outline" className="mt-2" onClick={() => void useEngines.getState().load()}>
               Try again
             </Button>
           </Alert>
@@ -101,13 +101,13 @@ function EngineCard({
   defaultModel: string | null
   onUse: (model: string) => Promise<boolean>
 }) {
-  const health = useEngineStatus((s) => s.health[engine.id])
-  const checking = useEngineStatus((s) => !!s.checking[engine.id])
+  const health = useEngines((s) => s.health[engine.id]?.result ?? null)
+  const checking = useEngines((s) => !!s.health[engine.id]?.checking)
   const pill = health ? HEALTH_TEXT[health.status] : { label: 'Not checked', tone: 'text-faint bg-foreground/[0.04]' }
   const bodyId = `engine-${engine.id}`
 
   const check = async () => {
-    const result = await useEngineStatus.getState().check(engine.id)
+    const result = await useEngines.getState().check(engine.id)
     if (result?.status === 'ok') toast(`${engine.display_name} is ready`)
   }
 
@@ -186,7 +186,7 @@ function ModelRow({
   defaultModel: string | null
   onUse: (model: string) => Promise<boolean>
 }) {
-  const list = useEngineStatus((s) => s.models[engine.id])
+  const list = useEngines((s) => s.models[engine.id])
   const [loading, setLoading] = useState(!list)
   const [picked, setPicked] = useState<string | null>(null)
   const [typed, setTyped] = useState('')
@@ -194,7 +194,7 @@ function ModelRow({
 
   useEffect(() => {
     let live = true
-    void useEngineStatus
+    void useEngines
       .getState()
       .loadModels(engine.id)
       .finally(() => live && setLoading(false))

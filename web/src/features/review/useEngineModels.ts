@@ -1,10 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { api } from '@/lib/api/client'
-import type { components } from '@/lib/api/schema'
-import type { EngineOut } from '@/lib/api/types'
-import { reviewApi } from './reviewApi'
-
-type ModelInfo = components['schemas']['ModelInfo']
+import { useEffect, useMemo } from 'react'
+import type { ModelInfo } from '@/lib/api/types'
+import { modelName, useEngines } from '@/stores/engines'
 
 export interface EngineModels {
   /** The models of the book's engine (empty while loading or when the engine lists none). */
@@ -17,34 +13,23 @@ export interface EngineModels {
   modelName: (id: string) => string
 }
 
-/** The engines and the models of the book's engine (`GET /api/engines`, `GET /api/engines/{id}/models`). */
+/** The engines and the models of the book's engine, from the shared engines store (`@/stores/engines`). */
 export function useEngineModels(engineId: string): EngineModels {
-  const [engines, setEngines] = useState<EngineOut[]>([])
-  const [list, setList] = useState<{ engine: string; models: ModelInfo[]; reason: string | null } | null>(null)
+  const engines = useEngines((s) => s.engines)
+  const list = useEngines((s) => s.models[engineId])
 
   useEffect(() => {
-    let live = true
-    api.engines({ toast: false }).then(
-      (items) => live && setEngines(items),
-      () => {},
-    )
-    reviewApi.models(engineId, { toast: false }).then(
-      (result) => live && setList({ engine: engineId, models: result.models, reason: result.unavailable_reason ?? null }),
-      () => live && setList({ engine: engineId, models: [], reason: null }),
-    )
-    return () => {
-      live = false
-    }
+    void useEngines.getState().load()
+    void useEngines.getState().loadModels(engineId)
   }, [engineId])
 
-  const current = list?.engine === engineId ? list : null
   return useMemo(
     () => ({
-      models: current?.models ?? [],
-      reason: current?.reason ?? null,
+      models: list?.models ?? [],
+      reason: list?.unavailable_reason ?? null,
       engineName: (id: string) => engines.find((e) => e.id === id)?.display_name ?? id,
-      modelName: (id: string) => current?.models.find((m) => m.id === id)?.display_name ?? id,
+      modelName: (id: string) => modelName(list, id),
     }),
-    [engines, current],
+    [engines, list],
   )
 }

@@ -7,7 +7,6 @@ import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { config, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { MockEventSource } from '@/lib/testing/mockEventSource'
 import { useServer } from '@/stores/server'
-import { useEngines } from './engines'
 
 const SLUG = 'three-fables'
 const BASE = `/api/projects/${SLUG}`
@@ -83,7 +82,6 @@ const bookBar = () => screen.getByRole('progressbar', { name: 'Book translated' 
 
 beforeEach(() => {
   resetStores()
-  useEngines.getState().reset()
   MockEventSource.reset()
   vi.stubGlobal('EventSource', MockEventSource)
   vi.spyOn(toast, 'error').mockImplementation(() => 1)

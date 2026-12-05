@@ -11,8 +11,12 @@ import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
 import { routes } from '@/app/router'
+import { PAGE_SIZE, useReviewStore } from '@/features/review/reviewStore'
 import { useAppearance } from '@/stores/appearance'
+import { useAppSettings } from '@/stores/appSettings'
+import { useEngines } from '@/stores/engines'
 import { useLibrary } from '@/stores/library'
+import { useReaderPrefs } from '@/stores/reader'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import { jsonResponse } from './fixtures'
@@ -40,11 +44,25 @@ export function mockApi(table: Record<string, Handler>) {
   }
 }
 
-/** Put the shared stores back to their first state (between tests). */
+/** Put every store back to its first state (between tests). */
 export function resetStores() {
-  useLibrary.setState({ books: [], status: 'idle', error: null })
+  useLibrary.getState().reset()
   useServer.setState({ health: null, offline: false })
   useUi.setState({ settingsOpen: false, settingsSection: 'appearance', settingsEngine: null, paletteOpen: false, importFile: null })
+  useAppSettings.getState().reset()
+  useEngines.getState().reset()
+  useReaderPrefs.getState().reset()
+  // `generation` moves on, so answers to a test that has ended are dropped.
+  useReviewStore.setState((s) => ({
+    slug: null,
+    filter: 'all',
+    query: '',
+    pageSize: PAGE_SIZE,
+    chapters: {},
+    issues: null,
+    busy: {},
+    generation: s.generation + 1,
+  }))
   useAppearance.getState().reset()
   // Transitions are not what these tests look at.
   useAppearance.setState({ reduceMotion: true })

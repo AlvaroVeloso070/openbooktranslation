@@ -1,7 +1,7 @@
 /**
  * The Review screen's calls that `api` in `@/lib/api/client` does not cover yet (E12-6 and
- * E12-7): retranslate with a note and a model, mark a finding as fine and undo it, an engine's
- * models, and every open finding of the book.
+ * E12-7): retranslate with a note and a model, mark a finding as fine and undo it, and every open
+ * finding of the book.
  */
 import { call, client, type CallOptions } from '@/lib/api/client'
 import type { BlockOut, CheckName, FindingOut } from '@/lib/api/types'
@@ -32,8 +32,6 @@ export const reviewApi = {
   /** Undo `dismiss`; answers with the block. */
   undismiss: (slug: string, blockId: string, check: CheckName, o?: CallOptions): Promise<BlockOut> =>
     call(() => client.DELETE('/api/projects/{slug}/blocks/{block_id}/dismissals/{check}', atDismissal(slug, blockId, check)), o),
-
-  models: (engineId: string, o?: CallOptions) => call(() => client.GET('/api/engines/{engine_id}/models', { params: { path: { engine_id: engineId } } }), o),
 
   /** Every open (not dismissed) finding of the book, page by page. */
   openFindings: async (slug: string, o?: CallOptions): Promise<FindingOut[]> => {

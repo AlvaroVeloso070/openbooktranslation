@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
-import { credential, resetSettingsStores, settingsOut, settingsRoutes } from '@/lib/testing/settings'
+import { credential, settingsOut, settingsRoutes } from '@/lib/testing/settings'
 import { useAppearance } from '@/stores/appearance'
 import { useUi } from '@/stores/ui'
 
@@ -70,7 +70,6 @@ describe('Settings window', () => {
   })
 
   it('lists every panel, and each one loads the settings from the server', async () => {
-    resetSettingsStores()
     mockApi({
       'GET /api/projects': [],
       'GET /api/health': { status: 'ok', version: '1.4.0', engine_override: 'fake' },

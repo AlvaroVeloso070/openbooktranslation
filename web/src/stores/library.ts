@@ -20,6 +20,8 @@ interface LibraryState {
   upsertIfPresent: (book: LibraryBook) => void
   /** Delete a book on the server, then drop it from the list. Rejects (and toasts) on failure. */
   remove: (slug: string) => Promise<void>
+  /** Back to the first state (tests). */
+  reset: () => void
 }
 
 let inflight: Promise<void> | null = null
@@ -51,6 +53,10 @@ export const useLibrary = create<LibraryState>()((set, get) => ({
   remove: async (slug) => {
     await api.deleteProject(slug)
     set((s) => ({ books: s.books.filter((b) => b.slug !== slug) }))
+  },
+  reset: () => {
+    inflight = null
+    set({ books: [], status: 'idle', error: null })
   },
 }))
 

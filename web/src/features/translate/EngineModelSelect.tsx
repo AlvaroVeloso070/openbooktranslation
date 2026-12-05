@@ -1,15 +1,43 @@
 /**
  * One select for "which engine, which model", grouped by engine. Engines a health check found not
  * set up are listed but disabled, with what to do about it, so people see every option they have.
- * Health is checked when the select opens (see ./engines.ts), never under the fake-engine override.
+ * Health is checked when the select opens (see `@/stores/engines`), never under the fake-engine override.
  */
 import { Cloud, Cpu, FlaskConical, KeyRound, Loader2, SquareTerminal } from 'lucide-react'
 import { useEffect } from 'react'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
+import type { EngineOut } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { engineReady, HEALTH_TTL_MS, modelName, useEngines } from '@/stores/engines'
 import { useServer } from '@/stores/server'
 import { CodeText } from './CodeText'
-import { ENGINE_KIND_LABEL, HEALTH_LABEL, engineKind, engineReady, modelName, useEngines, type EngineKind } from './engines'
+
+type EngineKind = 'subscription' | 'cli' | 'api' | 'local' | 'test'
+
+function engineKind(engine: EngineOut): EngineKind {
+  if (engine.subscription_based) return 'subscription'
+  if (engine.id === 'fake') return 'test'
+  if (engine.id === 'ollama') return 'local'
+  // A vendor's command-line tool signs in on its own (a plan or a key, ADR 0002).
+  if (engine.id.endsWith('-cli')) return 'cli'
+  return 'api'
+}
+
+const ENGINE_KIND_LABEL: Record<EngineKind, string> = {
+  subscription: 'Your subscription',
+  cli: 'Its own sign-in',
+  api: 'API key',
+  local: 'On this computer',
+  test: 'For testing',
+}
+
+/** What a failed health check means, in a few words. */
+const HEALTH_LABEL = {
+  ok: 'Ready',
+  not_installed: 'Not installed',
+  auth_required: 'Needs setup',
+  error: 'Not responding',
+} as const
 
 const ICON: Record<EngineKind, typeof Cloud> = { subscription: Cloud, cli: SquareTerminal, api: KeyRound, local: Cpu, test: FlaskConical }
 
@@ -38,7 +66,7 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
   const serverKnown = useServer((s) => s.health !== null)
 
   useEffect(() => {
-    void useEngines.getState().load()
+    void useEngines.getState().loadAll()
   }, [])
 
   const current = engines.find((e) => e.id === engine)
@@ -53,7 +81,7 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
         onChange(e, m)
       }}
       onOpenChange={(open) => {
-        if (open && checksAllowed) void useEngines.getState().check(engines.map((e) => e.id))
+        if (open && checksAllowed) for (const e of engines) void useEngines.getState().check(e.id, HEALTH_TTL_MS)
       }}
       disabled={disabled}
     >

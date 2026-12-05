@@ -116,6 +116,7 @@ export const api = {
   engines: (o?: CallOptions) => call(() => client.GET('/api/engines'), o),
   engineHealth: (engineId: string, o?: CallOptions) =>
     call(() => client.GET('/api/engines/{engine_id}/health', { params: { path: { engine_id: engineId } } }), o),
+  models: (engineId: string, o?: CallOptions) => call(() => client.GET('/api/engines/{engine_id}/models', { params: { path: { engine_id: engineId } } }), o),
   presets: (o?: CallOptions) => call(() => client.GET('/api/presets'), o),
 
   projects: (o?: CallOptions) => call(() => client.GET('/api/projects'), o),

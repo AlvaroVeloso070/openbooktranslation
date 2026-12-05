@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { jsonResponse } from '@/lib/testing/fixtures'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
-import { credential, resetSettingsStores, settingsOut, settingsRoutes } from '@/lib/testing/settings'
+import { credential, settingsOut, settingsRoutes } from '@/lib/testing/settings'
 import { useUi, type SettingsSection } from '@/stores/ui'
 import type { SettingsOut } from './settingsApi'
 
@@ -39,7 +39,6 @@ async function pick(user: ReturnType<typeof renderApp>['user'], trigger: HTMLEle
 
 beforeEach(() => {
   resetStores()
-  resetSettingsStores()
   vi.spyOn(toast, 'error').mockImplementation(() => 1)
 })
 afterEach(() => vi.unstubAllGlobals())

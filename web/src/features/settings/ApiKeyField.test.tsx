@@ -3,9 +3,9 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { jsonResponse } from '@/lib/testing/fixtures'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
-import { credential, resetSettingsStores, settingsOut, settingsRoutes } from '@/lib/testing/settings'
+import { credential, settingsOut, settingsRoutes } from '@/lib/testing/settings'
 import { useAppSettings } from '@/stores/appSettings'
-import { useEngineStatus } from '@/stores/engineStatus'
+import { useEngines } from '@/stores/engines'
 import { useLibrary } from '@/stores/library'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
@@ -60,14 +60,13 @@ function expectKeyNowhere() {
   expect(JSON.stringify({ ...localStorage })).not.toContain(KEY)
   expect(JSON.stringify({ ...sessionStorage })).not.toContain(KEY)
   expect(location.href).not.toContain(KEY)
-  for (const store of [useAppSettings, useEngineStatus, useUi, useServer, useLibrary]) {
+  for (const store of [useAppSettings, useEngines, useUi, useServer, useLibrary]) {
     expect(JSON.stringify(store.getState())).not.toContain(KEY)
   }
 }
 
 beforeEach(() => {
   resetStores()
-  resetSettingsStores()
   vi.spyOn(toast, 'error').mockImplementation(() => 1)
   cred = credential()
 })

@@ -275,7 +275,6 @@ const blockCalls = (server: ReturnType<typeof serve>) =>
 let restoreLayout: () => void
 beforeEach(() => {
   resetStores()
-  useReaderPrefs.getState().reset()
   fake.readers.length = 0
   restoreLayout = layout()
 })

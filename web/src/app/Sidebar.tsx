@@ -13,7 +13,7 @@ import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import { HEALTH_TEXT } from '@/features/settings/labels'
 import { defaultEngine, useAppSettings } from '@/stores/appSettings'
-import { shortEngineName, useEngineStatus } from '@/stores/engineStatus'
+import { shortEngineName, useEngines } from '@/stores/engines'
 import { bookPath, BOOK_SECTIONS, type BookSection } from './routes'
 import { modKey } from './shortcuts'
 
@@ -60,11 +60,11 @@ function ServerStatus() {
   const settings = useAppSettings((s) => s.settings)
   const presets = useAppSettings((s) => s.presets)
   const engine = settings ? defaultEngine({ settings, presets }) : null
-  const engineName = useEngineStatus((s) => (engine ? s.engines.find((e) => e.id === engine.id)?.display_name : undefined))
-  const engineHealth = useEngineStatus((s) => (engine ? s.health[engine.id] : undefined))
+  const engineName = useEngines((s) => (engine ? s.engines.find((e) => e.id === engine.id)?.display_name : undefined))
+  const engineHealth = useEngines((s) => (engine ? s.health[engine.id]?.result : undefined))
   useEffect(() => {
     void useAppSettings.getState().load()
-    void useEngineStatus.getState().load()
+    void useEngines.getState().load()
   }, [])
   const showEngine = !!health && !health.engine_override && !!engineName
   const label = offline

@@ -16,7 +16,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ApiError } from '@/lib/api/client'
-import { useEngineStatus } from '@/stores/engineStatus'
+import { useEngines } from '@/stores/engines'
 import { Alert, Cmd } from './parts'
 import { settingsApi, type CredentialStatus } from './settingsApi'
 
@@ -60,7 +60,7 @@ export function ApiKeyField() {
   const [busy, setBusy] = useState<null | 'save' | 'test' | 'remove'>(null)
   const [problem, setProblem] = useState<Problem | null>(null)
   const [replacing, setReplacing] = useState(false)
-  const health = useEngineStatus((s) => s.health[ENGINE])
+  const health = useEngines((s) => s.health[ENGINE]?.result ?? null)
   const [tested, setTested] = useState(false)
 
   const refresh = useCallback(async () => {
@@ -97,7 +97,7 @@ export function ApiKeyField() {
     setBusy('save')
     try {
       await settingsApi.saveKey(ENGINE, key, { toast: false })
-      useEngineStatus.getState().forget(ENGINE)
+      useEngines.getState().forget(ENGINE)
       setReplacing(false)
       toast('API key saved', { description: `It is kept in ${status?.backend ?? 'the system keychain'}, not in the app’s files.` })
     } catch (error) {
@@ -111,7 +111,7 @@ export function ApiKeyField() {
   const test = async () => {
     setBusy('test')
     setTested(false)
-    await useEngineStatus.getState().check(ENGINE)
+    await useEngines.getState().check(ENGINE)
     setTested(true)
     setBusy(null)
   }
@@ -122,7 +122,7 @@ export function ApiKeyField() {
     setTested(false)
     try {
       await settingsApi.deleteKey(ENGINE, { toast: false })
-      useEngineStatus.getState().forget(ENGINE)
+      useEngines.getState().forget(ENGINE)
       toast('API key removed from the keychain')
     } catch (error) {
       setProblem(problemOf(error))

@@ -1,8 +1,6 @@
 // Sample E12 settings, engines and credential objects for the settings window's tests.
-import type { CredentialStatus, ModelList, SettingsOut } from '@/features/settings/settingsApi'
-import type { EngineOut } from '@/lib/api/types'
-import { useAppSettings } from '@/stores/appSettings'
-import { useEngineStatus } from '@/stores/engineStatus'
+import type { CredentialStatus, SettingsOut } from '@/features/settings/settingsApi'
+import type { EngineOut, ModelList } from '@/lib/api/types'
 import { config } from './fixtures'
 
 export function settingsOut(overrides: Partial<SettingsOut> = {}): SettingsOut {
@@ -109,10 +107,4 @@ export function settingsRoutes(state: { settings: SettingsOut }) {
       return state.settings
     },
   }
-}
-
-/** Empty the settings and engine stores (between tests). */
-export function resetSettingsStores() {
-  useAppSettings.setState({ settings: null, presets: [], schema: null, status: 'idle', error: null })
-  useEngineStatus.setState({ engines: [], status: 'idle', health: {}, checking: {}, models: {} })
 }

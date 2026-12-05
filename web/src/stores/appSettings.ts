@@ -29,6 +29,8 @@ interface AppSettingsState {
    * {@link ApiError} without a toast: a 422 carries `fields` for the form.
    */
   save: (patch: SettingsIn) => Promise<SettingsOut>
+  /** Back to the first state (tests). */
+  reset: () => void
 }
 
 let inflight: Promise<void> | null = null
@@ -61,6 +63,10 @@ export const useAppSettings = create<AppSettingsState>()((set, get) => ({
     const settings = await settingsApi.saveSettings(patch, { toast: false })
     set({ settings, status: 'ready', error: null })
     return settings
+  },
+  reset: () => {
+    inflight = null
+    set({ settings: null, presets: [], schema: null, status: 'idle', error: null })
   },
 }))
 
