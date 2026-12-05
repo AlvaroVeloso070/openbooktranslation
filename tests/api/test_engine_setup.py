@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import os
+import shlex
 import sys
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -184,7 +186,8 @@ async def test_the_plan_shows_the_command_its_source_and_mode(setup: Setup) -> N
     assert recipe["mode"] == "background"
     assert recipe["source_url"] == "https://example.com/docs"
     assert recipe["vendor"] == "Test vendor"
-    assert recipe["command"].startswith(sys.executable)
+    # a Linux recipe's command is quoted for a POSIX shell (whatever OS shows it)
+    assert shlex.split(recipe["command"])[0] == sys.executable
     assert body["next_recipe"] is None
 
 
@@ -489,7 +492,7 @@ async def test_login_opens_the_vendor_sign_in_with_the_located_tool(
     argv, env = setup.terminals.opened[0]
     assert argv == [str(codex), "login"]
     assert env is not None
-    assert env["PATH"].split(":")[0] == str(codex.parent)
+    assert env["PATH"].split(os.pathsep)[0] == str(codex.parent)
     assert credential_guard == []
 
 
@@ -745,6 +748,9 @@ async def test_shutdown_stops_a_running_install_and_download(
             engine_id, platform, which, recipes=recipes
         ),
     )
+    # The fake recipes are Linux ones: plan for Linux whatever OS runs the test.
+    monkeypatch.setattr(engine_setup, "setup_platform", lambda: "linux")
+    monkeypatch.setattr(engine_setup, "setup_which", lambda: lambda _name: None)
     mock = OllamaMock(pull=OllamaMock.hang)
     app = create_app(
         settings,
@@ -757,14 +763,16 @@ async def test_shutdown_stops_a_running_install_and_download(
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE_URL) as client,
     ):
-        await client.post(
+        started = await client.post(
             "/api/engines/codex-cli/install",
             json={"recipe_id": "codex-cli.linux.script"},
             headers=WITH_ORIGIN,
         )
-        await client.post(
+        pulled = await client.post(
             "/api/engines/ollama/models/pull", json={"name": "gemma3:4b"}, headers=WITH_ORIGIN
         )
+        assert started.status_code == 202, started.text
+        assert pulled.status_code == 202, pulled.text
         install = state.installs.latest("codex-cli")
         pull = state.pulls.latest
 

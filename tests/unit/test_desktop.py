@@ -4,6 +4,7 @@ remove against a temporary home folder (never the real one)."""
 from __future__ import annotations
 
 import base64
+import os
 import plistlib
 import shlex
 import subprocess
@@ -23,6 +24,13 @@ def home(tmp_path: Path) -> Path:
     path = tmp_path / "home" / ODD_USER
     path.mkdir(parents=True)
     return path
+
+
+def assert_executable(path: Path) -> None:
+    """The execute bits a Linux or macOS shortcut needs. A Windows file system has none (the
+    shortcut is built there only to test it), so there is nothing to check."""
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o111
 
 
 def launcher_in(home: Path) -> Launcher:
@@ -133,7 +141,7 @@ def test_linux_desktop_icon_goes_to_the_translated_desktop_folder(home: Path) ->
 
     copy = folder / "openbooktranslation.desktop"
     assert str(copy) in written
-    assert copy.stat().st_mode & 0o111
+    assert_executable(copy)
     if run.calls:  # only where gio exists
         assert run.calls[0][:2] == ["gio", "set"]
 
@@ -202,7 +210,7 @@ def test_macos_install_builds_the_app_bundle(home: Path) -> None:
     assert plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleVersion"] == "2.0"
     script = contents / "MacOS" / "launcher"
     assert script.read_text(encoding="utf-8") == desktop.macos_launcher_script(launcher)
-    assert script.stat().st_mode & 0o111
+    assert_executable(script)
     assert (contents / "Resources" / "icon.icns").read_bytes()[:4] == b"icns"
     link = home / "Desktop" / "OpenBookTranslation.app"
     assert link.is_symlink()
@@ -325,8 +333,9 @@ def test_find_launcher_next_to_python_then_on_path(tmp_path: Path) -> None:
 
     empty = tmp_path / "empty"
     empty.mkdir()
-    found = desktop.find_launcher("macos", scripts_dir=empty, which=lambda _name: "/opt/obt")
-    assert found.path == Path("/opt/obt")
+    on_path = str(tmp_path / "elsewhere" / "obt")  # absolute on this OS
+    found = desktop.find_launcher("macos", scripts_dir=empty, which=lambda _name: on_path)
+    assert found.path == Path(on_path)
 
     with pytest.raises(desktop.LauncherNotFound, match="cannot find the obt program"):
         desktop.find_launcher("linux", scripts_dir=empty, which=lambda _name: None)

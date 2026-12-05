@@ -307,6 +307,7 @@ def test_engine_cli_path_expands_the_home_folder_and_trims(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what expanduser reads on Windows
     (data_dir / "settings.yaml").write_text(
         "engines:\n  claude-subscription: {cli_path: ' ~/bin/claude '}\n"
         "  gemini-cli: {cli_path: '  '}\n",
@@ -315,7 +316,8 @@ def test_engine_cli_path_expands_the_home_folder_and_trims(
 
     settings = load_settings(data_dir)
 
-    assert settings.cli_path("claude-subscription") == str(tmp_path / "bin" / "claude")
+    # Path() equality: on Windows `~/bin/claude` expands to `C:\\Users\\x/bin/claude`
+    assert Path(settings.cli_path("claude-subscription") or "") == tmp_path / "bin" / "claude"
     assert settings.cli_path("gemini-cli") is None
 
 

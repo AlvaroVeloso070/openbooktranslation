@@ -75,7 +75,7 @@ def test_without_pnpm_the_build_fails_with_instructions(tmp_path: Path) -> None:
         ensure_ui(tmp_path, which=no_pnpm, run=FakeRun(tmp_path), log=lambda _m: None)
 
     message = str(exc_info.value)
-    assert "server/static/index.html is missing" in message
+    assert f"{Path('server', 'static', 'index.html')} is missing" in message  # this OS's separator
     assert "pnpm is not on PATH" in message
     assert "pnpm -C web build" in message
 

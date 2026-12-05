@@ -121,7 +121,8 @@ async def test_translate_runs_an_isolated_exec(stub: StubCli, monkeypatch: pytes
     assert argv[0] == "exec"
     assert "--model" not in argv  # a Claude model id is not sent to Codex
     workdir = argv[argv.index("--cd") + 1]
-    assert call["cwd"] == workdir
+    # the child reports its real cwd: on macOS /var/folders/... is /private/var/folders/...
+    assert Path(call["cwd"]).resolve() == Path(workdir).resolve()
     assert Path(workdir).name.startswith("obt-codex-")
     assert not Path(workdir).exists()  # removed after the call
     assert call["files"] == {"output-schema.json": json.dumps(TRANSLATION_OUTPUT_SCHEMA)}

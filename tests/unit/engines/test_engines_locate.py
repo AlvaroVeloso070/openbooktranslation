@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,33 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+ON_WINDOWS = sys.platform == "win32"
+
+
+def npm_global_bin(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Where ``npm install -g`` puts its commands: ``%APPDATA%\\npm`` on Windows,
+    ``~/.npm-global/bin`` (a user prefix) elsewhere."""
+    if ON_WINDOWS:
+        appdata = home / "AppData" / "Roaming"
+        monkeypatch.setenv("APPDATA", str(appdata))
+        return appdata / "npm"
+    return home / ".npm-global" / "bin"
+
+
+def node_folder(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Where Node.js lives: ``%ProgramFiles%\\nodejs`` on Windows, Volta's folder elsewhere."""
+    if ON_WINDOWS:
+        program_files = home / "Program Files"
+        monkeypatch.setenv("ProgramFiles", str(program_files))
+        return program_files / "nodejs"
+    return home / ".volta" / "bin"
+
+
+def exe(name: str) -> str:
+    """A native executable's file name on this OS (``claude.exe`` on Windows)."""
+    return f"{name}.exe" if ON_WINDOWS else name
+
+
 def install(stub: StubCli, folder: Path) -> Path:
     """Copy the stub wrapper into ``folder`` (as an installer would put the tool there)."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -53,7 +81,7 @@ def make_executable(path: Path) -> Path:
 
 
 async def test_claude_in_a_standard_location_is_ok(home: Path) -> None:
-    tool = make_executable(home / ".local" / "bin" / "claude")
+    tool = make_executable(home / ".local" / "bin" / exe("claude"))
     fake = FakeQuery(success_messages("OK"))
     engine = ClaudeSubscriptionEngine(query_fn=fake, which=which_missing)
 
@@ -65,6 +93,9 @@ async def test_claude_in_a_standard_location_is_ok(home: Path) -> None:
     assert fake.options.env["PATH"].split(os.pathsep)[0] == str(tool.parent)
 
 
+@pytest.mark.skipif(
+    ON_WINDOWS, reason="~/.claude/local is the Claude CLI's legacy folder on Linux and macOS only"
+)
 async def test_claude_in_a_standard_location_needs_sign_in(home: Path) -> None:
     make_executable(home / ".claude" / "local" / "claude")  # the legacy binary folder
     fake = FakeQuery(
@@ -92,11 +123,13 @@ async def test_claude_at_the_configured_path(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- codex-cli
 
 
-async def test_codex_in_a_standard_location_is_ok(home: Path, tmp_path: Path) -> None:
+async def test_codex_in_a_standard_location_is_ok(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stub = StubCli("codex", root=tmp_path)
     stub.record_env = ["PATH"]
     stub.set({"login": {"stdout": [CODEX_LOGGED_IN]}})
-    tool = install(stub, home / ".npm-global" / "bin")
+    tool = install(stub, npm_global_bin(home, monkeypatch))
     engine = CodexCliEngine(which=lambda _: None)
 
     health = await engine.health()
@@ -129,13 +162,19 @@ async def test_codex_at_the_configured_folder(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- gemini-cli
 
 
-async def test_gemini_in_a_standard_location_is_ok(home: Path, tmp_path: Path) -> None:
+async def test_gemini_in_a_standard_location_is_ok(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stub = StubCli("gemini", root=tmp_path)
     stub.record_env = ["PATH"]
     stub.set(stdout=gemini_success("OK"))
-    node = make_executable(home / ".volta" / "bin" / "node")
-    tool = install(stub, home / ".nvm" / "versions" / "node" / "v22.1.0" / "bin")
-    engine = GeminiCliEngine(which=lambda _: None, env={"PATH": "/usr/bin"})
+    node = make_executable(node_folder(home, monkeypatch) / exe("node"))
+    if ON_WINDOWS:
+        tool = install(stub, npm_global_bin(home, monkeypatch))
+    else:
+        tool = install(stub, home / ".nvm" / "versions" / "node" / "v22.1.0" / "bin")
+    # our environment (Windows needs SYSTEMROOT & co. to start a process) with a known PATH
+    engine = GeminiCliEngine(which=lambda _: None, env={**os.environ, "PATH": "/usr/bin"})
 
     health = await engine.health()
 

@@ -87,6 +87,9 @@ def test_install_runs_the_recipe_after_yes(
 
     monkeypatch.setattr(cli.shutil, "which", which)
     monkeypatch.setattr(cli, "run_installer", installer)
+    # A PATH without /bin, so the tool's folder must be put first (a runner's PATH may
+    # already end with /bin, and then child_env rightly leaves it alone).
+    monkeypatch.setenv("PATH", "/opt/elsewhere")
 
     result = runner.invoke(
         app, ["--data-dir", str(data_dir), "engines", "install", "claude-subscription"], input="y\n"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -93,7 +94,9 @@ def test_doctor_reports_where_each_tool_was_found(
     """E15-1: the resolved path and its source (settings, PATH, standard location)."""
     home = tmp_path / "home"
     monkeypatch.setattr(locate, "default_home", lambda: home)
-    standard = _executable(home / ".local" / "bin" / "claude")
+    # the Claude installer's file on this OS (Windows runs it by its extension)
+    claude = "claude.exe" if sys.platform == "win32" else "claude"
+    standard = _executable(home / ".local" / "bin" / claude)
     configured = _executable(tmp_path / "custom" / "gemini")
     (data_dir / "settings.yaml").write_text(
         f"engines:\n  gemini-cli: {{cli_path: {configured}}}\n", encoding="utf-8"
