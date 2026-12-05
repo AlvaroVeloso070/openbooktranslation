@@ -799,7 +799,8 @@ export interface paths {
          * Build Export
          * @description Write the translated book into the project's output folder.
          *
-         *     Untranslated blocks keep the source text; the counts say how many.
+         *     Untranslated blocks keep the source text; the counts say how many. A PDF that Typst
+         *     cannot render gives a 500 ``pdf_failed``.
          */
         post: operations["build_export"];
         delete?: never;
@@ -844,7 +845,7 @@ export interface paths {
         get: operations["get_cover"];
         /**
          * Put Cover
-         * @description Set the cover of the EPUB exports (JPEG, PNG, WebP or GIF, at most 20 MB).
+         * @description Set the cover of the EPUB and PDF exports (JPEG, PNG, WebP or GIF, at most 20 MB).
          *
          *     The image is normalized for e-readers (baseline RGB JPEG without EXIF, at most
          *     1600x2560) unless it is already a clean JPEG or PNG. It replaces the book's own cover in
@@ -1401,7 +1402,7 @@ export interface components {
         /** ExportIn */
         ExportIn: {
             /** Format */
-            format?: ("epub" | "bilingual-epub" | "md" | "txt" | "docx") | null;
+            format?: ("epub" | "bilingual-epub" | "md" | "txt" | "docx" | "pdf") | null;
         };
         /** ExportOut */
         ExportOut: {
@@ -1420,7 +1421,7 @@ export interface components {
              * Format
              * @enum {string}
              */
-            format: "epub" | "bilingual-epub" | "md" | "txt" | "docx";
+            format: "epub" | "bilingual-epub" | "md" | "txt" | "docx" | "pdf";
             /** Total */
             total: number;
             /** Translated */
@@ -1848,7 +1849,7 @@ export interface components {
              * @default epub
              * @enum {string}
              */
-            format: "epub" | "bilingual-epub" | "md" | "txt" | "docx";
+            format: "epub" | "bilingual-epub" | "md" | "txt" | "docx" | "pdf";
             /**
              * @default {
              *       "headings": "both"
@@ -1865,6 +1866,30 @@ export interface components {
              *     }
              */
             ereader: components["schemas"]["EreaderConfig"];
+            /**
+             * @default {
+             *       "page_size": "a5",
+             *       "toc": true
+             *     }
+             */
+            pdf: components["schemas"]["PdfConfig"];
+        };
+        /**
+         * PdfConfig
+         * @description Options of the ``pdf`` output (E16).
+         */
+        PdfConfig: {
+            /**
+             * Page Size
+             * @default a5
+             * @enum {string}
+             */
+            page_size: "a5" | "a4" | "us-letter" | "6x9in";
+            /**
+             * Toc
+             * @default true
+             */
+            toc: boolean;
         };
         /**
          * PipelineConfig
@@ -1935,6 +1960,10 @@ export interface components {
              *         "normalize_cover": true,
              *         "page_numbers": "synthetic",
              *         "upgrade_epub2": true
+             *       },
+             *       "pdf": {
+             *         "page_size": "a5",
+             *         "toc": true
              *       }
              *     }
              */
@@ -2014,7 +2043,7 @@ export interface components {
             book_language: string | null;
             engine: components["schemas"]["EngineRef"];
             /** Output Formats */
-            output_formats: ("epub" | "bilingual-epub" | "md" | "txt" | "docx")[];
+            output_formats: ("epub" | "bilingual-epub" | "md" | "txt" | "docx" | "pdf")[];
             /** Documents */
             documents: components["schemas"]["DocumentOut"][];
             /** Tokens */
@@ -5638,6 +5667,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The PDF could not be rendered (pdf_failed) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     download_export: {
@@ -5665,6 +5703,7 @@ export interface operations {
                     "text/markdown; charset=utf-8": unknown;
                     "text/plain; charset=utf-8": unknown;
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
+                    "application/pdf": unknown;
                 };
             };
             /** @description Bad request */

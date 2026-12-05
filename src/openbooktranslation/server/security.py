@@ -14,7 +14,11 @@ SSE streams pass through untouched). For every HTTP request it:
 3. **Body size limit**: requests whose body is larger than the limit get a 413, whether they
    declare a ``Content-Length`` or stream the body.
 4. **Security headers** on every response: CSP, ``X-Content-Type-Options: nosniff``,
-   ``X-Frame-Options``, ``Referrer-Policy``, ``Cross-Origin-Resource-Policy``.
+   ``X-Frame-Options``, ``Referrer-Policy``, ``Cross-Origin-Resource-Policy``. A PDF
+   (``application/pdf``, the PDF exports opened in a new tab) gets :data:`PDF_CSP` instead of
+   the app's CSP: browsers show PDFs with built-in viewers (Firefox's pdf.js, Chrome's plugin
+   frame) that a document's ``default-src``/``object-src`` restrictions can break, and a PDF
+   has no HTML to protect. It still may not be framed by other sites.
 """
 
 from __future__ import annotations
@@ -86,6 +90,18 @@ def content_security_policy(script_hashes: Iterable[str] = ()) -> str:
     return "; ".join(directives)
 
 
+PDF_CSP = "frame-ancestors 'self'"
+"""The CSP of PDF responses: only who may frame them (see the module docstring)."""
+
+
+def _is_pdf(headers: Iterable[tuple[bytes, bytes]]) -> bool:
+    return any(
+        name.lower() == b"content-type"
+        and value.split(b";", 1)[0].strip().lower() == b"application/pdf"
+        for name, value in headers
+    )
+
+
 class LocalSecurityMiddleware:
     def __init__(
         self,
@@ -108,6 +124,10 @@ class LocalSecurityMiddleware:
             (b"x-frame-options", b"SAMEORIGIN"),
             (b"referrer-policy", b"same-origin"),
             (b"cross-origin-resource-policy", b"same-origin"),
+        ]
+        self.pdf_headers: list[tuple[bytes, bytes]] = [
+            (name, PDF_CSP.encode("latin-1") if name == b"content-security-policy" else value)
+            for name, value in self.headers
         ]
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -197,9 +217,11 @@ class LocalSecurityMiddleware:
                 return
             if message["type"] == "http.response.start":
                 state.started = True
-                existing = {name.lower() for name, _ in message.get("headers", [])}
-                extra = [(n, v) for n, v in self.headers if n not in existing]
-                message = {**message, "headers": [*message.get("headers", []), *extra]}
+                headers: list[tuple[bytes, bytes]] = message.get("headers", [])
+                existing = {name.lower() for name, _ in headers}
+                security = self.pdf_headers if _is_pdf(headers) else self.headers
+                extra = [(n, v) for n, v in security if n not in existing]
+                message = {**message, "headers": [*headers, *extra]}
             await send(message)
 
         return wrapped

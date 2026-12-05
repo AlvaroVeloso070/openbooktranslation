@@ -60,7 +60,7 @@ async def test_a_docx_book_exports_as_epub_but_not_as_a_bilingual_epub(
     assert epub.path.name == "The Garden Notebook - A. Gardener.epub"
     assert zipfile.is_zipfile(epub.path)
 
-    with pytest.raises(ExportError, match="valid formats: docx, epub"):
+    with pytest.raises(ExportError, match="valid formats: docx, epub, pdf"):
         await export(project, "bilingual-epub")
 
 

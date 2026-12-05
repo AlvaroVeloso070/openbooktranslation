@@ -47,7 +47,7 @@ async def test_uploading_an_epub_creates_a_project(api: Api, tmp_path: Path) -> 
     assert body["source_format"] == "epub"
     assert body["original_filename"] == "Three Fables.epub"
     assert body["target_language"] == "pt-BR"
-    assert body["output_formats"] == ["epub", "bilingual-epub"]
+    assert body["output_formats"] == ["epub", "bilingual-epub", "pdf"]
     assert body["progress"]["pending"] == body["progress"]["total"] == 25
     assert len(body["documents"]) == 6
     assert body["latest_job"] is None
@@ -74,7 +74,7 @@ async def test_upload_options_are_applied(api: Api, tmp_path: Path) -> None:
     body = response.json()
     assert (body["slug"], body["title"]) == ("my-notes", "My Notes")
     assert body["source_language"] == "en"
-    assert body["output_formats"] == ["md"]
+    assert body["output_formats"] == ["md", "pdf"]
     pipeline = (await api.client.get("/api/projects/my-notes/pipeline")).json()
     assert pipeline["engine"]["effort"] == "high"  # the quality preset
     assert pipeline["output"]["format"] == "md"

@@ -18,6 +18,7 @@ export const OUTPUT_FORMAT_LABEL: Record<OutputFormat, string> = {
   docx: 'Word document',
   md: 'Markdown',
   txt: 'Plain text',
+  pdf: 'PDF',
 }
 
 /** How an output format is named in the UI. */
@@ -30,13 +31,13 @@ export function validOutputFormats(source: BookFormat): OutputFormat[] {
   switch (source) {
     case 'epub':
     case 'pdf':
-      return ['epub', 'bilingual-epub']
+      return ['epub', 'bilingual-epub', 'pdf']
     case 'docx':
-      return ['docx', 'epub']
+      return ['docx', 'epub', 'pdf']
     case 'md':
-      return ['md']
+      return ['md', 'pdf']
     case 'txt':
-      return ['txt']
+      return ['txt', 'pdf']
   }
 }
 

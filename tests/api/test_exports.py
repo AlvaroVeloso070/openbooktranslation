@@ -7,8 +7,13 @@ from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
 
+import pypdf
 import pytest
 from PIL import Image
+
+from openbooktranslation.formats.pdf_export import PdfRenderError
+from openbooktranslation.pipeline.stages import rebuild
+from openbooktranslation.server.security import PDF_CSP
 
 from .conftest import Api, wait_until_idle
 
@@ -145,6 +150,75 @@ async def test_a_translated_title_names_the_export_and_its_download(
     with zipfile.ZipFile(BytesIO(download.content)) as archive:
         opf = archive.read("OEBPS/content.opf").decode()
     assert "Três Fábulas: Edição" in opf  # the title inside keeps its colon
+
+
+async def test_build_list_and_download_a_pdf(api: Api, tmp_path: Path) -> None:
+    project = await api.import_epub(tmp_path)
+    await api.client.post(f"/api/projects/{project.slug}/jobs")
+    await wait_until_idle(api, project)
+    base = f"/api/projects/{project.slug}"
+    await api.client.put(f"{base}/cover", files={"file": ("cover.png", png(), "image/png")})
+
+    built = await api.client.post(f"{base}/exports", json={"format": "pdf"})
+
+    assert built.status_code == 201, built.text
+    report = built.json()
+    name = "Three Fables of Aesop - Aesop.pdf"
+    assert (report["name"], report["format"]) == (name, "pdf")
+    assert (report["total"], report["translated"], report["untranslated"]) == (25, 25, 0)
+    assert report["pages"] is None
+    assert report["cover"] == "custom"
+    assert report["url"] == f"{base}/exports/{quote(name)}"
+    listed = (await api.client.get(f"{base}/exports")).json()
+    assert [item["name"] for item in listed] == [name]
+
+    inline = await api.client.get(report["url"])
+    attachment = await api.client.get(report["url"], params={"download": 1})
+
+    assert inline.status_code == 200
+    assert inline.headers["content-type"] == "application/pdf"
+    assert inline.headers["content-disposition"].startswith("inline")
+    assert attachment.headers["content-disposition"].startswith("attachment")
+    assert inline.content.startswith(b"%PDF-")
+    reader = pypdf.PdfReader(BytesIO(inline.content))
+    assert "[xx]" in " ".join(page.extract_text() for page in reader.pages)
+    # browsers show it in their own viewer: no app CSP that could break it, still not framable
+    assert inline.headers["content-security-policy"] == PDF_CSP
+    assert inline.headers["x-frame-options"] == "SAMEORIGIN"
+    assert inline.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_a_pdf_render_failure_is_a_500_and_leaves_nothing_behind(
+    api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = await api.import_md(tmp_path)
+
+    def broken(_epub: Path, out: Path, **_kwargs: object) -> None:
+        out.write_bytes(b"%PDF-half")
+        raise PdfRenderError("Typst could not render the PDF: boom")
+
+    monkeypatch.setattr(rebuild, "render_pdf", broken)
+
+    response = await api.client.post(
+        f"/api/projects/{project.slug}/exports", json={"format": "pdf"}
+    )
+
+    assert response.status_code == 500
+    assert response.json()["error"] == {
+        "code": "pdf_failed",
+        "message": "Typst could not render the PDF: boom",
+    }
+    assert list(project.paths.output_dir.iterdir()) == []
+    assert (await api.client.get(f"/api/projects/{project.slug}/exports")).json() == []
+
+
+async def test_pdf_is_a_valid_format_for_a_markdown_book(api: Api, tmp_path: Path) -> None:
+    project = await api.import_md(tmp_path)
+
+    built = await api.client.post(f"/api/projects/{project.slug}/exports", json={"format": "pdf"})
+
+    assert built.status_code == 201
+    assert (built.json()["name"], built.json()["cover"]) == ("One.pdf", "none")
 
 
 async def test_a_symlink_out_of_the_output_folder_is_not_served(api: Api, tmp_path: Path) -> None:

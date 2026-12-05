@@ -563,10 +563,10 @@ class ExportOut(ExportFileOut):
     """Page numbers in the e-reader optimized EPUB (``None``: not optimized, or no page
     numbers)."""
     cover: Literal["found", "custom", "none"] | None = None
-    """The optimized EPUB's cover: the book's own, the chosen one, or none (``None``: the
-    output was not optimized)."""
+    """The cover of the optimized EPUB or of the PDF: the book's own, the chosen one, or none
+    (``None``: the output is neither an optimized EPUB nor a PDF)."""
     warnings: list[str] = []
-    """Problems found while optimizing the EPUB for e-readers."""
+    """Problems found while optimizing the EPUB for e-readers or rendering the PDF."""
 
 
 # ---------------------------------------------------------------- title and authors (E16)

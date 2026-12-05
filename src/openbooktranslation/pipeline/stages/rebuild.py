@@ -21,6 +21,13 @@ Every EPUB output then goes through the e-reader optimization pass (E11,
 ``output.ereader.enabled`` is off: cover, navigation, metadata and page numbers for Kindle and
 Kobo. The cover chosen by the user (:func:`set_cover`, stored in the project folder) replaces
 the book's own.
+
+``pdf`` (E16) works for every source format: the book is first written as an EPUB
+(:func:`~openbooktranslation.formats.base.write_book_as_epub`, into a hidden temporary file
+next to the export), which :func:`~openbooktranslation.formats.pdf_export.render_pdf` turns
+into a PDF with the ``output.pdf`` options. The PDF gets the export's title and authors (the
+translated ones, or the original as a fallback) on its title page and in its metadata, and the
+user's cover when there is one (else the book's own). The intermediate EPUB is always deleted.
 """
 
 from __future__ import annotations
@@ -35,7 +42,12 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from openbooktranslation.formats.base import FormatOptions, WriteReport, write_book
+from openbooktranslation.formats.base import (
+    FormatOptions,
+    WriteReport,
+    write_book,
+    write_book_as_epub,
+)
 from openbooktranslation.formats.docx import set_docx_metadata
 from openbooktranslation.formats.epub.bilingual import BilingualOptions, write_bilingual_epub
 from openbooktranslation.formats.epub.cover import EXTENSIONS, CoverError, prepare_cover
@@ -46,6 +58,12 @@ from openbooktranslation.formats.epub.ereader import (
     optimize_epub,
 )
 from openbooktranslation.formats.epub.metadata import set_epub_metadata
+from openbooktranslation.formats.pdf_export import (
+    PdfOptions,
+    PdfRenderError,
+    PdfReport,
+    render_pdf,
+)
 from openbooktranslation.model import Book
 from openbooktranslation.pipeline.config import (
     BilingualConfig,
@@ -67,6 +85,7 @@ _EXTENSIONS: dict[str, str] = {
     "md": "md",
     "txt": "txt",
     "docx": "docx",
+    "pdf": "pdf",
 }
 _TRANSLATED = frozenset({TranslationStatus.DONE, TranslationStatus.EDITED})
 _EPUB_FORMATS = frozenset({"epub", "bilingual-epub"})
@@ -99,10 +118,11 @@ class ExportReport(BaseModel):
     """Page numbers in the e-reader optimized EPUB (``None``: not an optimized EPUB, or page
     numbers are off)."""
     cover: CoverStatus | None = None
-    """The cover of the optimized EPUB: the book's own (``found``), the user's (``custom``) or
-    none (``None`` when the output was not optimized)."""
+    """The cover of the optimized EPUB or of the PDF: the book's own (``found``), the user's
+    (``custom``) or none (``None`` when the output is neither an optimized EPUB nor a PDF)."""
     warnings: list[str] = []
-    """Problems found while optimizing (e.g. an SVG cover Kindle does not show)."""
+    """Problems found while optimizing an EPUB (e.g. an SVG cover Kindle does not show) or
+    rendering a PDF (e.g. an image it cannot show)."""
 
 
 MIN_NAME_CHARS = 40
@@ -152,7 +172,47 @@ class _ExportPlan:
     ereader: EreaderOptions | None = None
     """The e-reader optimization pass of EPUB outputs (``None``: off)."""
     cover: Path | None = None
-    """The user's cover image for the e-reader pass."""
+    """The user's cover image for the e-reader pass and the PDF."""
+    pdf: PdfOptions | None = None
+    """For ``pdf``: the renderer's options."""
+
+
+def _write_pdf(
+    out: Path,
+    source: Path,
+    book: Book,
+    translations: Mapping[str, str],
+    target_language: str,
+    options: FormatOptions,
+    plan: _ExportPlan,
+    pdf: PdfOptions,
+) -> tuple[WriteReport, PdfReport]:
+    """Write the book as an EPUB into a hidden temporary file, render it as a PDF into
+    another one, then move the PDF to ``out``. Neither temporary file outlives the call."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    intermediate = out.parent / f".{out.name}.{secrets.token_hex(6)}.epub.tmp"
+    tmp = out.parent / f".{out.name}.{secrets.token_hex(6)}.tmp"
+    try:
+        report = write_book_as_epub(
+            source, book, translations, intermediate, target_language, options
+        )
+        metadata = plan.metadata
+        pdf_report = render_pdf(
+            intermediate,
+            tmp,
+            language=target_language,
+            title=metadata.title,
+            authors=metadata.authors,
+            cover=plan.cover.read_bytes() if plan.cover is not None else None,
+            options=pdf,
+        )
+        os.replace(tmp, out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    finally:
+        intermediate.unlink(missing_ok=True)
+    return report, pdf_report
 
 
 def _write_file(
@@ -163,12 +223,16 @@ def _write_file(
     target_language: str,
     options: FormatOptions,
     plan: _ExportPlan,
-) -> tuple[WriteReport, EreaderReport | None]:
+) -> tuple[WriteReport, EreaderReport | PdfReport | None]:
     """Write through a temporary file next to ``out``, so ``out`` is never half-written.
 
     With ``plan.bilingual``, the bilingual EPUB writer is used. A translated title and authors
     (``plan.metadata``) go into EPUB and DOCX files. With ``plan.ereader``, the written EPUB
-    goes through the e-reader optimization pass (with the user's ``plan.cover``, if any)."""
+    goes through the e-reader optimization pass (with the user's ``plan.cover``, if any). With
+    ``plan.pdf``, a PDF is rendered from an intermediate EPUB (:func:`_write_pdf`). Synchronous
+    and CPU-bound: :func:`export` runs it in a thread."""
+    if plan.pdf is not None:
+        return _write_pdf(out, source, book, translations, target_language, options, plan, plan.pdf)
     out.parent.mkdir(parents=True, exist_ok=True)
     # Not mkstemp: the writer creates the file, so it gets the usual (umask) permissions.
     tmp = out.parent / f".{out.name}.{secrets.token_hex(6)}.tmp"
@@ -223,7 +287,7 @@ def _ereader_options(config: EreaderConfig, output_format: str) -> EreaderOption
 
 
 def set_cover(project: Project, data: bytes) -> Path:
-    """Store ``data`` as the cover of the project's EPUB exports.
+    """Store ``data`` as the cover of the project's EPUB and PDF exports.
 
     The image is checked and normalized for e-readers first (see
     :func:`~openbooktranslation.formats.epub.cover.prepare_cover`); it replaces a previous
@@ -263,7 +327,8 @@ async def export(
     """Write the translated book to ``out`` (default: :func:`output_path`).
 
     ``format`` defaults to ``output.format`` from ``pipeline.yaml``; it must be valid for the
-    source (see :func:`valid_output_formats`), otherwise :class:`ExportError` is raised.
+    source (see :func:`valid_output_formats`), otherwise :class:`ExportError` is raised. A PDF
+    that Typst cannot render raises :class:`PdfRenderError` (nothing is left in ``output/``).
     """
     config = project.load_pipeline()
     info = await project.repo.project_info()
@@ -296,8 +361,9 @@ async def export(
         bilingual=config.output.bilingual if chosen == "bilingual-epub" else None,
         ereader=_ereader_options(config.output.ereader, chosen),
         cover=project.paths.cover,
+        pdf=config.output.pdf.options() if chosen == "pdf" else None,
     )
-    written, optimized = await asyncio.to_thread(
+    written, finished = await asyncio.to_thread(
         _write_file,
         destination,
         project.paths.source,
@@ -320,9 +386,9 @@ async def export(
         failed=counts[TranslationStatus.FAILED],
         edited=counts[TranslationStatus.EDITED],
         invalid=invalid,
-        pages=optimized.pages if optimized is not None else None,
-        cover=optimized.cover if optimized is not None else None,
-        warnings=list(optimized.warnings) if optimized is not None else [],
+        pages=finished.pages if isinstance(finished, EreaderReport) else None,
+        cover=finished.cover if finished is not None else None,
+        warnings=list(finished.warnings) if finished is not None else [],
     )
     for warning in report.warnings:
         logger.warning("%s: %s", destination.name, warning)
@@ -336,6 +402,7 @@ __all__ = [
     "CoverError",
     "ExportError",
     "ExportReport",
+    "PdfRenderError",
     "export",
     "export_file_stem",
     "name_budget",

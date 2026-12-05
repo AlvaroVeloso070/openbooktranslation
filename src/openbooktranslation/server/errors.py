@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from openbooktranslation.engines.errors import AuthRequired, RateLimited
 from openbooktranslation.engines.registry import UnknownEngineError
 from openbooktranslation.formats.errors import BookError, MissingExtraError
+from openbooktranslation.formats.pdf_export import PdfRenderError
 from openbooktranslation.pipeline.config import ConfigError, UnknownPresetError
 from openbooktranslation.pipeline.jobs import (
     BlockEditedError,
@@ -129,6 +130,7 @@ _DOMAIN_ERRORS: list[tuple[type[Exception], int, str]] = [
     (UnknownPresetError, 422, "unknown_preset"),
     (MissingExtraError, 415, "missing_extra"),
     (BookError, 422, "invalid_book"),
+    (PdfRenderError, 500, "pdf_failed"),
 ]
 
 
@@ -161,6 +163,8 @@ async def _http_exception(_request: Request, exc: Exception) -> JSONResponse:
 async def _domain_error(_request: Request, exc: Exception) -> JSONResponse:
     for cls, status, code in _DOMAIN_ERRORS:
         if isinstance(exc, cls):
+            if status >= 500:
+                logger.error("%s: %s", code, exc)
             return error_response(status, code, str(exc))
     raise exc  # pragma: no cover - only registered for the classes above
 

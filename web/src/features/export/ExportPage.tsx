@@ -10,7 +10,7 @@
  *
  * "Open in reader" links to `/books/:slug/preview?export=<file name>`.
  */
-import { AlertTriangle, BookOpen, Check, ChevronLeft, Download, FileText, ImagePlus, Languages, Loader2, TabletSmartphone } from 'lucide-react'
+import { AlertTriangle, BookOpen, Check, ChevronLeft, Download, FileText, ImagePlus, Languages, Loader2, Printer, TabletSmartphone } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
@@ -38,6 +38,7 @@ const FORMAT_TEXT: Record<OutputFormat, { text: string; icon: typeof BookOpen }>
   docx: { text: 'To edit, share or print.', icon: FileText },
   md: { text: 'Plain text with headings and emphasis.', icon: FileText },
   txt: { text: 'Just the text.', icon: FileText },
+  pdf: { text: 'To print, or to read on any screen.', icon: Printer },
 }
 
 const DEVICES: { id: Device; name: string; text: string }[] = [

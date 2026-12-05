@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 
 from openbooktranslation.server import ServerOptions, create_app
 from openbooktranslation.server.security import (
+    PDF_CSP,
+    LocalSecurityMiddleware,
     content_security_policy,
     inline_script_hashes,
     is_loopback,
@@ -114,6 +117,40 @@ async def test_security_headers_are_on_every_response(api: Api) -> None:
         assert "'unsafe-inline'" not in csp.split("script-src", 1)[1].split(";", 1)[0]
         assert response.headers["x-content-type-options"] == "nosniff"
         assert response.headers["x-frame-options"] == "SAMEORIGIN"
+
+
+@pytest.mark.parametrize(
+    ("content_type", "pdf"),
+    [
+        (b"application/pdf", True),
+        (b"Application/PDF; name=x", True),
+        (b"application/pdfx", False),
+        (b"text/html; charset=utf-8", False),
+    ],
+)
+async def test_pdf_responses_get_a_csp_their_viewer_can_live_with(
+    content_type: bytes, pdf: bool
+) -> None:
+    """Browsers show a PDF opened in a tab with a built-in viewer (pdf.js in Firefox, a plugin
+    frame in Chrome) that the app's ``default-src``/``object-src`` can break; a PDF keeps only
+    ``frame-ancestors`` (and ``X-Frame-Options``), so other sites still cannot frame it."""
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        headers = [(b"content-type", content_type)]
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send({"type": "http.response.body", "body": b"%PDF-1.7"})
+
+    secured = LocalSecurityMiddleware(app)
+    transport = httpx.ASGITransport(app=secured)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        response = await client.get("/file")
+
+    csp = response.headers["content-security-policy"]
+    assert (csp == PDF_CSP) is pdf
+    assert ("default-src 'self'" in csp) is not pdf
+    assert "frame-ancestors 'self'" in csp
+    assert response.headers["x-frame-options"] == "SAMEORIGIN"
+    assert response.headers["x-content-type-options"] == "nosniff"
 
 
 def test_inline_scripts_of_the_ui_are_allowed_by_hash(tmp_path: Path) -> None:

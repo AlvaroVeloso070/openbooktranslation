@@ -1,5 +1,5 @@
 """Exports: build the translated book, list the built files, download one; the cover image
-used by EPUB exports (E11) and shown in the library (E12)."""
+used by EPUB (E11) and PDF (E16) exports and shown in the library (E12)."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ _MEDIA_TYPES = {
     ".md": "text/markdown; charset=utf-8",
     ".txt": "text/plain; charset=utf-8",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pdf": "application/pdf",
 }
 
 
@@ -53,13 +54,20 @@ def _list_exports(slug: str, folder: Path) -> list[ExportFileOut]:
     return sorted(outs, key=lambda out: out.modified_at, reverse=True)
 
 
-@router.post("/projects/{slug}/exports", status_code=201)
+@router.post(
+    "/projects/{slug}/exports",
+    status_code=201,
+    responses={
+        500: {"model": ErrorResponse, "description": "The PDF could not be rendered (pdf_failed)"}
+    },
+)
 async def build_export(
     project: ProjectDep, body: Annotated[ExportIn | None, Body()] = None
 ) -> ExportOut:
     """Write the translated book into the project's output folder.
 
-    Untranslated blocks keep the source text; the counts say how many.
+    Untranslated blocks keep the source text; the counts say how many. A PDF that Typst
+    cannot render gives a 500 ``pdf_failed``.
     """
     report = await export(project, None if body is None else body.format)
     file = await asyncio.to_thread(_file_out, project.slug, report.path)
@@ -155,7 +163,7 @@ def _store_cover(project: Project, file: UploadFile) -> CoverOut:
     },
 )
 async def put_cover(project: ProjectDep, file: UploadFile) -> CoverOut:
-    """Set the cover of the EPUB exports (JPEG, PNG, WebP or GIF, at most 20 MB).
+    """Set the cover of the EPUB and PDF exports (JPEG, PNG, WebP or GIF, at most 20 MB).
 
     The image is normalized for e-readers (baseline RGB JPEG without EXIF, at most
     1600x2560) unless it is already a clean JPEG or PNG. It replaces the book's own cover in

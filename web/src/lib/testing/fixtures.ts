@@ -145,6 +145,7 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
         normalize_cover: true,
         upgrade_epub2: true,
       },
+      pdf: { page_size: 'a5', toc: true },
     },
     segmentation: { skip_selectors: [] },
     ...overrides,
