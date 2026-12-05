@@ -8,10 +8,7 @@ beforeEach(() => resetStores())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Book screens', () => {
-  it.each([
-    ['/books/three-fables/preview', 'Preview', 'E13-7'],
-    ['/books/three-fables/export', 'Export', 'E13-8'],
-  ])('%s loads the book and shows its screen', async (path, title, story) => {
+  it.each([['/books/three-fables/preview', 'Preview', 'E13-7']])('%s loads the book and shows its screen', async (path, title, story) => {
     mockApi({ 'GET /api/projects': [summary()], 'GET /api/projects/three-fables': project() })
     renderApp(path)
     expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument()

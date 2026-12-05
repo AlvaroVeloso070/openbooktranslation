@@ -71,7 +71,7 @@ As a contributor, I want the new app to build, test and ship like the old one.
 - The SvelteKit sources, configs and dependencies are removed.
 
 ### E13-2 Shell, themes, settings window
-**Progress:** shell, themes, the settings window's panels, *Appearance* and *About* done. *Engines*, *Translation defaults*, *Quality*, *E-readers* and *Advanced* are placeholders (`NotWiredYet`) until E12's endpoints are in `openapi.json`; the API key field comes with *Engines*.
+**Progress:** done. Every panel is wired to E12 (`GET/PUT /api/settings`, `/models`, `/health`, `/credential`, `/key`), with the API key field in *Engines*; the sidebar footer shows the default engine and its last check. The Ollama host is not editable (E12 does not expose it; see the notes).
 
 As a user, I want a calm, consistent app with all settings in one place.
 
@@ -167,6 +167,8 @@ As a developer, I want one typed client and a reliable event stream.
 - **Formats:** text and Markdown exports are shown as plain text.
 
 ### E13-8 Export
+**Progress:** done.
+
 **Acceptance criteria**
 - Formats are limited to what the source allows.
 - Target device: any app, Kindle or Kobo, which fills `output.ereader`, with the page-number options.
@@ -189,12 +191,12 @@ As a developer, I want one typed client and a reliable event stream.
   - [x] ETA, progress; [ ] reader location;
   - [x] review filter, diff (`diffWords` in `quality.ts`); no checks wording is left client-side.
 - [ ] Vitest component tests (Testing Library):
-  - settings window: [x] theme switch persists; [ ] API key save, remove and no-keychain states, with the key not kept after save;
+  - settings window: [x] theme switch persists; [x] API key save, remove and no-keychain states, with the key not kept after save; [x] panels persist via `PUT /api/settings`, with 422 field errors;
   - [x] library: cards, filter and sort, import sheet;
   - [x] translate screen: SSE-driven progress via a fake `EventSource`, pause waits for `job.paused`, rate-limit countdown and auto-resume (plus the book settings sheet and the glossary editor);
   - [x] review: edit and save with 422 problems, dismiss and undo, retranslate with a note, paging;
   - preview: layout switch keeps the chapter;
-  - export: device fills `output.ereader`, cover upload, report.
+  - [x] export: device fills `output.ereader`, cover upload, report, earlier exports.
 - [x] JobStream reconnects with `last_event_id` and stops on terminal events.
 - [x] Stale-schema test for `schema.d.ts`.
 - [ ] Playwright e2e (CI `e2e` job): all ported specs plus review, settings and export; axe clean in both themes; no CSP violation.
@@ -225,7 +227,7 @@ As a developer, I want one typed client and a reliable event stream.
 - **The e2e specs** (`web/e2e/`) still describe the MVP screens, so the CI `e2e` job fails until E13-9 ports them. The Playwright config (two `obt serve --engine-override fake` servers) is unchanged.
 - **Backend follow-ups (not changed here):**
   - `server/security.py`'s `inline_script_hashes` docstring still says SvelteKit boots from an inline script; the React build has one inline script too (the appearance boot script), so only the wording is stale.
-  - The sidebar footer shows the server version (and the fake-engine override); it should show the default engine and its health once E12's settings and `/health` data are in the schema.
+  - The sidebar footer shows the default engine and the result of its last on-demand check (done in E13-2; with the fake-engine override it still shows the override and the version).
   - Library cards use `cover_url` and `chapters` from `ProjectSummaryOut` since E12 was merged (done).
 - **Repo follow-ups:** The main bundle is about 700 kB (gzip about 220 kB); split routes with `React.lazy` when the screens land, so foliate-js loads only with Preview.
 - **To reconcile in E13-7:** the prototype imports `foliate-js/view.js`, while ADR 0004/0009 keep the paginator-only import (`src/lib/foliate.ts`).
@@ -257,3 +259,21 @@ As a developer, I want one typed client and a reliable event stream.
     - `ProjectOut.engine` has no effort: the screen reads it from `GET .../pipeline` (one more request on open). Adding `effort` to `EngineRef` would save it.
     - Health has no "all engines" route; the select sends one request per engine.
     - `components/ui/slider.tsx`'s track colour (`bg-muted`) barely shows on the sheet's background; the sheet lifts it locally. Worth fixing in the component when another screen uses a slider.
+- **Settings window (E13-2):**
+  - Calls and types of the E12 endpoints live in `features/settings/settingsApi.ts` (not in `lib/api/client.ts`); the stores are `stores/appSettings.ts` (settings, presets, pipeline schema) and `stores/engineStatus.ts` (engines, last health check, models). Neither holds a credential.
+  - Panels save on change (switches, selects) or on Enter/blur (numbers). `PUT /api/settings` replaces `pipeline_defaults` as a whole, so the panel sends the current object with one key changed (`lib/pipelineDefaults.ts`). Numbers are checked against the bounds in `GET /api/schema/pipeline` first; a 422 shows each field's message on its row.
+  - The values shown are the ones new books get: `pipeline_defaults`, else the default preset's (`GET /api/presets`), else the schema default. "Use the approach's values" removes a panel's keys.
+  - *Engines*: one default engine and model (`default_engine`/`default_model`); the default engine's card edits the model, the others have "Use for new books". Health is checked only on "Check now" / "Test connection" (a check may start a CLI). The fake engine is listed only when it is in use (override or default). When the model list is empty (Ollama down), the model is free text.
+  - *API key*: the key lives only in the field's state and is cleared the moment "Save to keychain" is pressed, whatever the outcome; 409/422/503 are shown in the field with the server's hint. A component test checks that the key is in no store, storage, URL or the page after saving or failing.
+  - *E-readers* edits `output.ereader` as it is (on/off, page numbers, characters per page, cover fix, EPUB 2 upgrade) rather than a device, since the config has no device field.
+  - *Advanced*: data folder, address and port are read-only with their source; log level and upload limit are editable. There is no "show in file manager" (no endpoint): "Copy path" instead.
+- **Export (E13-8):**
+  - The device fills the book's `output.ereader` in `pipeline.yaml` (`PUT .../pipeline`, only when it changed) just before `POST .../exports`: "Any reading app" sets `enabled: false`; Kindle and Kobo set `enabled: true` with the page-number options. Kindle and Kobo produce the same EPUB, so which one was picked is remembered in `localStorage` (`obt.export.device`) only for the labels.
+  - Progress is staged on the client (saving the e-reader settings, writing, checking the list): the API has one blocking request, no export events.
+  - "Open in reader" links to **`/books/:slug/preview?export=<file name>`** (URL-encoded name from `GET .../exports`). E13-7 should open that export when the parameter is present (Word documents get no link).
+- **Backend follow-ups (from E13-2/E13-8, not changed here):**
+  - `EreaderConfig` has no device field (Kindle vs Kobo); add one if the two ever differ (Kobo kepub).
+  - The Ollama host is only `OLLAMA_HOST` in the server's environment; E12 exposes no setting for it, so the panel shows the hint only.
+  - No endpoint opens the data folder in the file manager.
+  - Exports have no progress events; a large book's export shows one long "Writing" step.
+- **UI follow-up:** the import sheet (E13-4) still picks its own target language (browser) and preset (`fast`); it should start from `default_target_language` and `default_preset` when they are set.

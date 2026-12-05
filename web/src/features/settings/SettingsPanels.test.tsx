@@ -1,0 +1,221 @@
+import { act, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { jsonResponse } from '@/lib/testing/fixtures'
+import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
+import { credential, resetSettingsStores, settingsOut, settingsRoutes } from '@/lib/testing/settings'
+import { useUi, type SettingsSection } from '@/stores/ui'
+import type { SettingsOut } from './settingsApi'
+
+let state: { settings: SettingsOut }
+let server: ReturnType<typeof mockApi>
+
+function setup(settings: Partial<SettingsOut> = {}, routes: Record<string, unknown> = {}) {
+  state = { settings: settingsOut(settings) }
+  server = mockApi({
+    'GET /api/projects': [],
+    'GET /api/health': { status: 'ok', version: '1.4.0', engine_override: null },
+    'GET /api/engines/anthropic-api/credential': credential(),
+    ...settingsRoutes(state),
+    ...routes,
+  })
+}
+
+async function openAt(section: SettingsSection, engine?: string) {
+  const app = renderApp('/')
+  await screen.findByText('No books here yet')
+  act(() => useUi.getState().openSettings(section, engine))
+  const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+  return { ...app, dialog }
+}
+
+/** The bodies sent with `PUT /api/settings`, in order. */
+const puts = () => Promise.all(server.calls('PUT /api/settings').map((r) => r.clone().json() as Promise<Record<string, unknown>>))
+
+async function pick(user: ReturnType<typeof renderApp>['user'], trigger: HTMLElement, option: string) {
+  await user.click(trigger)
+  await user.click(await screen.findByRole('option', { name: option }))
+}
+
+beforeEach(() => {
+  resetStores()
+  resetSettingsStores()
+  vi.spyOn(toast, 'error').mockImplementation(() => 1)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('Translation defaults', () => {
+  it('shows the values new books get and saves changes to the settings', async () => {
+    setup({ default_target_language: 'de' })
+    const { dialog, user } = await openAt('translation')
+    expect(await within(dialog).findByRole('combobox', { name: 'Translate into' })).toHaveTextContent('German')
+    // From the "fast" preset until changed.
+    expect(within(dialog).getByRole('radio', { name: 'Low' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(dialog).getByText(/follow the “Quick” approach/)).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('radio', { name: 'High' }))
+    await waitFor(async () => expect(await puts()).toEqual([{ pipeline_defaults: { engine: { effort: 'high' } } }]))
+    expect(within(dialog).getByRole('radio', { name: 'High' })).toHaveAttribute('aria-checked', 'true')
+
+    await user.click(within(dialog).getByRole('radio', { name: 'Careful' }))
+    await waitFor(async () => expect((await puts())[1]).toEqual({ default_preset: 'quality' }))
+
+    // Back to the approach's values.
+    await user.click(within(dialog).getByRole('button', { name: /Use the approach’s values/ }))
+    await waitFor(async () => expect((await puts())[2]).toEqual({ pipeline_defaults: {} }))
+    expect(within(dialog).getByRole('radio', { name: 'High' })).toHaveAttribute('aria-checked', 'true') // the "quality" preset's effort
+  })
+
+  it('checks numbers against the pipeline schema and shows the server’s field errors', async () => {
+    setup(
+      {},
+      {
+        'PUT /api/settings': () =>
+          jsonResponse(422, {
+            error: {
+              code: 'validation_error',
+              message: 'invalid settings',
+              fields: [{ path: 'pipeline_defaults.stages.translate.chunk_tokens', message: 'must fit the model’s context', type: 'value_error' }],
+            },
+          }),
+      },
+    )
+    const { dialog, user } = await openAt('translation')
+    const chunk = await within(dialog).findByLabelText('Chunk size')
+    expect(chunk).toHaveValue(1500) // the preset's
+    await user.clear(chunk)
+    await user.type(chunk, '0{Enter}')
+    expect(await within(dialog).findByText('Enter a number from 1 to 200,000.')).toBeInTheDocument()
+    expect(server.calls('PUT /api/settings')).toHaveLength(0)
+
+    await user.clear(chunk)
+    await user.type(chunk, '150000{Enter}')
+    expect(await within(dialog).findByText('must fit the model’s context')).toBeInTheDocument()
+    expect(await puts()).toEqual([{ pipeline_defaults: { stages: { translate: { chunk_tokens: 150000 } } } }])
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('opens Engines to change the engine', async () => {
+    setup({ default_engine: 'anthropic-api', default_model: 'claude-sonnet-5-5' })
+    const { dialog, user } = await openAt('translation')
+    expect(await within(dialog).findByText('Anthropic API · Claude Sonnet 5.5')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Change…' }))
+    expect(await within(dialog).findByRole('heading', { level: 2, name: 'Engines' })).toBeInTheDocument()
+  })
+})
+
+describe('Quality and e-readers', () => {
+  it('saves the quality checks into pipeline_defaults', async () => {
+    setup({ pipeline_defaults: { output: { ereader: { chars_per_page: 2000 } } } })
+    const { dialog, user } = await openAt('quality')
+    const analyze = await within(dialog).findByRole('switch', { name: /Read the book first/ })
+    expect(analyze).not.toBeChecked()
+    expect(within(dialog).getByRole('switch', { name: /Let the engine fix/ })).toBeDisabled()
+    await user.click(analyze)
+    await waitFor(async () =>
+      expect(await puts()).toEqual([{ pipeline_defaults: { output: { ereader: { chars_per_page: 2000 } }, stages: { analyze: { enabled: true } } } }]),
+    )
+    expect(analyze).toBeChecked()
+  })
+
+  it('saves the e-reader options into pipeline_defaults.output.ereader', async () => {
+    setup()
+    const { dialog, user } = await openAt('ereaders')
+    const pages = await within(dialog).findByRole('switch', { name: /Add page numbers/ })
+    expect(pages).toBeChecked()
+    await user.click(pages)
+    await waitFor(async () => expect(await puts()).toEqual([{ pipeline_defaults: { output: { ereader: { page_numbers: 'off' } } } }]))
+    expect(within(dialog).getByLabelText('Characters per page')).toBeDisabled()
+    await user.click(within(dialog).getByRole('switch', { name: /Prepare EPUBs for Kindle and Kobo/ }))
+    await waitFor(async () => expect((await puts())[1]).toEqual({ pipeline_defaults: { output: { ereader: { page_numbers: 'off', enabled: false } } } }))
+  })
+})
+
+describe('Advanced', () => {
+  it('shows where the folder and address come from, and saves the log level and upload limit', async () => {
+    setup({ data_dir: { value: '/tmp/obt', source: 'env' } })
+    const { dialog, user } = await openAt('advanced')
+    expect(await within(dialog).findByTestId('data-dir')).toHaveTextContent('/tmp/obt')
+    const sources = within(dialog).getAllByTestId('setting-source')
+    expect(sources[0]).toHaveTextContent('set by an environment variable (OBT_DATA_DIR)')
+    expect(within(dialog).getByTestId('address')).toHaveTextContent('127.0.0.1:8765')
+    expect(within(dialog).getByText(/Port: set by a command-line option/)).toBeInTheDocument()
+
+    await pick(user, within(dialog).getByRole('combobox', { name: 'Log detail' }), 'Everything')
+    await waitFor(async () => expect(await puts()).toEqual([{ log_level: 'DEBUG' }]))
+
+    const upload = within(dialog).getByLabelText('Largest book to add')
+    await user.clear(upload)
+    await user.type(upload, '500{Enter}')
+    await waitFor(async () => expect((await puts())[1]).toEqual({ max_upload_mb: 500 }))
+  })
+})
+
+describe('Engines', () => {
+  it('lists the engines with on-demand checks, models and the sign-in steps', async () => {
+    setup(
+      {},
+      {
+        'GET /api/engines/claude-subscription/health': {
+          engine: 'claude-subscription',
+          status: 'auth_required',
+          message: 'The claude CLI is not logged in.',
+          hint: 'Run `claude`, then `/login`.',
+          checked_at: '2026-12-05T10:00:00Z',
+          cached: false,
+        },
+      },
+    )
+    const { dialog, user } = await openAt('engines')
+    // The default engine (from the preset) is open; nothing is checked on its own.
+    const claude = await within(dialog).findByTestId('engine-card-claude-subscription')
+    expect(claude).toHaveTextContent('Default')
+    expect(within(claude).getByTestId('engine-health')).toHaveTextContent('Not checked')
+    expect(server.calls('GET /api/engines/claude-subscription/health')).toHaveLength(0)
+    // Sign-in steps only: no credential field for a subscription engine.
+    expect(within(claude).getAllByText('claude', { selector: 'code' }).length).toBeGreaterThan(0)
+    expect(within(claude).queryByLabelText('Anthropic API key')).toBeNull()
+    // The fake engine is only listed when it is in use.
+    expect(within(dialog).queryByTestId('engine-card-fake')).toBeNull()
+
+    await user.click(within(claude).getByRole('button', { name: 'Check now' }))
+    expect(await within(claude).findByText('The claude CLI is not logged in.')).toBeInTheDocument()
+    expect(within(claude).getByTestId('engine-health')).toHaveTextContent('Needs sign-in')
+
+    await pick(user, within(claude).getByRole('combobox', { name: 'Model for new books' }), 'Claude Sonnet 5.5')
+    await waitFor(async () => expect(await puts()).toEqual([{ default_engine: 'claude-subscription', default_model: 'claude-sonnet-5-5' }]))
+  })
+
+  it('makes another engine the default, and shows why Ollama has no models', async () => {
+    setup()
+    const { dialog, user } = await openAt('engines')
+    const ollama = await within(dialog).findByTestId('engine-card-ollama')
+    await user.click(within(ollama).getByRole('button', { name: /Ollama/ }))
+    expect(await within(ollama).findByText('Ollama is not running at http://127.0.0.1:11434.')).toBeInTheDocument()
+    await user.type(within(ollama).getByLabelText('Model'), 'gemma3')
+    await user.click(within(ollama).getByRole('button', { name: 'Use for new books' }))
+    await waitFor(async () => expect(await puts()).toEqual([{ default_engine: 'ollama', default_model: 'gemma3' }]))
+    expect(await within(dialog).findByTestId('engine-card-ollama')).toHaveTextContent('Default')
+  })
+
+  it('shows the default engine in the sidebar footer, with its last check', async () => {
+    setup(
+      { default_engine: 'anthropic-api', default_model: 'claude-opus-5-5' },
+      {
+        'GET /api/engines/anthropic-api/health': {
+          engine: 'anthropic-api',
+          status: 'ok',
+          message: null,
+          hint: null,
+          checked_at: '2026-12-05T10:00:00Z',
+          cached: false,
+        },
+      },
+    )
+    const { user, dialog } = await openAt('engines', 'anthropic-api')
+    const footer = within(document.querySelector('aside')!).getByRole('button', { name: /Anthropic API/, hidden: true })
+    expect(footer).toHaveTextContent(/^Anthropic API$/)
+    await user.click(await within(dialog).findByRole('button', { name: 'Test connection' }))
+    await waitFor(() => expect(footer).toHaveTextContent('Anthropic API · Ready'))
+  })
+})
