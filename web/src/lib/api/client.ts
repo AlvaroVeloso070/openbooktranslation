@@ -114,8 +114,9 @@ const atBlock = (slug: string, blockId: string) => ({ params: { path: { slug, bl
 export const api = {
   health: (o?: CallOptions) => call(() => client.GET('/api/health'), o),
   engines: (o?: CallOptions) => call(() => client.GET('/api/engines'), o),
-  engineHealth: (engineId: string, o?: CallOptions) =>
-    call(() => client.GET('/api/engines/{engine_id}/health', { params: { path: { engine_id: engineId } } }), o),
+  /** `fresh`: skip the server's 30-second cache (while waiting for a sign-in). */
+  engineHealth: (engineId: string, o?: CallOptions, fresh = false) =>
+    call(() => client.GET('/api/engines/{engine_id}/health', { params: { path: { engine_id: engineId }, query: fresh ? { fresh: true } : {} } }), o),
   models: (engineId: string, o?: CallOptions) => call(() => client.GET('/api/engines/{engine_id}/models', { params: { path: { engine_id: engineId } } }), o),
   presets: (o?: CallOptions) => call(() => client.GET('/api/presets'), o),
 

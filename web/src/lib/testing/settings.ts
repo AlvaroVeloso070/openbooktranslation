@@ -13,6 +13,8 @@ export function settingsOut(overrides: Partial<SettingsOut> = {}): SettingsOut {
     log_level: 'INFO',
     pipeline_defaults: {},
     engines: {},
+    // Most tests are not about the first-run assistant (E15-6), which opens while this is false.
+    onboarding_completed: true,
     overridden: [],
     data_dir: { value: '/home/reader/.local/share/openbooktranslation', source: 'default' },
     host: { value: '127.0.0.1', source: 'default' },

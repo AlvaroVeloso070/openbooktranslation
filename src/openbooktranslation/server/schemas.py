@@ -195,6 +195,10 @@ class SettingsOut(BaseModel):
     engines: dict[str, EngineSettingsOut] = Field(default_factory=dict[str, EngineSettingsOut])
     """Per-engine settings, by engine id (only engines with something set)."""
     updates: UpdateSettingsOut = Field(default_factory=UpdateSettingsOut)
+    onboarding_completed: bool
+    """Whether the first-run assistant is done: finished, dismissed, or not needed because
+    the install was already in use (it has projects or a ``default_engine``). ``false``: the
+    web UI opens the assistant."""
     overridden: list[str]
     """Editable settings whose value comes from a flag or an environment variable, so an edit
     is saved but has no effect until it is removed there."""
@@ -226,6 +230,9 @@ class SettingsIn(BaseModel):
     updates: UpdateSettingsIn | None = None
     """``{"auto": true|false|null}``; ``null`` (or ``updates: null``) means "not asked yet".
     ``last_check`` is kept."""
+    onboarding_completed: bool | None = None
+    """``true`` once the first-run assistant was finished or dismissed; ``null`` removes it
+    from ``settings.yaml`` (it then depends on whether the install is in use)."""
 
 
 # ---------------------------------------------------------------- projects

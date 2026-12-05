@@ -53,6 +53,7 @@ def settings_out(settings: Settings, *, restart_required: bool = False) -> Setti
         updates=UpdateSettingsOut(
             auto=settings.updates.auto, last_check=settings.updates.last_check
         ),
+        onboarding_completed=settings.onboarding_completed,
         overridden=[name for name in EDITABLE_FIELDS if settings.source(name) in ("flag", "env")],
         data_dir=TextSetting(value=str(settings.data_dir), source=settings.source("data_dir")),
         host=TextSetting(value=settings.host, source=settings.source("host")),

@@ -55,16 +55,22 @@ class HealthCache:
         self._results: dict[str, tuple[float, HealthResult]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
-    async def check(self, engine_id: str) -> HealthResult:
-        """The engine's health, from the cache when it is fresh.
+    async def check(self, engine_id: str, *, fresh: bool = False) -> HealthResult:
+        """The engine's health, from the cache when it is younger than the TTL. With ``fresh``
+        only a probe that ended after the call counts (one that ran while it waited for the
+        lock), so concurrent checks of one engine still share one probe.
 
         Raises :class:`~openbooktranslation.engines.registry.UnknownEngineError`.
         """
         info = self.registry.get(engine_id)
         lock = self._locks.setdefault(engine_id, asyncio.Lock())
+        asked = self._monotonic()
         async with lock:
             cached = self._results.get(engine_id)
-            if cached is not None and self._monotonic() - cached[0] < self.ttl:
+            # A fresh check still takes the result of a probe that ended while it waited.
+            if cached is not None and (
+                cached[0] > asked if fresh else self._monotonic() - cached[0] < self.ttl
+            ):
                 return HealthResult(
                     engine=engine_id,
                     health=cached[1].health,

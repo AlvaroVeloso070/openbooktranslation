@@ -6,9 +6,9 @@ import asyncio
 import logging
 import os
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from openbooktranslation import __version__, desktop, updates
 from openbooktranslation.engines.models import ModelList, engine_models
@@ -168,12 +168,21 @@ async def list_engines(state: StateDep) -> list[EngineOut]:
 
 
 @router.get("/engines/{engine_id}/health")
-async def engine_health(engine_id: str, state: StateDep) -> EngineHealthOut:
+async def engine_health(
+    engine_id: str,
+    state: StateDep,
+    fresh: Annotated[
+        bool,
+        Query(description="Check again even when a result is cached (sign-in polling)."),
+    ] = False,
+) -> EngineHealthOut:
     """Check whether an engine is ready. Runs only when called; cached for 30 s.
 
     For ``claude-subscription`` the check sends one tiny request with the user's plan.
+    ``fresh=true`` skips the cache: the web UI asks so every 5 s while it waits for the user
+    to sign in (E15-4), so the answer comes as soon as the sign-in is done.
     """
-    result = await state.health.check(engine_id)
+    result = await state.health.check(engine_id, fresh=fresh)
     return EngineHealthOut(
         engine=result.engine,
         status=result.health.status,

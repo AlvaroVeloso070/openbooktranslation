@@ -45,8 +45,9 @@ interface EnginesState {
   /**
    * Check an engine's health now, or reuse a result younger than `maxAge` ms; a check already
    * running is joined. Resolves with the server's answer, or null when the check itself failed.
+   * `fresh` also skips the server's cache (the sign-in wait asks so every 5 seconds).
    */
-  check: (engineId: string, maxAge?: number) => Promise<EngineHealthOut | null>
+  check: (engineId: string, maxAge?: number, fresh?: boolean) => Promise<EngineHealthOut | null>
   /** Forget an engine's health (after its API key changed). */
   forget: (engineId: string) => void
   /** Back to the first state (tests). */
@@ -105,14 +106,14 @@ export const useEngines = create<EnginesState>()((set, get) => {
       await get().load()
       await Promise.all(get().engines.map((e) => get().loadModels(e.id)))
     },
-    check: (engineId, maxAge = 0) => {
+    check: (engineId, maxAge = 0, fresh = false) => {
       const running = healthInflight.get(engineId)
       if (running) return running
       const entry = get().health[engineId]
       if (entry && entry.at > 0 && Date.now() - entry.at < maxAge) return Promise.resolve(entry.failed ? null : entry.result)
       patchHealth(engineId, { checking: true })
       const request = api
-        .engineHealth(engineId, { toast: false })
+        .engineHealth(engineId, { toast: false }, fresh)
         .then(
           (result) => {
             patchHealth(engineId, { result, checking: false, at: Date.now(), failed: false })
