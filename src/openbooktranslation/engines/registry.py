@@ -31,6 +31,9 @@ class EngineInfo:
     setup_hint: str
     capabilities: EngineCapabilities
     factory: Callable[..., Engine]
+    cli_name: str | None = None
+    """The vendor command the engine runs (``claude``, ``codex``, ``gemini``); such engines
+    accept a ``cli_path`` option (the ``engines.<id>.cli_path`` setting)."""
 
     def create(self, **options: Any) -> Engine:
         return self.factory(**options)
@@ -90,6 +93,7 @@ _ENGINES: dict[str, EngineInfo] = {
                 subscription_based=True,
             ),
             factory=_claude_subscription,
+            cli_name="claude",
         ),
         EngineInfo(
             id="anthropic-api",
@@ -123,6 +127,7 @@ _ENGINES: dict[str, EngineInfo] = {
                 subscription_based=True,
             ),
             factory=_codex_cli,
+            cli_name="codex",
         ),
         EngineInfo(
             id="gemini-cli",
@@ -142,6 +147,7 @@ _ENGINES: dict[str, EngineInfo] = {
                 subscription_based=False,
             ),
             factory=_gemini_cli,
+            cli_name="gemini",
         ),
         EngineInfo(
             id="ollama",

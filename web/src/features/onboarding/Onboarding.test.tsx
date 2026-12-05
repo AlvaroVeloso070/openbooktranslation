@@ -1,0 +1,248 @@
+import { act, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SIGN_IN_POLL_MS } from '@/features/engineSetup/hooks'
+import type { SettingsOut } from '@/features/settings/settingsApi'
+import type { EngineHealthOut, HealthStatus } from '@/lib/api/types'
+import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
+import { jsonResponse } from '@/lib/testing/fixtures'
+import { MockEventSource } from '@/lib/testing/mockEventSource'
+import { credential, healthOut, installOut, installPlan, settingsOut, settingsRoutes } from '@/lib/testing/settings'
+import { ADD_BOOK_INPUT_ID, useUi } from '@/stores/ui'
+
+let server: ReturnType<typeof mockApi>
+let state: { settings: SettingsOut }
+let healths: Record<string, (HealthStatus | EngineHealthOut)[]>
+
+function health(engine: string) {
+  return () => {
+    const list = healths[engine] ?? ['not_installed']
+    const next = list.length > 1 ? list.shift()! : list[0]
+    return typeof next === 'string' ? healthOut(engine, next, `${engine}: ${next}`) : next
+  }
+}
+
+const notFound = (code: string) => () => jsonResponse(404, { error: { code, message: 'none' } })
+
+function setup(settings: Partial<SettingsOut> = {}, routes: Record<string, unknown> = {}) {
+  state = { settings: settingsOut({ onboarding_completed: false, updates: { auto: null, last_check: null }, ...settings }) }
+  server = mockApi({
+    'GET /api/projects': [],
+    'GET /api/health': { status: 'ok', version: '1.4.0', engine_override: null },
+    'GET /api/engines/anthropic-api/credential': credential(),
+    'GET /api/engines/claude-subscription/health': health('claude-subscription'),
+    'GET /api/engines/anthropic-api/health': health('anthropic-api'),
+    'GET /api/engines/ollama/health': health('ollama'),
+    'GET /api/engines/claude-subscription/install': notFound('install_not_found'),
+    'GET /api/engines/ollama/models/pull': notFound('pull_not_found'),
+    ...settingsRoutes(state),
+    ...routes,
+  })
+}
+
+/** The bodies sent with `PUT /api/settings`, in order. */
+const puts = () => Promise.all(server.calls('PUT /api/settings').map((r) => r.clone().json() as Promise<Record<string, unknown>>))
+const assistant = () => screen.findByRole('dialog', { name: 'Set up OpenBookTranslation' })
+const emit = (type: string, data: Record<string, unknown>) => act(() => MockEventSource.last.emit(type, { type, ...data }))
+
+beforeEach(() => {
+  resetStores()
+  MockEventSource.reset()
+  vi.stubGlobal('EventSource', MockEventSource)
+  vi.spyOn(toast, 'error').mockImplementation(() => 1)
+  healths = {}
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('first start', () => {
+  it('opens on the first start and closing it counts as done', async () => {
+    setup()
+    const { user } = renderApp('/')
+    const dialog = await assistant()
+    expect(within(dialog).getByRole('heading', { name: 'Welcome to OpenBookTranslation' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('list', { name: 'Setup steps' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Step 1 of 6')).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Not now' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
+    await waitFor(async () => expect(await puts()).toEqual([{ onboarding_completed: true }]))
+  })
+
+  it('does not open once onboarding is done, nor when the settings cannot be read', async () => {
+    setup({ onboarding_completed: true })
+    renderApp('/')
+    await screen.findByText('No books here yet')
+    await waitFor(() => expect(server.calls('GET /api/settings')).toHaveLength(1))
+    expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull()
+
+    resetStores()
+    setup({}, { 'GET /api/settings': () => jsonResponse(500, { error: { code: 'internal', message: 'Boom' } }) })
+    renderApp('/')
+    await screen.findAllByText('No books here yet')
+    await waitFor(() => expect(server.calls('GET /api/settings')).toHaveLength(1))
+    expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull()
+  })
+})
+
+describe('the steps', () => {
+  it('walks through choosing, installing, signing in, the update question and done', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    healths = { 'claude-subscription': ['not_installed', 'auth_required', 'ok'], 'anthropic-api': ['auth_required'], ollama: ['not_installed'] }
+    setup(
+      {},
+      {
+        'GET /api/engines/claude-subscription/install-plan': installPlan(),
+        'POST /api/engines/claude-subscription/install': () => jsonResponse(202, installOut()),
+        'POST /api/engines/claude-subscription/login': {
+          engine: 'claude-subscription',
+          opened: true,
+          command: 'claude',
+          terminal: 'gnome-terminal',
+          instructions: 'Type /login.',
+        },
+      },
+    )
+    const { user } = renderApp('/')
+    const dialog = await assistant()
+    await user.click(within(dialog).getByRole('button', { name: 'Get started' }))
+
+    // 2. Live status on each card; nothing is ready, so nothing is preselected.
+    expect(await within(dialog).findByRole('heading', { name: 'Which AI do you already use?' })).toHaveFocus()
+    const claude = within(dialog).getByRole('radio', { name: /^Claude Pro or Max/ })
+    await waitFor(() => expect(within(dialog).getByTestId('choice-claude-subscription')).toHaveTextContent('Not installed'))
+    expect(within(dialog).getByTestId('choice-anthropic-api')).toHaveTextContent('Needs sign-in')
+    expect(
+      within(dialog)
+        .getAllByRole('radio')
+        .every((r) => !(r as HTMLInputElement).checked),
+    ).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Skip this step' })).toBeEnabled()
+    await user.click(claude)
+    expect(claude).toBeChecked()
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+
+    // 3. Install: the consent, then the live log.
+    expect(await within(dialog).findByRole('heading', { name: 'Install Claude' })).toBeInTheDocument()
+    expect(await within(dialog).findByLabelText('Install command')).toHaveTextContent('curl -fsSL https://claude.ai/install.sh | bash')
+    expect(within(dialog).getByRole('button', { name: 'Skip this step' })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Install claude' }))
+    await within(dialog).findByText('Installing claude…')
+    emit('line', { seq: 1, text: 'Installing Claude…' })
+    expect(within(dialog).getByRole('log', { name: 'Installer output' })).toHaveTextContent('Installing Claude…')
+    emit('finished', { seq: 2, status: 'succeeded', exit_code: 0, message: 'Installed.' })
+    await user.click(await within(dialog).findByRole('button', { name: 'Continue' }))
+
+    // 4. Sign in: the window, then the wait until the engine is ready.
+    expect(await within(dialog).findByRole('heading', { name: 'Sign in to Claude' })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Open sign-in window' }))
+    expect(await within(dialog).findByText('Waiting for you to sign in…')).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(SIGN_IN_POLL_MS))
+    expect(await within(dialog).findByText('Signed in. Claude is ready.')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+
+    // 5. Updates.
+    expect(await within(dialog).findByRole('heading', { name: 'Check for updates automatically?' })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'No, only when I ask' }))
+    await waitFor(async () => expect(await puts()).toEqual([{ updates: { auto: false } }]))
+
+    // 6. Done: the engine becomes the default, with its default model.
+    expect(await within(dialog).findByRole('heading', { name: 'You’re all set' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('switch', { name: 'Use Claude for new books' })).toBeChecked()
+    expect(within(dialog).getByText('Step 6 of 6')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Finish' }))
+    await waitFor(async () =>
+      expect((await puts())[1]).toEqual({ onboarding_completed: true, default_engine: 'claude-subscription', default_model: 'claude-opus-5-5' }),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
+  })
+
+  it('preselects a ready engine and goes straight to the end; Back returns', async () => {
+    healths = { 'claude-subscription': ['not_installed'], 'anthropic-api': ['ok'], ollama: ['not_installed'] }
+    setup({ updates: { auto: true, last_check: null } })
+    const { user } = renderApp('/')
+    const dialog = await assistant()
+    await user.click(within(dialog).getByRole('button', { name: 'Get started' }))
+    const api = await within(dialog).findByRole('radio', { name: /^An Anthropic API key/ })
+    await waitFor(() => expect(api).toBeChecked())
+    expect(within(dialog).getByTestId('choice-anthropic-api')).toHaveTextContent('Ready')
+
+    // Ready, and the update question was answered before: nothing left but Done.
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+    expect(await within(dialog).findByRole('heading', { name: 'You’re all set' })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Back' }))
+    expect(await within(dialog).findByRole('heading', { name: 'Which AI do you already use?' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('radio', { name: /^An Anthropic API key/ })).toBeChecked()
+  })
+
+  it('asks for the API key, or offers the Ollama model, as the sign-in step', async () => {
+    healths = { 'claude-subscription': ['not_installed'], 'anthropic-api': ['auth_required'], ollama: [healthOut('ollama', 'error', 'No model.')] }
+    setup(
+      { updates: { auto: false, last_check: null } },
+      { 'GET /api/engines/ollama/models/recommended': { name: 'gemma3:4b', size: '3.4 GB', description: 'Small.', installed: true } },
+    )
+    const { user } = renderApp('/')
+    const dialog = await assistant()
+    await user.click(within(dialog).getByRole('button', { name: 'Get started' }))
+    await user.click(await within(dialog).findByRole('radio', { name: /^An Anthropic API key/ }))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Continue' })).toBeEnabled())
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+    expect(await within(dialog).findByRole('heading', { name: 'Add your API key' })).toBeInTheDocument()
+    expect(await within(dialog).findByLabelText('Anthropic API key')).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Back' }))
+    await user.click(await within(dialog).findByRole('radio', { name: /^Free and offline/ }))
+    await waitFor(() => expect(within(dialog).getByTestId('choice-ollama')).toHaveTextContent('Needs a model'))
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+    expect(await within(dialog).findByRole('heading', { name: 'Download a model' })).toBeInTheDocument()
+    expect(await within(dialog).findByText(/gemma3:4b is downloaded/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Skip this step' }))
+    // The downloaded model becomes the default one with Ollama.
+    expect(await within(dialog).findByText(/Ollama is not ready yet/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Finish' }))
+    await waitFor(async () => expect(await puts()).toEqual([{ onboarding_completed: true, default_engine: 'ollama', default_model: 'gemma3:4b' }]))
+  })
+
+  it('can skip everything, and Add a book opens the file picker', async () => {
+    healths = { 'claude-subscription': ['not_installed'], 'anthropic-api': ['auth_required'], ollama: ['not_installed'] }
+    setup()
+    const { user } = renderApp('/')
+    const dialog = await assistant()
+    await user.click(within(dialog).getByRole('button', { name: 'Get started' }))
+    await user.click(await within(dialog).findByRole('button', { name: 'Skip this step' }))
+    expect(await within(dialog).findByRole('heading', { name: 'Check for updates automatically?' })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Skip this step' }))
+    expect(await within(dialog).findByText(/No engine was chosen/)).toBeInTheDocument()
+    const picker = vi.spyOn(document.getElementById(ADD_BOOK_INPUT_ID)!, 'click').mockImplementation(() => {})
+    await user.click(within(dialog).getByRole('button', { name: 'Add a book' }))
+    expect(picker).toHaveBeenCalledTimes(1)
+    await waitFor(async () => expect(await puts()).toEqual([{ onboarding_completed: true }]))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
+  })
+})
+
+describe('reopening', () => {
+  it('opens from the command palette and from Settings → Engines', async () => {
+    healths = { 'claude-subscription': ['not_installed'], 'anthropic-api': ['auth_required'], ollama: ['not_installed'] }
+    setup({ onboarding_completed: true })
+    const { user } = renderApp('/')
+    await screen.findByText('No books here yet')
+    act(() => useUi.getState().set({ paletteOpen: true }))
+    await user.click(await screen.findByRole('option', { name: /Set up an engine/ }))
+    let dialog = await assistant()
+    // Closing it again writes nothing: it was done already.
+    await user.click(within(dialog).getByRole('button', { name: 'Not now' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
+
+    act(() => useUi.getState().openSettings('engines'))
+    const settings = await screen.findByRole('dialog', { name: 'Settings' })
+    await user.click(await within(settings).findByRole('button', { name: 'Set up an engine…' }))
+    dialog = await assistant()
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
+    expect(server.calls('PUT /api/settings')).toHaveLength(0)
+  })
+})

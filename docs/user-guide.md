@@ -5,7 +5,7 @@ OpenBookTranslation translates whole books on your own computer, with an LLM you
 **Contents**
 
 1. [What you need](#1-what-you-need)
-2. [Install uv](#2-install-uv)
+2. [Install](#2-install)
 3. [Run the app](#3-run-the-app)
 4. [Choose an engine](#4-choose-an-engine)
 5. [Translate a book](#5-translate-a-book)
@@ -18,43 +18,85 @@ OpenBookTranslation translates whole books on your own computer, with an LLM you
 
 ## 1. What you need
 
-- A computer running Linux or macOS. Windows should work but is not tested yet.
-- [uv](https://docs.astral.sh/uv/), which installs Python and the app for you. You do not need to install Python or Node.js yourself.
+- A computer running Linux, macOS or Windows. The automated tests run on all three, but Windows support is new: please report anything that does not work there.
+- Nothing else to install by hand: the installer brings [uv](https://docs.astral.sh/uv/), which installs Python and the app for you. You do not need Python or Node.js yourself.
 - One translation engine:
   - your **Claude subscription** (Pro or Max), through the official `claude` command-line tool, or
   - an **Anthropic API key**, or
   - nothing at all, if you only want to try the interface with the built-in **fake** engine.
 - A book: EPUB (without DRM), Word (`.docx`), PDF (with the optional [PDF support](#pdf-books)), plain text (`.txt`) or Markdown (`.md`).
 
-## 2. Install uv
+## 2. Install
 
-On Linux and macOS:
+Paste one line into a terminal.
+
+On **Linux and macOS**:
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+curl -LsSf https://github.com/AlvaroVeloso070/openbooktranslation/releases/latest/download/install.sh | sh
 ```
 
-On Windows (PowerShell):
+On **Windows** (PowerShell):
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/AlvaroVeloso070/openbooktranslation/releases/latest/download/install.ps1 | iex"
 ```
 
-Other ways to install it (Homebrew, WinGet, pipx) are listed in the [uv documentation](https://docs.astral.sh/uv/getting-started/installation/). Open a new terminal afterwards, so that `uv` and `uvx` are on your `PATH`.
+The installer:
 
-## 3. Run the app
+1. installs [uv](https://docs.astral.sh/uv/) with Astral's official installer, if you do not have it;
+2. installs the app with `uv tool install` (uv downloads its own Python, so nothing else on your computer changes);
+3. adds **OpenBookTranslation** to your app menu (Linux), `~/Applications` (macOS) or the Start menu (Windows), plus an icon on the desktop;
+4. opens the app in your browser.
+
+It takes a few minutes the first time (the app and its engines' libraries are about 500 MB). Run the same line again to upgrade; your books stay where they are.
+
+Options, for `install.sh` after `sh -s --` (for example `curl -LsSf … | sh -s -- --with pdf`) and for a downloaded `install.ps1` as `-With`, `-NoLaunch`, `-NoDesktop`:
+
+| Option | What it does |
+|---|---|
+| `--with pdf,qa` | Also install optional features: `pdf` ([PDF books](#pdf-books), about 1 GB more) and `qa` (language detection in the [quality checks](#quality-stages)) |
+| `--no-launch` | Do not open the app at the end |
+| `--no-desktop` | No icon on the desktop (the app menu entry is always added) |
+
+With the Windows one-liner, set `$env:OBT_INSTALL_WITH = "pdf"` (or `OBT_NO_LAUNCH=1`, `OBT_NO_DESKTOP=1`) in the same PowerShell window first. Some company computers block `irm … | iex`: download [`install.ps1`](https://github.com/AlvaroVeloso070/openbooktranslation/releases/latest/download/install.ps1) and run it with `powershell -ExecutionPolicy Bypass -File install.ps1`.
+
+**Uninstall.** `obt uninstall` removes the menu and desktop icons and the program, and keeps your books and translations in the [data folder](#8-where-your-data-lives-and-backups). `obt uninstall --purge` deletes the data folder too, after listing what it holds and asking you.
+
+### Without the installer
+
+If you prefer the terminal, install uv yourself (`curl -LsSf https://astral.sh/uv/install.sh | sh` on Linux and macOS, `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"` on Windows; other ways in the [uv documentation](https://docs.astral.sh/uv/getting-started/installation/)), open a new terminal, and run the app without installing it:
 
 ```bash
 uvx openbooktranslation serve
 ```
 
-The first run downloads the app and its dependencies, which takes a minute. Then it prints the address it listens on and opens it in your browser:
+## 3. Run the app
+
+Click **OpenBookTranslation** in your app menu (or on the desktop). The app starts in the background and opens in your browser; clicking the icon again brings you back to the running app instead of starting a second one. To stop it, choose **Quit** in the sidebar's menu (the **⋯** button next to Settings) or in the command palette (⌘/Ctrl+K). A translation that was running is recovered the next time you open the book; nothing already translated is lost. On Windows, if a small console window opens with it, keep it open while you use the app.
+
+### The first start
+
+The first time the app opens, a short **setup assistant** gets one engine ready. Every step has **Skip this step**, and closing the window (or **Not now**) ends it; it does not open by itself again. Reopen it at any time with **Set up an engine…** in **Settings → Engines** or in the command palette (⌘/Ctrl+K).
+
+1. **Welcome**: what the app does, and that the translating is done by an AI service you already use.
+2. **Which AI do you already use?** Pick a card: *Claude Pro or Max* (your Claude subscription), *ChatGPT* (the Codex CLI), *A Google account* (the Gemini CLI), *Free and offline* (Ollama) or *An Anthropic API key*. Each card shows whether that engine already works on this computer; one that is **Ready** is selected for you.
+3. **Install** (only when its tool is missing): the exact command, who publishes it and the page that documents it. Nothing runs until you click **Install**; then you see the installer's output as it runs, with **Cancel install**. Installers that need your password open in a terminal window instead, where you answer them yourself.
+4. **Sign in** (only when it is not ready yet): **Open sign-in window** opens the vendor's own sign-in in a terminal window (for Claude, type `/login` there). The assistant says "Waiting for you to sign in…" and checks every 5 seconds, for up to 10 minutes, until the engine is ready; **Check again** checks at once. For an API key, this step is the key field; for Ollama, it downloads a first model.
+5. **Updates**: whether the app may check for new versions by itself (see [Updates](#updates)).
+6. **Done**: the engine becomes the one new books use (unless you switch that off), and **Add a book** opens the file picker.
+
+From a terminal, `obt launch` does the same as the icon (`--no-browser` skips opening the browser). `obt shortcuts install` recreates the menu and desktop icons (`--no-desktop` skips the desktop one) and `obt shortcuts remove` deletes them.
+
+### In a terminal
+
+`obt serve` (or `uvx openbooktranslation serve` without installing) runs the app in the terminal instead. The first `uvx` run downloads the app and its dependencies, which takes a minute. Then it prints the address it listens on and opens it in your browser:
 
 ```
 OpenBookTranslation is running at http://127.0.0.1:53817/ (press Ctrl-C to stop)
 ```
 
-Press **Ctrl-C** in the terminal to stop it. A translation that was running is recovered the next time you open the book; nothing that was already translated is lost.
+Press **Ctrl-C** in the terminal (or **Quit** in the app) to stop it. A translation that was running is recovered the next time you open the book; nothing that was already translated is lost.
 
 Useful options:
 
@@ -65,30 +107,51 @@ Useful options:
 | `--auto-resume` | Resume paused translations by themselves when a usage limit resets (see [Usage limits](#usage-limits-and-rate-limits)) |
 | `--engine-override fake` | Demo mode: every translation runs on the fake engine, whatever the book is configured with |
 
-**Install it as a command** (optional). If you use it often, install it once; this puts `obt` on your `PATH`:
+### Updates
 
-```bash
-uv tool install openbooktranslation
-obt serve
-```
+**Settings → About** shows your version. The [setup assistant](#the-first-start) asks once whether the app may check for new releases by itself (About asks instead if the question was skipped, or if you used the app before the assistant existed); the answer is stored in `settings.yaml` (`updates.auto`) and the switch in About changes it. Until you say yes, the app never contacts anything to look for updates: **Check now** asks once, when you click it.
 
-**Update.** `uvx openbooktranslation@latest serve` runs the newest release. With `uv tool install`, run `uv tool upgrade openbooktranslation`.
+With automatic checks on, the app asks PyPI for the newest version at most once a day: when you open the app and when you open the About panel. The request carries no identifier, only a generic user agent; see [Privacy](#9-privacy).
 
-**Check your setup** at any time with `obt doctor` (or `uvx openbooktranslation doctor`). It prints the version, your data folder, whether the `claude` CLI was found, and the health of every engine with a hint when something is missing. The Claude subscription and Gemini CLI checks send one tiny request; `obt doctor --engine anthropic-api` (or any other engine id: `codex-cli`, `gemini-cli`, `ollama`, `fake`) checks a single engine.
+When a newer release exists:
+
+- **Installed with the installer**: **Update and restart** in Settings → About installs it with `uv tool upgrade` and reopens the app, which then shows "Updated to …". It is disabled while a translation is running. With automatic checks on, opening the app from its icon also updates it before it starts. If anything fails, the old version keeps running and the reason is in `logs/update.log` in the data folder.
+- **Run with uvx**: `uvx openbooktranslation@latest serve` runs the newest release.
+- **Other installs** (pip, a source checkout): the About panel shows the command to run.
+
+You can also run the installer line again, or `uv tool upgrade openbooktranslation`, at any time.
+
+**Check your setup** at any time with `obt doctor` (or `uvx openbooktranslation doctor`). It prints the version, your data folder, where the `claude`, `codex` and `gemini` commands were found (and whether that was your setting, your `PATH` or a standard install folder), and the health of every engine with a hint when something is missing. The Claude subscription and Gemini CLI checks send one tiny request; `obt doctor --engine anthropic-api` (or any other engine id: `codex-cli`, `gemini-cli`, `ollama`, `fake`) checks a single engine.
 
 ## 4. Choose an engine
 
-An *engine* is what does the translating. Choose the one new books use in **Settings → Engines** (the gear at the bottom of the sidebar, or ⌘/Ctrl+,): open its card, check it with **Check now**, then click **Use for new books**. A book can use another one: pick it in the engine and model select of its **Translate** screen.
+An *engine* is what does the translating. The [setup assistant](#the-first-start) sets one up on the first start; afterwards, **Settings → Engines** (the gear at the bottom of the sidebar, or ⌘/Ctrl+,) has a card for each: open it, check it with **Check now**, then click **Use for new books**. A book can use another one: pick it in the engine and model select of its **Translate** screen.
 
 Subscriptions and command-line tools sign in through their vendor's own official tool: OpenBookTranslation **never asks for, reads, stores or forwards those credentials**, and you never paste a password or a sign-in token into this app. The one exception is an [Anthropic API key](#anthropic-api-key), which you may save in your system's keychain.
+
+**Installing and signing in from the app.** Each card in Settings → Engines offers what its engine needs:
+
+- **Install…** (when its tool is *Not installed*): shows the exact command, who publishes it and the page that documents it, and runs it only when you click **Install**, with the installer's output and **Cancel install**. Installers that need your password (`sudo`) or answers, such as Ollama's on Linux and macOS, open in a terminal window where you answer them yourself; the app never runs anything as administrator. When a prerequisite is missing (Node.js for the Gemini CLI), it is installed first, then the tool itself is offered.
+- **Open sign-in window** (when it *Needs sign-in*): opens the vendor's own sign-in in a terminal window, then waits ("Waiting for you to sign in…") and checks the engine every 5 seconds for up to 10 minutes. The app never reads that window or types into it; it only learns the result from the engine's health check. With no terminal it can open, it shows the command to run yourself.
+- **Download** (Ollama without a model): downloads the suggested model, with its progress.
+- **Check again**; **Show command**, which shows the vendor's documented command and the manual steps as text; and **Use a different location…**, for a tool installed where the app does not look.
+
+The same from a terminal:
+
+```bash
+obt engines install claude-subscription   # shows the exact command and its source, asks, then runs it
+obt engines login claude-subscription --open   # opens a terminal running `claude`; type /login there
+```
+
+Nothing runs without your "y" (or `--yes`); `obt doctor` shows the suggested install command for each engine that is not installed. The manual steps below always work too.
 
 ### Claude subscription
 
 Uses the Claude plan you already pay for, through the official Claude Agent SDK and your own `claude` CLI.
 
-1. Install Claude Code (the official `claude` CLI); see [the Claude Code setup guide](https://code.claude.com/docs/en/setup).
-2. In a terminal, run `claude`, then type `/login` and sign in with your Claude account **yourself**. Then leave Claude Code (`/exit`).
-3. In OpenBookTranslation, open **Settings → Engines → Claude (your subscription)**. **Check now** confirms that it works; it sends one tiny request with your plan.
+1. Install Claude Code (the official `claude` CLI): **Install…** on the card (or `obt engines install claude-subscription`). By hand: `curl -fsSL https://claude.ai/install.sh | bash` on macOS and Linux, `irm https://claude.ai/install.ps1 | iex` in PowerShell on Windows (also `brew install --cask claude-code` or `winget install Anthropic.ClaudeCode`); see [the Claude Code setup guide](https://code.claude.com/docs/en/setup).
+2. Sign in with your Claude account **yourself**: **Open sign-in window** on the card (or `obt engines login claude-subscription --open`) opens a terminal running `claude`, or run `claude` in any terminal; type `/login` and follow the browser prompts. Then leave Claude Code (`/exit`). The card turns **Ready** by itself.
+3. **Check now** (or **Check again**) on **Settings → Engines → Claude (your subscription)** confirms that it works; it sends one tiny request with your plan.
 
 Things to know:
 
@@ -118,8 +181,8 @@ Then click **Use for new books** on the card, or pick **Anthropic API** in a boo
 
 Uses your ChatGPT plan (or an OpenAI API key you gave the Codex CLI) through OpenAI's official Codex CLI.
 
-1. Install the Codex CLI (`npm install -g @openai/codex`; see [the Codex docs](https://developers.openai.com/codex/cli)) and make sure `codex` is on your `PATH`.
-2. In a terminal, run `codex login` and sign in **yourself**.
+1. Install the Codex CLI: **Install…** on the card (or `obt engines install codex-cli`). By hand: `curl -fsSL https://chatgpt.com/codex/install.sh | sh` on macOS and Linux, `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"` on Windows, or `npm install -g @openai/codex` / `brew install --cask codex`; see [the Codex README](https://github.com/openai/codex).
+2. Sign in **yourself**: **Open sign-in window** on the card (or `obt engines login codex-cli --open`) opens a terminal running `codex login`; or run it in any terminal.
 3. In **Settings → Engines**, open **OpenAI Codex CLI**. Set the model to `default` to use the model Codex picks, or to a model your sign-in can use. **Check now** runs `codex login status`; it spends nothing.
 
 Each chunk is one non-interactive `codex exec` run in an empty temporary folder, with a read-only sandbox, no web search and none of your Codex settings, rules or `AGENTS.md` files. Usage counts against your plan's Codex limits; when they are reached, the translation pauses like with Claude.
@@ -133,7 +196,7 @@ Since 18 June 2026 the Gemini CLI **no longer works with Google AI Pro/Ultra or 
 - a **paid Gemini API key**: set `GEMINI_API_KEY` in the terminal you start `obt serve` from, or
 - a **Gemini Code Assist Standard or Enterprise** license: sign in once by running `gemini` yourself.
 
-Install it with `npm install -g @google/gemini-cli` (see [geminicli.com](https://geminicli.com)). In **Settings → Engines**, open **Gemini CLI**; set the model to `auto` (the default), `pro`, `flash` or a full model name. **Check now** sends one tiny request.
+Install it with **Install…** on its card (or `obt engines install gemini-cli`), or by hand with `npm install -g @google/gemini-cli` (it needs Node.js 20 or later: `brew install node` on macOS, `winget install OpenJS.NodeJS.LTS` on Windows, [nodejs.org](https://nodejs.org/en/download) on Linux; see [geminicli.com](https://geminicli.com/docs/get-started/installation/)). Google's Homebrew `gemini-cli` formula is being removed, so the app uses npm. **Open sign-in window** (or `obt engines login gemini-cli --open`) opens a terminal running `gemini` to sign in. In **Settings → Engines**, open **Gemini CLI**; set the model to `auto` (the default), `pro`, `flash` or a full model name. **Check now** sends one tiny request.
 
 Each chunk is one headless `gemini` run in an empty temporary folder, with no tools, extensions, MCP servers or `GEMINI.md` memory, and OpenBookTranslation's own instructions as the system prompt.
 
@@ -141,8 +204,8 @@ Each chunk is one headless `gemini` run in an empty temporary folder, with no to
 
 Translates with a model running on your own computer, through [Ollama](https://ollama.com). Nothing leaves your machine, and there is nothing to pay; the quality depends on the model you pick and the speed on your hardware.
 
-1. Install Ollama and start it (the app, or `ollama serve`).
-2. Download a model, for example `ollama pull gemma3`. Larger models translate better but need more memory.
+1. Install Ollama and start it (the app, or `ollama serve`): **Install…** on its card (or `obt engines install ollama`), or by hand `curl -fsSL https://ollama.com/install.sh | sh` on macOS and Linux (it asks for your password) and `irm https://ollama.com/install.ps1 | iex` in PowerShell on Windows; see [ollama.com/download](https://ollama.com/download).
+2. Download a model: **Download gemma3:4b** on the card (about 3.4 GB; the suggested first model), or `ollama pull <model>` by hand. Larger models translate better but need more memory.
 3. In **Settings → Engines**, open **Ollama (local models)** and choose one of the models you have installed (or type its name, `gemma3`, `qwen3:14b`…, when Ollama is not running). **Check now** checks that Ollama answers.
 
 OpenBookTranslation talks to `http://127.0.0.1:11434`; set `OLLAMA_HOST` (as for the `ollama` command) if your Ollama listens elsewhere. It asks for a 16k-token context window so that a chunk and its answer fit. Keep *Parallel requests* at 1 unless your Ollama is set up to serve several requests at once.
@@ -276,14 +339,14 @@ Send the `.epub` file to your Kindle with [Send to Kindle](https://www.amazon.co
 The gear at the bottom of the sidebar (or ⌘/Ctrl+,) opens one window for everything that is not about a single book. Changes are saved as you make them.
 
 - **Appearance:** the theme (Graphite, dark; Paper, light; or follow the system), the accent colour, the interface size and **Reduce motion**. Kept in this browser.
-- **Engines:** one card per engine, with how to set it up and its models. **Check now** checks it (a check may send one tiny request with your plan, so nothing is checked by itself); **Use for new books** makes it the default. The **Anthropic API** card holds the [API key](#anthropic-api-key) field. The sidebar's footer shows the default engine and its last check.
+- **Engines:** one card per engine, with how to set it up and its models. **Check now** checks it (a check may send one tiny request with your plan, so nothing is checked by itself); **Use for new books** makes it the default. The Claude, Codex and Gemini cards have **Use a different location…** for a tool the app does not find by itself (see [Engine health](#engine-health)). The **Anthropic API** card holds the [API key](#anthropic-api-key) field. The sidebar's footer shows the default engine and its last check.
 - **Translation**, **Quality checks** and **E-readers:** what new books get: the language to translate into, the approach (Quick or Careful), engine, model, effort, parallel requests, chunk size and context, the quality stages, the e-reader options. A book you already added keeps its own settings (change them in its **Book settings**).
 - **Advanced:** the library folder, the address and the port (shown with where they come from; change them with the command-line options), how much detail the log has, and the largest book you can add.
-- **About:** the version, and whether the server runs in demo mode.
+- **About:** the version, whether the server runs in demo mode, and [updates](#updates): the automatic check switch, **Check now**, and **Update and restart** when a newer release can be installed for you.
 
 ## 6. The command line
 
-Everything can also run without the browser. Use `obt` (after `uv tool install openbooktranslation`) or `uvx openbooktranslation`:
+Everything can also run without the browser. Use `obt` (after the installer or `uv tool install openbooktranslation`) or `uvx openbooktranslation`:
 
 ```bash
 # Translate a book: imports it (or reuses the project of the same book and language), runs, exports
@@ -306,8 +369,16 @@ obt export my-book --cover ~/Pictures/cover.jpg   # use your own cover from now 
 obt analyze my-book
 obt qa my-book
 
-# Check the setup
+# Check the setup; install an engine's tool and open its sign-in
 obt doctor
+obt engines install codex-cli
+obt engines login codex-cli --open
+
+# The app itself
+obt launch                    # start it in the background (or reuse the running one) and open it
+obt shortcuts install         # recreate the menu and desktop icons (--no-desktop: menu only)
+obt shortcuts remove
+obt uninstall                 # remove the icons and the program, keep your data (--purge: delete it too)
 ```
 
 `obt translate` options: `--engine` (`claude-subscription`, `anthropic-api`, `codex-cli`, `gemini-cli`, `ollama` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format` (`bilingual-epub` for EPUB and PDF books, `epub` for Word books), `--out`. With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
@@ -331,14 +402,22 @@ Run `obt doctor`, or click **Check now** in **Settings → Engines** (the engine
 
 | Problem | What to do |
 |---|---|
-| `claude CLI: not found on PATH` | Install Claude Code, then open a new terminal so `claude` is on your `PATH`, and restart `obt serve` |
+| `claude CLI: not found on PATH or in the standard install folders` | Install Claude Code (`obt engines install claude-subscription`; `obt doctor` prints the command). If it is installed but still not found, tell the app where it is (see below) |
 | Claude subscription: `auth_required` | Run `claude`, then `/login`, and sign in yourself. Then resume |
 | Anthropic API: `auth_required` | Run `ant auth login`, or set `ANTHROPIC_API_KEY`, in the terminal you start `obt serve` from; then restart it |
-| Codex CLI: `not_installed` / `auth_required` | Install the Codex CLI so `codex` is on your `PATH`; run `codex login` and sign in yourself |
+| Codex CLI: `not_installed` / `auth_required` | `obt engines install codex-cli`; then `obt engines login codex-cli --open` (or `codex login`) and sign in yourself |
 | Gemini CLI: `auth_required` | Set `GEMINI_API_KEY` (a paid key) before starting `obt serve`, or sign in with a Code Assist Standard/Enterprise license by running `gemini`. Google AI Pro/Ultra sign-ins no longer work with the Gemini CLI |
 | Ollama: `not_installed` | Start Ollama (the app, or `ollama serve`); set `OLLAMA_HOST` if it listens somewhere else |
-| Ollama: no model installed, or a model is missing | `ollama pull <model>`, then set that name as the engine's model |
+| Ollama: no model installed, or a model is missing | `ollama pull <model>` (for example `gemma3:4b`), then set that name as the engine's model |
+| `obt engines install` failed | Read its output; the vendor's own instructions (the `Source:` link) always work by hand. npm installs that fail with `EACCES` need a Node.js installed for your user (nvm, Homebrew) rather than the system's |
 | `error` with a message | Usually a network problem or a vendor outage. Try again later |
+
+**A tool that is installed but shows as *Not installed*.** The app looks for `claude`, `codex` and `gemini` on your `PATH` and then in the folders their installers normally use: `~/.local/bin`, npm's global folder (`~/.npm-global/bin`, `%APPDATA%\npm` on Windows), Homebrew (`/opt/homebrew/bin`, `/usr/local/bin`), nvm and Volta, `/snap/bin`, and on Windows `%USERPROFILE%\.local\bin` and the WinGet links folder. If yours is somewhere else:
+
+1. Find it: in a terminal, `which claude` (macOS, Linux) or `where claude` (Windows), with `codex` or `gemini` as needed.
+2. Open **Settings → Engines**, open the engine's card, click **Use a different location…**, paste the full path (the file itself or its folder) and click **Save**. The engine is checked again right away.
+
+The path is saved as `engines.<engine id>.cli_path` in `settings.yaml` (for example `engines: {codex-cli: {cli_path: /opt/codex/bin/codex}}`), and `obt doctor` shows it as found in `settings`. **Find it automatically** removes it. A path that does not point at a program is ignored and the app looks for the tool as usual; `obt doctor` says so. The Gemini and Codex CLIs installed with npm also need `node`, which the app looks for in the same places.
 
 ### Usage limits and rate limits
 
@@ -384,7 +463,10 @@ Inside it:
 
 ```
 settings.yaml              optional app settings (see below)
+install.json               written by the installer: how the app was installed (for updates)
 logs/obt.log               the log
+logs/update.log            what the last update or uninstall did
+run/                       the running app's address (instance.json) and its lock
 projects/<book>/           one folder per book
   source.epub              a copy of the original
   project.sqlite           every paragraph, its translation and the run history
@@ -394,9 +476,9 @@ projects/<book>/           one folder per book
   output/                  your exports
 ```
 
-**Backups.** Stop the app (Ctrl-C) and copy the data folder, or just one project folder, anywhere. To restore, copy it back. A project folder is self-contained, so you can also move it to another computer.
+**Backups.** Stop the app (**Quit**, or Ctrl-C in a terminal) and copy the data folder, or just one project folder, anywhere. To restore, copy it back. A project folder is self-contained, so you can also move it to another computer.
 
-**Settings.** `settings.yaml` in the data folder is optional; the [settings window](#settings) writes it for you. It accepts `log_level`, `host`, `port`, `default_engine` and `default_model` (the engine and model of new books), `default_target_language`, `default_preset`, `max_upload_mb` and `pipeline_defaults` (the book settings new books start from):
+**Settings.** `settings.yaml` in the data folder is optional; the [settings window](#settings) writes it for you. It accepts `log_level`, `host`, `port`, `default_engine` and `default_model` (the engine and model of new books), `default_target_language`, `default_preset`, `max_upload_mb`, `pipeline_defaults` (the book settings new books start from) and `updates` (`auto: true` or `false`, the [update check](#updates) answer; `last_check` is written by the app):
 
 ```yaml
 port: 8765
@@ -408,6 +490,7 @@ max_upload_mb: 400
 
 - The app runs only on your computer. Its server listens on `127.0.0.1`, so other devices on your network cannot reach it.
 - There is no telemetry and no analytics. The interface loads nothing from the internet.
+- The update check is off until you turn it on in Settings → About ([ADR 0011](adr/0011-opt-in-update-check.md)). When it is on, the app fetches `https://pypi.org/pypi/openbooktranslation/json` at most once a day, with a generic user agent and no identifier. **Check now** makes the same single request when you click it.
 - The only data that leaves your computer is the text sent to the engine you choose, under that engine's own terms.
 - Your credentials stay with the vendor's tools (`claude`, `ant`, `codex`, `gemini`, or variables such as `ANTHROPIC_API_KEY` and `GEMINI_API_KEY`); OpenBookTranslation never reads or stores them. The one exception is an Anthropic API key you choose to save: it goes to your system's keychain, never to the app's files or the browser ([ADR 0010](adr/0010-api-key-in-os-keychain.md)).
 - With Ollama, the text stays on your computer (unless you point `OLLAMA_HOST` at another machine).

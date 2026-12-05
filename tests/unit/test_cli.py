@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ from typer.testing import CliRunner
 
 from openbooktranslation import cli
 from openbooktranslation.cli import app
+from openbooktranslation.engines import locate
 from openbooktranslation.engines.base import EngineHealth, HealthStatus
 from openbooktranslation.engines.fake import FakeEngine
 
@@ -40,6 +42,13 @@ def fake_engines(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def _which_nothing(_name: str) -> str | None:
     return None
+
+
+def _executable(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
 
 
 def test_help_lists_every_command() -> None:
@@ -77,6 +86,72 @@ def test_doctor_reports_claude_not_found(data_dir: Path, monkeypatch: pytest.Mon
 
     assert result.exit_code == 0
     assert "claude CLI: not found on PATH" in result.stdout
+
+
+def test_doctor_reports_where_each_tool_was_found(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E15-1: the resolved path and its source (settings, PATH, standard location)."""
+    home = tmp_path / "home"
+    monkeypatch.setattr(locate, "default_home", lambda: home)
+    # the Claude installer's file on this OS (Windows runs it by its extension)
+    claude = "claude.exe" if sys.platform == "win32" else "claude"
+    standard = _executable(home / ".local" / "bin" / claude)
+    configured = _executable(tmp_path / "custom" / "gemini")
+    (data_dir / "settings.yaml").write_text(
+        f"engines:\n  gemini-cli: {{cli_path: {configured}}}\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        cli.shutil, "which", lambda name: "/on/path/codex" if name == "codex" else None
+    )
+
+    result = runner.invoke(app, ["--data-dir", str(data_dir), "doctor"])
+
+    assert result.exit_code == 0, result.output
+    out = result.stdout
+    assert f"claude CLI: found at {standard} (standard location)" in out
+    assert "codex CLI: found at /on/path/codex (PATH)" in out
+    assert f"gemini CLI: found at {configured} (settings)" in out
+    assert "configured path" not in out
+
+
+def test_doctor_reports_a_wrong_configured_path(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = tmp_path / "nowhere" / "codex"
+    (data_dir / "settings.yaml").write_text(
+        f"engines:\n  codex-cli: {{cli_path: {missing}}}\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(cli.shutil, "which", _which_nothing)
+
+    result = runner.invoke(app, ["--data-dir", str(data_dir), "doctor", "--engine", "codex-cli"])
+
+    assert result.exit_code == 0, result.output
+    assert "codex CLI: not found on PATH or in the standard install folders" in result.stdout
+    assert f"the configured path {missing} is not an executable file or folder" in result.stdout
+    assert "claude CLI" not in result.stdout  # only the checked engine's tool
+
+
+def test_doctor_checks_engines_with_their_cli_path(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (data_dir / "settings.yaml").write_text(
+        "engines:\n  codex-cli: {cli_path: /opt/codex}\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(cli.shutil, "which", _which_nothing)
+    seen: dict[str, dict[str, object]] = {}
+
+    def create(engine_id: str, **options: object) -> FakeEngine:
+        seen[engine_id] = options
+        return FakeEngine(health=EngineHealth.ok())
+
+    monkeypatch.setattr(cli, "create_engine", create)
+
+    result = runner.invoke(app, ["--data-dir", str(data_dir), "doctor"])
+
+    assert result.exit_code == 0, result.output
+    assert seen["codex-cli"] == {"cli_path": "/opt/codex"}
+    assert seen["gemini-cli"] == {}
 
 
 def test_doctor_reports_python_and_data_dir(

@@ -111,8 +111,10 @@ async def test_translate_runs_an_isolated_headless_call(stub: StubCli) -> None:
     assert not cwd.exists()
     assert call["files"]["system.md"] == SYSTEM
     assert json.loads(call["files"][".gemini/settings.json"]) == WORKSPACE_SETTINGS
-    assert call["env"] == {
-        "GEMINI_SYSTEM_MD": str(cwd / "system.md"),
+    env = call["env"]
+    # cwd is the child's real one: on macOS /var/folders/... is /private/var/folders/...
+    assert Path(env.pop("GEMINI_SYSTEM_MD")).resolve() == (cwd / "system.md").resolve()
+    assert env == {
         "GEMINI_CLI_TRUST_WORKSPACE": "true",
         "GEMINI_TELEMETRY_ENABLED": "false",
         "NO_COLOR": "1",

@@ -72,6 +72,7 @@ def test_explicit_env_mapping_is_used_instead_of_os_environ(platform_dir: Path) 
 
 def test_data_dir_expands_user(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what "~" means on Windows
 
     assert resolve_data_dir("~/books") == tmp_path / "books"
 
@@ -283,6 +284,73 @@ def test_invalid_new_fields_are_reported(data_dir: Path, text: str, fragment: st
     assert fragment in str(info.value)
 
 
+# ------------------------------------------------------------------ E15-1: engines.<id>.cli_path
+
+
+def test_engine_cli_paths_come_from_settings_yaml(data_dir: Path) -> None:
+    (data_dir / "settings.yaml").write_text(
+        "engines:\n  codex-cli: {cli_path: /opt/codex/bin/codex}\n  gemini-cli: {}\n"
+        "  claude-subscription: {cli_path: null}\n",
+        encoding="utf-8",
+    )
+
+    settings = load_settings(data_dir)
+
+    assert settings.cli_path("codex-cli") == "/opt/codex/bin/codex"
+    assert settings.cli_path("gemini-cli") is None  # an empty entry is dropped
+    assert settings.cli_path("claude-subscription") is None
+    assert list(settings.engines) == ["codex-cli"]
+    assert settings.source("engines") == "file"
+
+
+def test_engine_cli_path_expands_the_home_folder_and_trims(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # what expanduser reads on Windows
+    (data_dir / "settings.yaml").write_text(
+        "engines:\n  claude-subscription: {cli_path: ' ~/bin/claude '}\n"
+        "  gemini-cli: {cli_path: '  '}\n",
+        encoding="utf-8",
+    )
+
+    settings = load_settings(data_dir)
+
+    # Path() equality: on Windows `~/bin/claude` expands to `C:\\Users\\x/bin/claude`
+    assert Path(settings.cli_path("claude-subscription") or "") == tmp_path / "bin" / "claude"
+    assert settings.cli_path("gemini-cli") is None
+
+
+@pytest.mark.parametrize(
+    ("text", "fragment"),
+    [
+        ("engines: {codex-cli: {cli_path: bin/codex}}\n", "absolute path"),
+        ('engines: {codex-cli: {cli_path: "/bin/co\\0dex"}}\n', "not a valid path"),
+        ("engines: {codex-cli: {path: /bin/codex}}\n", "path"),
+        ("engines: {ollama: {cli_path: /usr/bin/ollama}}\n", "runs no command-line tool"),
+        ("engines: {nope: {cli_path: /usr/bin/nope}}\n", "Unknown engine 'nope'"),
+    ],
+)
+def test_invalid_engine_settings_are_reported(data_dir: Path, text: str, fragment: str) -> None:
+    (data_dir / "settings.yaml").write_text(text, encoding="utf-8")
+
+    with pytest.raises(SettingsError, match="Invalid settings file") as info:
+        load_settings(data_dir)
+    assert fragment in str(info.value)
+
+
+def test_engine_settings_round_trip_and_empty_ones_are_not_written(data_dir: Path) -> None:
+    path = data_dir / "settings.yaml"
+    with_path = FileSettings.model_validate({"engines": {"codex-cli": {"cli_path": "/x/codex"}}})
+
+    save_settings_file(path, with_path)
+    assert load_settings_file(path) == with_path
+    assert "cli_path: /x/codex" in path.read_text(encoding="utf-8")
+
+    save_settings_file(path, FileSettings.model_validate({"engines": {"codex-cli": {}}}))
+    assert "engines" not in path.read_text(encoding="utf-8")
+
+
 # ------------------------------------------------------------------ E12: the writer
 
 
@@ -382,3 +450,64 @@ def test_apply_file_settings_keeps_flag_and_env_values(
     assert (updated.max_upload_mb, updated.source("max_upload_mb")) == (5, "file")
     reset = apply_file_settings(updated, FileSettings())
     assert (reset.max_upload_mb, reset.source("max_upload_mb")) == (200, "default")
+
+
+# ------------------------------------------------------------------ onboarding_completed (E15-6)
+
+
+def _project(data_dir: Path, slug: str, *, db: bool = True) -> None:
+    folder = data_dir / "projects" / slug
+    folder.mkdir(parents=True)
+    if db:
+        (folder / "project.sqlite").write_bytes(b"")
+
+
+def test_onboarding_is_not_completed_on_a_fresh_install(data_dir: Path) -> None:
+    settings = load_settings(data_dir)
+
+    assert settings.onboarding_completed is False
+    assert settings.source("onboarding_completed") == "default"
+
+
+def test_an_install_with_projects_counts_as_onboarded(data_dir: Path) -> None:
+    _project(data_dir, "three-fables")
+
+    assert load_settings(data_dir).onboarding_completed is True
+
+
+def test_an_install_with_a_default_engine_counts_as_onboarded(data_dir: Path) -> None:
+    (data_dir / "settings.yaml").write_text("default_engine: ollama\n", encoding="utf-8")
+
+    assert load_settings(data_dir).onboarding_completed is True
+
+
+def test_staging_trash_and_empty_folders_are_not_projects(data_dir: Path) -> None:
+    _project(data_dir, ".staging-x1")
+    _project(data_dir, ".trash-x2")
+    _project(data_dir, "half-imported", db=False)
+    (data_dir / "projects" / "stray.txt").write_text("", encoding="utf-8")
+
+    assert load_settings(data_dir).onboarding_completed is False
+
+
+def test_the_file_value_wins_over_the_upgrade_rule(data_dir: Path) -> None:
+    _project(data_dir, "three-fables")
+    path = data_dir / "settings.yaml"
+    path.write_text("default_engine: fake\nonboarding_completed: false\n", encoding="utf-8")
+
+    settings = load_settings(data_dir)
+    assert settings.onboarding_completed is False
+    assert settings.source("onboarding_completed") == "file"
+
+    path.write_text("onboarding_completed: true\n", encoding="utf-8")
+    assert load_settings(data_dir).onboarding_completed is True
+
+
+def test_onboarding_completed_is_written_and_reapplied(data_dir: Path) -> None:
+    path = data_dir / "settings.yaml"
+    save_settings_file(path, FileSettings(onboarding_completed=True))
+
+    assert "onboarding_completed: true" in path.read_text(encoding="utf-8")
+    settings = load_settings(data_dir)
+    assert apply_file_settings(settings, FileSettings()).onboarding_completed is False
+    assert apply_file_settings(settings, load_settings_file(path)).onboarding_completed is True

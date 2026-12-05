@@ -1,6 +1,8 @@
 """Shared test configuration.
 
-- The network is disabled for every test (``--disable-socket`` in ``pyproject.toml``).
+- The network is disabled for every test (``--disable-socket`` in ``pyproject.toml``). On
+  Windows, ``socket.socketpair()`` is let through (asyncio's event loops need it there; see
+  ``tests/helpers/socketpair.py``).
 - ``live`` tests are skipped unless ``OBT_LIVE_TESTS=1``; when enabled, they may use the network.
 - ``epubcheck`` tests are skipped unless epubcheck is available (``EPUBCHECK_JAR`` or on PATH).
 - ``pdf`` tests (real docling conversions) are skipped unless ``OBT_PDF_TESTS=1`` and the ``pdf``
@@ -13,11 +15,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import os
 import shutil
+import socket
+import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 # CLI output must be plain text whatever the runner's terminal is. GitHub Actions sets
 # GITHUB_ACTIONS, which makes Typer force a rich terminal and split words like "--data-dir"
@@ -36,9 +42,16 @@ import keyring.core  # noqa: E402
 import pytest  # noqa: E402
 from hypothesis import settings as hypothesis_settings  # noqa: E402
 
-from openbooktranslation.engines import credentials  # noqa: E402
+from openbooktranslation import cli  # noqa: E402
+from openbooktranslation.engines import credentials, locate  # noqa: E402
+from openbooktranslation.engines.install import runner as install_runner  # noqa: E402
+from openbooktranslation.engines.install import terminal as install_terminal  # noqa: E402
 from openbooktranslation.logging import shutdown_logging  # noqa: E402
 from tests.helpers.keychain import MEMORY_BACKEND_NAME, MemoryKeyring  # noqa: E402
+from tests.helpers.socketpair import allow_socketpair  # noqa: E402
+
+if sys.platform == "win32":
+    socket.socketpair = allow_socketpair(socket.socketpair)
 
 pytest_plugins = ["pytester"]
 
@@ -111,6 +124,43 @@ def _isolated_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         monkeypatch.delenv(name, raising=False)
     yield
     shutdown_logging()
+
+
+@pytest.fixture(autouse=True)
+def _no_standard_tool_locations(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tool lookup (``engines/locate.py``) must not find the developer's own ``claude``,
+    ``codex`` or ``gemini`` outside ``PATH``: the standard locations point into an empty tree.
+    Tests of those locations inject their own ``home``/``root``/``env``."""
+    empty = tmp_path_factory.getbasetemp() / "no-standard-tools"
+    monkeypatch.setattr(locate, "default_home", lambda: empty / "home")
+    monkeypatch.setattr(locate, "default_root", lambda: empty / "root")
+    for name in locate.LOOKUP_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_installers_or_terminals(monkeypatch: pytest.MonkeyPatch) -> None:
+    """E15: no test may run a real installer or open a real terminal window. The install
+    runner only starts this Python (the fake installers are ``python -c``); opening a terminal
+    and ``obt engines install``'s foreground run fail unless a test replaces them."""
+    real_spawn = install_runner.spawn_process
+
+    async def python_only(*args: str, **kwargs: Any) -> asyncio.subprocess.Process:
+        if not args or args[0] != sys.executable:
+            raise AssertionError(f"a test tried to run a real installer: {args[:1]}")
+        return await real_spawn(*args, **kwargs)
+
+    def no_terminal(args: list[str], **_kwargs: object) -> object:
+        raise AssertionError(f"a test tried to open a real terminal: {args[:1]}")
+
+    def no_installer(argv: list[str], _env: dict[str, str]) -> int:
+        raise AssertionError(f"a test tried to run a real installer: {argv[:1]}")
+
+    monkeypatch.setattr(install_runner, "spawn_process", python_only)
+    monkeypatch.setattr(install_terminal, "_popen", no_terminal)
+    monkeypatch.setattr(cli, "run_installer", no_installer)
 
 
 def _no_real_keychain(*_args: object, **_kwargs: object) -> object:

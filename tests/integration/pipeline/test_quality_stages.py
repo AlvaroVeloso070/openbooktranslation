@@ -151,13 +151,13 @@ async def test_schema_invalid_analysis_raises_and_changes_nothing(
     md_project: Project, answer: str
 ) -> None:
     engine = scripted(*[answer])
-    before = md_project.paths.pipeline.read_text()
+    before = md_project.paths.pipeline.read_text(encoding="utf-8")
 
     with pytest.raises(InvalidOutput):
         await run_analysis(md_project, engine, md_project.load_pipeline())
 
     assert md_project.load_glossary() == []
-    assert md_project.paths.pipeline.read_text() == before
+    assert md_project.paths.pipeline.read_text(encoding="utf-8") == before
     assert (await md_project.repo.project_info()).analyzed_at is None
 
 

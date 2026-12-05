@@ -19,7 +19,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import shutil
 from collections.abc import Callable, Mapping, Sequence
@@ -49,6 +48,7 @@ from openbooktranslation.engines.errors import (
     InvalidOutputReason,
     RateLimited,
 )
+from openbooktranslation.engines.locate import LocatedTool, child_env, find_cli
 from openbooktranslation.engines.output import parse_json_output, parse_translation_output
 from openbooktranslation.engines.subprocess_cli import (
     CliNotFound,
@@ -66,8 +66,10 @@ CODEX_CLI = "codex"
 LOGIN_HINT = "Run `codex login` in a terminal and sign in with your ChatGPT account."
 INSTALL_HINT = (
     "Install the Codex CLI (https://developers.openai.com/codex/cli, e.g. "
-    "`npm install -g @openai/codex`), make sure `codex` is on your PATH, then run `codex login`."
+    "`npm install -g @openai/codex`), then run `codex login`. If `codex` is installed outside "
+    "your PATH and the standard install folders, set its location in Settings → Engines."
 )
+NOT_FOUND = "The `codex` command was not found on PATH or in the standard install folders."
 MODEL_HINT = (
     "Pick a model your Codex sign-in can use, or set the model to `default` to use the Codex "
     "default."
@@ -231,6 +233,7 @@ class CodexCliEngine:
         concurrency: int = 1,
         default_model: str | None = None,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        cli_path: str | None = None,
         which: Callable[[str], str | None] = shutil.which,
         env: Mapping[str, str] | None = None,
     ) -> None:
@@ -240,25 +243,29 @@ class CodexCliEngine:
         self.default_model = default_model
         """``None``: the model configured in Codex itself."""
         self.timeout = timeout
+        self.cli_path = cli_path
+        """The ``cli_path`` setting: where the user says ``codex`` is (``None``: look)."""
         self._which = which
         self._env = env
         self._semaphore = asyncio.Semaphore(concurrency)
 
     # ---------------------------------------------------------------- protocol
 
+    def locate(self) -> LocatedTool | None:
+        """Where the ``codex`` command is (``engines/locate.py``), or ``None``."""
+        return find_cli(CODEX_CLI, self.cli_path, which=self._which, env=self._env)
+
     async def health(self) -> EngineHealth:
-        executable = self._which(CODEX_CLI)
-        if executable is None:
+        tool = self.locate()
+        if tool is None:
             return EngineHealth(
-                status=HealthStatus.NOT_INSTALLED,
-                message="The `codex` command was not found on PATH.",
-                hint=INSTALL_HINT,
+                status=HealthStatus.NOT_INSTALLED, message=NOT_FOUND, hint=INSTALL_HINT
             )
         try:
             result = await run_cli(
-                [executable, "login", "status"],
+                [tool.path, "login", "status"],
                 timeout=STATUS_TIMEOUT_SECONDS,
-                env=self._child_env(),
+                env=self._child_env(tool),
             )
         except CliNotFound:
             return EngineHealth(
@@ -311,8 +318,8 @@ class CodexCliEngine:
 
     # ---------------------------------------------------------------- internals
 
-    def _child_env(self) -> dict[str, str]:
-        env = dict(os.environ if self._env is None else self._env)
+    def _child_env(self, tool: LocatedTool) -> dict[str, str]:
+        env = child_env(tool.path, env=self._env, which=self._which)
         env["NO_COLOR"] = "1"
         return env
 
@@ -325,9 +332,9 @@ class CodexCliEngine:
         effort: Effort | None,
         schema: dict[str, object] | None,
     ) -> tuple[str, Usage | None]:
-        executable = self._which(CODEX_CLI)
-        if executable is None:
-            raise EngineUnavailable("The `codex` command was not found on PATH. " + INSTALL_HINT)
+        tool = self.locate()
+        if tool is None:
+            raise EngineUnavailable(f"{NOT_FOUND} {INSTALL_HINT}")
         async with self._semaphore:
             with isolated_workdir(prefix="obt-codex-") as workdir:
                 schema_path: str | None = None
@@ -336,7 +343,7 @@ class CodexCliEngine:
                     path.write_text(json.dumps(schema), encoding="utf-8")
                     schema_path = str(path)
                 args = build_exec_args(
-                    executable=executable,
+                    executable=tool.path,
                     workdir=str(workdir),
                     model=model,
                     effort=effort,
@@ -348,7 +355,7 @@ class CodexCliEngine:
                         stdin=build_prompt(system, user),
                         timeout=self.timeout,
                         cwd=workdir,
-                        env=self._child_env(),
+                        env=self._child_env(tool),
                     )
                 except CliNotFound as exc:
                     raise EngineUnavailable(f"{exc.message}. {INSTALL_HINT}") from exc

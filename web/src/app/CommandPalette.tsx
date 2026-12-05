@@ -1,7 +1,8 @@
-import { BookOpen, Download, FilePlus2, Languages, Library, Moon, PenLine, Settings, Sun } from 'lucide-react'
+import { BookOpen, Download, FilePlus2, Languages, Library, Moon, PenLine, Power, Settings, Sparkles, Sun } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useMatch, useNavigate } from 'react-router'
 import { CoverArt } from '@/components/CoverArt'
+import { requestQuit } from '@/features/system/quit'
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from '@/components/ui/command'
 import { percentLabel } from '@/lib/progress'
 import { switchTheme, useResolvedTheme } from '@/lib/theme'
@@ -74,8 +75,17 @@ export function CommandPalette() {
             <CommandItem onSelect={() => run(() => useUi.getState().openSettings())}>
               <Settings /> Open settings <CommandShortcut>{mod},</CommandShortcut>
             </CommandItem>
+            <CommandItem
+              value="Set up an engine assistant install sign in onboarding"
+              onSelect={() => run(() => useUi.getState().set({ onboardingOpen: true }))}
+            >
+              <Sparkles /> Set up an engine…
+            </CommandItem>
             <CommandItem onSelect={() => run(() => switchTheme(theme === 'dark' ? 'light' : 'dark'))}>
               {theme === 'dark' ? <Sun /> : <Moon />} Switch to the {theme === 'dark' ? 'Paper' : 'Graphite'} theme
+            </CommandItem>
+            <CommandItem value="Quit OpenBookTranslation stop exit close" onSelect={() => run(requestQuit)}>
+              <Power /> Quit OpenBookTranslation
             </CommandItem>
           </CommandGroup>
         </CommandList>

@@ -12,13 +12,13 @@ from hatch_build import STATIC_DIR, CustomBuildHook, UIBuildError, ensure_ui, ui
 
 def make_web_sources(root: Path) -> None:
     (root / "web").mkdir()
-    (root / "web" / "package.json").write_text("{}")
+    (root / "web" / "package.json").write_text("{}", encoding="utf-8")
 
 
 def write_index(root: Path) -> None:
     static = root / STATIC_DIR
     static.mkdir(parents=True, exist_ok=True)
-    (static / "index.html").write_text("<!doctype html>")
+    (static / "index.html").write_text("<!doctype html>", encoding="utf-8")
 
 
 class FakeRun:
@@ -75,7 +75,7 @@ def test_without_pnpm_the_build_fails_with_instructions(tmp_path: Path) -> None:
         ensure_ui(tmp_path, which=no_pnpm, run=FakeRun(tmp_path), log=lambda _m: None)
 
     message = str(exc_info.value)
-    assert "server/static/index.html is missing" in message
+    assert f"{Path('server', 'static', 'index.html')} is missing" in message  # this OS's separator
     assert "pnpm is not on PATH" in message
     assert "pnpm -C web build" in message
 

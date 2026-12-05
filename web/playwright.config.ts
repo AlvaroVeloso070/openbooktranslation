@@ -4,8 +4,14 @@ import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 
 // End-to-end specs (web/e2e/) run against the real server, `obt serve --engine-override fake`,
-// with a throwaway data directory: two servers, one whose fake engine answers the quality
-// stages and one whose fake engine is scripted to hit a rate limit (OBT_FAKE_ENGINE_SCRIPT). The UI must be built first (`pnpm build`).
+// with a throwaway data directory: three servers, one whose fake engine answers the quality
+// stages, one whose fake engine is scripted to hit a rate limit (OBT_FAKE_ENGINE_SCRIPT), and one
+// on a fresh data directory for the first-run assistant (onboarding.spec.ts). The UI must be built
+// first (`pnpm build`).
+//
+// The first two start with `onboarding_completed: true` in their settings.yaml, as an install that
+// went through the assistant: their specs are about other screens. The onboarding server starts
+// like a new install, and its fake mode simulates installing, signing in and downloading a model.
 //
 // Neither server may touch the OS keychain: keyring loads the in-memory backend of
 // tests/helpers/e2e_keyring.py (PYTHON_KEYRING_BACKEND, with the repository root on PYTHONPATH),
@@ -16,10 +22,12 @@ import { delimiter, join, resolve } from 'node:path'
 const ROOT = resolve(import.meta.dirname, '..')
 const PORT = Number(process.env.OBT_E2E_PORT ?? 41731)
 const LIMIT_PORT = PORT + 1
+const ONBOARDING_PORT = PORT + 2
 
 if (!process.env.OBT_E2E_TMP) {
   const tmp = mkdtempSync(join(tmpdir(), 'obt-e2e-'))
-  for (const dir of ['data-main', 'data-limit', 'books']) mkdirSync(join(tmp, dir))
+  for (const dir of ['data-main', 'data-limit', 'data-onboarding', 'books']) mkdirSync(join(tmp, dir))
+  for (const dir of ['data-main', 'data-limit']) writeFileSync(join(tmp, dir, 'settings.yaml'), 'onboarding_completed: true\n')
   // Rate limits on engine calls 3 and 10 of the process (calls are counted across jobs); the
   // rate-limit spec runs two imports of the six-chunk fixture book in order.
   writeFileSync(
@@ -96,7 +104,7 @@ export default defineConfig({
   projects: [
     {
       name: 'main',
-      testIgnore: '**/rate-limit.spec.ts',
+      testIgnore: ['**/rate-limit.spec.ts', '**/onboarding.spec.ts'],
       use: { baseURL: `http://127.0.0.1:${PORT}` },
     },
     {
@@ -104,9 +112,15 @@ export default defineConfig({
       testMatch: '**/rate-limit.spec.ts',
       use: { baseURL: `http://127.0.0.1:${LIMIT_PORT}` },
     },
+    {
+      name: 'onboarding',
+      testMatch: '**/onboarding.spec.ts',
+      use: { baseURL: `http://127.0.0.1:${ONBOARDING_PORT}` },
+    },
   ],
   webServer: [
     server(PORT, 'data-main', { OBT_FAKE_ENGINE_SCRIPT: join(TMP, 'quality-script.json') }),
     server(LIMIT_PORT, 'data-limit', { OBT_FAKE_ENGINE_SCRIPT: join(TMP, 'fake-script.json') }),
+    server(ONBOARDING_PORT, 'data-onboarding'),
   ],
 })

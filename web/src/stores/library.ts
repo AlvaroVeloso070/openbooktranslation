@@ -20,7 +20,7 @@ export interface LiveCounts {
   total: number
 }
 
-interface LibraryState {
+export interface LibraryState {
   books: LibraryBook[]
   status: LoadStatus
   error: ApiError | null

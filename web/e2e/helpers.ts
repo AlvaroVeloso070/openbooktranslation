@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { expect, test as base, type Locator, type Page } from '@playwright/test'
 import { join } from 'node:path'
 
@@ -94,4 +95,14 @@ export function toasts(page: Page): Locator {
 /** Opens a book screen from the sidebar. */
 export async function openSection(page: Page, name: 'Translate' | 'Review' | 'Preview' | 'Export') {
   await page.getByRole('group', { name: 'This book' }).getByRole('link', { name, exact: true }).click()
+}
+
+/** Runs axe (WCAG 2 A/AA) on the page as it is and returns its serious and critical violations. */
+export async function axeScan(page: Page, name: string): Promise<string[]> {
+  // Let entrance transitions settle: half-faded text would be measured at the wrong contrast.
+  await page.waitForTimeout(400)
+  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  return results.violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    .map((v) => `${name}: ${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target.join(' ')} ${n.failureSummary ?? ''}`).join(' | ')}`)
 }

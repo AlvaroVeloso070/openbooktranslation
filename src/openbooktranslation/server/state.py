@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, cast
 
 from fastapi import Depends, Request
 
+from openbooktranslation.engines.install.runner import InstallRunner
 from openbooktranslation.engines.registry import EngineRegistry
 from openbooktranslation.pipeline.events import EventBus
 from openbooktranslation.pipeline.jobs import JobManager
+from openbooktranslation.server.fake_setup import FakeSetup
 from openbooktranslation.server.health import DEFAULT_TTL, HealthCache
+from openbooktranslation.server.model_pull import PullManager
 from openbooktranslation.server.sse import HEARTBEAT_INTERVAL, SleepFn
 from openbooktranslation.settings import Settings
 from openbooktranslation.storage.project import Project, ProjectStore
+from openbooktranslation.updates import UpdateOutcome
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 """Where ``pnpm -C web build`` puts the UI."""
@@ -38,6 +43,10 @@ class ServerOptions:
     """``fake`` forces the fake engine for every job (``obt serve --engine-override fake``)."""
     auto_resume: bool = False
     """Resume a rate-limited job by itself at ``resume_after``."""
+    latest_version: str | None = None
+    """A newer version the launcher's update check found (ADR 0011)."""
+    after_update: UpdateOutcome | None = None
+    """How the update before this start went (``obt launch --after-update``)."""
 
 
 @dataclass
@@ -53,6 +62,17 @@ class AppState:
     sleep: SleepFn = field(default=asyncio.sleep)
     stopping: asyncio.Event = field(default_factory=asyncio.Event)
     """Set when the server starts shutting down: open event streams end."""
+    installs: InstallRunner = field(default_factory=InstallRunner)
+    """Engine tool installs (E15), one at a time."""
+    pulls: PullManager | None = None
+    """Ollama model downloads (E15); set up by ``create_app``."""
+    fake_setup: FakeSetup | None = None
+    """The simulated engine setup; only under ``--engine-override fake``."""
+    quit: Callable[[], None] | None = None
+    """Stops the server gracefully (set by ``serve``; ``None`` when nothing runs it, e.g.
+    in tests over the ASGI transport)."""
+    latest_version: str | None = None
+    """A newer version found by an update check during this run."""
 
     @property
     def bus(self) -> EventBus:

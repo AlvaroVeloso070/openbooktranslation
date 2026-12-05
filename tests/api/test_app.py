@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -267,6 +268,57 @@ async def test_engine_health_is_cached_for_30_seconds(settings: Settings) -> Non
     assert first["message"] == "ready"
     assert first["hint"] is None
     assert first["checked_at"] == "2026-12-04T00:00:00Z"
+
+
+async def test_a_fresh_health_check_skips_the_cache(settings: Settings) -> None:
+    # The web UI asks `fresh=true` every 5 s while it waits for a sign-in (E15-4).
+    registry = _registry(EngineHealth.ok("ready"))
+    cache = HealthCache(registry, monotonic=Clock())
+    app = create_app(
+        settings,
+        engine_registry=registry,
+        health_cache=cache,
+        options=ServerOptions(static_dir=None),
+    )
+    async with client_for(app) as client:
+        first = (await client.get("/api/engines/probe/health")).json()
+        fresh = (await client.get("/api/engines/probe/health?fresh=true")).json()
+        cached = (await client.get("/api/engines/probe/health")).json()
+
+    assert CountingEngine.calls == 2
+    assert (first["cached"], fresh["cached"], cached["cached"]) == (False, False, True)
+
+
+async def test_concurrent_fresh_checks_share_one_probe() -> None:
+    gate = asyncio.Event()
+
+    class SlowEngine(CountingEngine):
+        async def health(self) -> EngineHealth:
+            await gate.wait()
+            return await super().health()
+
+    base = get_engine_info("claude-subscription")
+    info = EngineInfo(
+        id="slow",
+        display_name="Slow",
+        subscription_based=True,
+        setup_hint="",
+        capabilities=base.capabilities,
+        factory=lambda **_: SlowEngine(health=EngineHealth.ok("ready")),
+    )
+    SlowEngine.calls = 0
+    clock = Clock()
+    cache = HealthCache(EngineRegistry([info]), monotonic=clock)
+    first = asyncio.ensure_future(cache.check("slow", fresh=True))
+    await asyncio.sleep(0)
+    second = asyncio.ensure_future(cache.check("slow", fresh=True))
+    await asyncio.sleep(0)
+    clock.now += 1  # the probe ends after the second check was asked
+    gate.set()
+    results = await asyncio.gather(first, second)
+
+    assert SlowEngine.calls == 1
+    assert [r.cached for r in results] == [False, True]
 
 
 async def test_a_not_installed_engine_surfaces_its_setup_hint(settings: Settings) -> None:

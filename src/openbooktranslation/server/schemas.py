@@ -9,6 +9,8 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 
 from openbooktranslation.engines.base import MAX_NOTE_CHARS, EngineCapabilities, HealthStatus
+from openbooktranslation.engines.install.plan import InstallPlan
+from openbooktranslation.engines.install.recipes import InstallRecipe
 from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
 from openbooktranslation.pipeline.config import OutputFormat
 from openbooktranslation.pipeline.events import EventType
@@ -49,6 +51,9 @@ class EngineOut(BaseModel):
     subscription_based: bool
     setup_hint: str
     capabilities: EngineCapabilities
+    cli_name: str | None = None
+    """The vendor command the engine runs (``claude``, ``codex``, ``gemini``); only these
+    engines take a ``cli_path`` setting."""
 
 
 class EngineHealthOut(BaseModel):
@@ -67,6 +72,50 @@ class ApiKeyIn(_In):
 
     key: SecretStr
     """20 to 400 printable ASCII characters, without spaces."""
+
+
+class QuitOut(BaseModel):
+    status: Literal["stopping"] = "stopping"
+
+
+class UpdateOutcomeOut(BaseModel):
+    """How the update before this start went (``obt launch --after-update``)."""
+
+    ok: bool
+    old_version: str | None = None
+    new_version: str | None = None
+    error: str | None = None
+    """Why the update failed (the details are in ``logs/update.log``)."""
+    at: datetime | None = None
+    """When the helper finished (tells one update's notice from the next)."""
+
+
+class UpdateOut(BaseModel):
+    """The update status (ADR 0011). PyPI is asked only with ``?check=1`` or, with
+    ``updates.auto`` true, when the last check is 24 hours old."""
+
+    current: str
+    """The installed version."""
+    latest: str | None
+    """A newer version found by a check in this run (``None``: none found, or not checked)."""
+    method: Literal["uv-tool", "uvx", "editable", "other"]
+    """How the app was installed; only ``uv-tool`` (the installer script) updates itself."""
+    auto: bool | None
+    """``updates.auto``: ``null`` means the user was not asked yet."""
+    last_check: datetime | None
+    checked: bool
+    """Whether this request asked PyPI."""
+    error: str | None = None
+    """Why a check asked for with ``?check=1`` failed."""
+    can_apply: bool
+    """``POST /api/system/update/apply`` would update to ``latest``."""
+    command: str
+    """The command that updates this kind of install by hand."""
+    after_update: UpdateOutcomeOut | None = None
+
+
+class UpdateApplyOut(BaseModel):
+    status: Literal["restarting"] = "restarting"
 
 
 class PresetOut(BaseModel):
@@ -94,6 +143,39 @@ class NumberSetting(BaseModel):
     source: SettingSource
 
 
+class EngineSettingsOut(BaseModel):
+    """Settings of one command-line engine."""
+
+    cli_path: str | None = None
+    """Where its tool is, when the user set it (else it is looked for on ``PATH`` and in the
+    standard install folders)."""
+
+
+class EngineSettingsIn(BaseModel):
+    """New settings of one command-line engine."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    cli_path: str | None = None
+    """An absolute path to the tool or to its folder; ``null`` or empty: look for it again."""
+
+
+class UpdateSettingsOut(BaseModel):
+    """The opt-in update check (ADR 0011)."""
+
+    auto: bool | None = None
+    """``true``: check daily and update by itself; ``false``: only when asked; ``null``: the
+    user was not asked yet (no automatic check)."""
+    last_check: datetime | None = None
+    """When PyPI was last asked (read-only)."""
+
+
+class UpdateSettingsIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    auto: bool | None = None
+
+
 class SettingsOut(BaseModel):
     """The app's resolved settings. The first group is editable with ``PUT /api/settings``."""
 
@@ -110,6 +192,13 @@ class SettingsOut(BaseModel):
     pipeline_defaults: dict[str, Any]
     """A partial pipeline config applied over the preset of new projects (existing projects
     keep their ``pipeline.yaml``)."""
+    engines: dict[str, EngineSettingsOut] = Field(default_factory=dict[str, EngineSettingsOut])
+    """Per-engine settings, by engine id (only engines with something set)."""
+    updates: UpdateSettingsOut = Field(default_factory=UpdateSettingsOut)
+    onboarding_completed: bool
+    """Whether the first-run assistant is done: finished, dismissed, or not needed because
+    the install was already in use (it has projects or a ``default_engine``). ``false``: the
+    web UI opens the assistant."""
     overridden: list[str]
     """Editable settings whose value comes from a flag or an environment variable, so an edit
     is saved but has no effect until it is removed there."""
@@ -135,6 +224,15 @@ class SettingsIn(BaseModel):
     max_upload_mb: int | None = None
     log_level: LogLevel | None = None
     pipeline_defaults: dict[str, Any] | None = None
+    engines: dict[str, EngineSettingsIn | None] | None = None
+    """Per-engine settings, merged by engine id: engines left out keep theirs, an engine set to
+    ``null`` (or with ``cli_path: null``) loses them; ``engines: null`` resets every engine."""
+    updates: UpdateSettingsIn | None = None
+    """``{"auto": true|false|null}``; ``null`` (or ``updates: null``) means "not asked yet".
+    ``last_check`` is kept."""
+    onboarding_completed: bool | None = None
+    """``true`` once the first-run assistant was finished or dismissed; ``null`` removes it
+    from ``settings.yaml`` (it then depends on whether the install is in use)."""
 
 
 # ---------------------------------------------------------------- projects
@@ -489,3 +587,153 @@ class JobEvent(BaseModel):
     job_id: int | None
     at: datetime
     data: dict[str, Any]
+
+
+# ---------------------------------------------------------------- engine setup (E15)
+
+
+class InstallRecipeOut(BaseModel):
+    """An install command, as the consent dialog shows it (ADR 0012)."""
+
+    id: str
+    """Send it back in ``POST /api/engines/{id}/install``."""
+    engine_id: str
+    """The engine it sets up, or ``node`` for the Node.js prerequisite."""
+    tool: str
+    """The command it installs (``claude``, ``codex``, ``gemini``, ``ollama``, ``node``)."""
+    vendor: str
+    os: Literal["linux", "macos", "windows"]
+    method: Literal["script", "winget", "brew", "npm"]
+    command: str
+    """Exactly what runs, as one line (quoted for the OS)."""
+    documented_command: str
+    """The command as the vendor's documentation shows it (to run by hand instead)."""
+    requires: list[str]
+    mode: Literal["background", "terminal"]
+    """``background``: runs in the app, its output streams to ``/install/events``;
+    ``terminal``: opens a terminal window (it needs a password or answers)."""
+    source_url: str
+    """The vendor page that documents the command."""
+    note: str | None = None
+
+    @classmethod
+    def of(cls, recipe: InstallRecipe) -> InstallRecipeOut:
+        return cls(
+            id=recipe.id,
+            engine_id=recipe.engine_id,
+            tool=recipe.tool,
+            vendor=recipe.vendor,
+            os=recipe.os,
+            method=recipe.method,
+            command=recipe.command,
+            documented_command=recipe.documented_command,
+            requires=list(recipe.requires),
+            mode=recipe.mode,
+            source_url=recipe.source_url,
+            note=recipe.note,
+        )
+
+
+class InstallPlanOut(BaseModel):
+    """How the engine's tool would be installed on this computer."""
+
+    engine: str
+    status: Literal["recipe", "manual", "not_needed"]
+    """``recipe``: ``recipe`` can run; ``manual``: nothing applies here, see ``manual_url``;
+    ``not_needed``: the engine has nothing to install (``anthropic-api``, ``fake``)."""
+    recipe: InstallRecipeOut | None = None
+    next_recipe: InstallRecipeOut | None = None
+    """Set when ``recipe`` installs a prerequisite (Node.js): the engine's own recipe, for
+    after it. Ask for the plan again once the prerequisite is installed."""
+    manual_url: str | None = None
+    """The vendor's install instructions (the fallback)."""
+    message: str
+    simulated: bool = False
+    """``True`` under ``--engine-override fake``: the recipe is a harmless simulation."""
+
+    @classmethod
+    def of(cls, plan: InstallPlan, *, simulated: bool = False) -> InstallPlanOut:
+        return cls(
+            engine=plan.engine_id,
+            status=plan.status,
+            recipe=None if plan.recipe is None else InstallRecipeOut.of(plan.recipe),
+            next_recipe=None if plan.next_recipe is None else InstallRecipeOut.of(plan.next_recipe),
+            manual_url=plan.manual_url,
+            message=plan.message,
+            simulated=simulated,
+        )
+
+
+class InstallIn(_In):
+    recipe_id: str = Field(min_length=1, max_length=200)
+    """The ``recipe.id`` of the current plan (409 ``plan_changed`` otherwise)."""
+
+
+InstallOutStatus = Literal[
+    "running", "succeeded", "failed", "cancelled", "timed_out", "terminal_opened", "not_opened"
+]
+
+
+class InstallOut(BaseModel):
+    """An install: a background run, or a terminal window that was (or could not be) opened."""
+
+    id: str | None
+    """The run's id (the prefix of its SSE event ids); ``None`` for a ``terminal`` recipe."""
+    engine: str
+    recipe: InstallRecipeOut
+    status: InstallOutStatus
+    """Background: ``running``, then ``succeeded``, ``failed``, ``cancelled`` or ``timed_out``.
+    Terminal: ``terminal_opened`` (follow the window, then check the engine's health) or
+    ``not_opened`` (no terminal found: show ``recipe.command`` to copy)."""
+    exit_code: int | None = None
+    message: str | None = None
+    tool_path: str | None = None
+    """Where the tool was found after a successful install."""
+    terminal: str | None = None
+    """The terminal that was opened (``terminal`` recipes)."""
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+class LoginOut(BaseModel):
+    """The result of ``POST /api/engines/{id}/login``. The app never sees the window's
+    output; it learns the result from ``GET /api/engines/{id}/health``."""
+
+    engine: str
+    opened: bool
+    """Whether a terminal window was opened. ``False``: show ``command`` to copy."""
+    command: str
+    """The sign-in command with the tool's path, quoted for this OS."""
+    terminal: str | None = None
+    """The terminal used (``wt``, ``cmd``, ``Terminal.app``, ``gnome-terminal``, ...); ``fake``
+    under ``--engine-override fake``, where nothing is opened."""
+    instructions: str
+    """What to do in the window."""
+
+
+class ModelPullIn(_In):
+    name: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._\-/:]*$")
+    """An Ollama model name, e.g. ``gemma3:4b``."""
+
+
+class ModelPullOut(BaseModel):
+    """An Ollama model download."""
+
+    id: str
+    """The prefix of its SSE event ids."""
+    name: str
+    status: Literal["running", "succeeded", "failed", "cancelled"]
+    message: str | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+class RecommendedModelOut(BaseModel):
+    """The model the app offers to download first."""
+
+    name: str
+    size: str
+    """Approximate download size, for display (``3.4 GB``)."""
+    description: str
+    installed: bool | None = None
+    """Whether Ollama already has it (``None``: Ollama could not be asked)."""

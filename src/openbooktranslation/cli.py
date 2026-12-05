@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import os
 import platform
 import shutil
+import subprocess
 import sys
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
@@ -35,7 +37,12 @@ from openbooktranslation.engines.credentials import (
     KeychainUnavailable,
 )
 from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
-from openbooktranslation.engines.registry import create_engine, list_engines
+from openbooktranslation.engines.install.plan import InstallPlan, plan_install, tool_which
+from openbooktranslation.engines.install.recipes import command_text
+from openbooktranslation.engines.install.signin import SIGN_IN, sign_in_argv
+from openbooktranslation.engines.install.terminal import open_terminal
+from openbooktranslation.engines.locate import child_env, find_cli
+from openbooktranslation.engines.registry import EngineInfo, create_engine, list_engines
 from openbooktranslation.formats.base import detect_format
 from openbooktranslation.formats.errors import BookError
 from openbooktranslation.formats.pdf import require_pdf_support
@@ -50,7 +57,11 @@ from openbooktranslation.pipeline.config import (
     valid_output_formats,
 )
 from openbooktranslation.pipeline.events import Event, EventBus, Subscription
-from openbooktranslation.pipeline.jobs import JobAlreadyRunning, JobManager
+from openbooktranslation.pipeline.jobs import (
+    JobAlreadyRunning,
+    JobManager,
+    settings_engine_factory,
+)
 from openbooktranslation.pipeline.stages.analyze import AnalysisOutcome
 from openbooktranslation.pipeline.stages.rebuild import (
     CoverError,
@@ -71,8 +82,6 @@ from openbooktranslation.storage.repository import (
     JobRecord,
     JobStatus,
 )
-
-CLAUDE_CLI = "claude"
 
 EXIT_FAILURE = 1
 EXIT_USAGE = 2
@@ -96,7 +105,10 @@ projects_app = typer.Typer(
 )
 app.add_typer(projects_app, name="projects")
 engines_app = typer.Typer(
-    help="Engine credentials: the Anthropic API key in the OS keychain.",
+    help=(
+        "Engine setup: install an engine's tool, open its sign-in, and keep the Anthropic API "
+        "key in the OS keychain."
+    ),
     no_args_is_help=True,
     add_completion=False,
 )
@@ -183,9 +195,10 @@ def version() -> None:
     typer.echo(f"obt {__version__}")
 
 
-async def _check_engine(engine_id: str) -> EngineHealth:
+async def _check_engine(engine_id: str, cli_path: str | None = None) -> EngineHealth:
     try:
-        engine = create_engine(engine_id)
+        options: dict[str, Any] = {} if cli_path is None else {"cli_path": cli_path}
+        engine = create_engine(engine_id, **options)
         return await asyncio.wait_for(engine.health(), HEALTH_TIMEOUT_SECONDS)
     except TimeoutError:
         return EngineHealth(status=HealthStatus.ERROR, message="health check timed out")
@@ -193,8 +206,30 @@ async def _check_engine(engine_id: str) -> EngineHealth:
         return EngineHealth(status=HealthStatus.ERROR, message=f"{type(exc).__name__}: {exc}")
 
 
-async def _check_engines(engine_ids: list[str]) -> list[EngineHealth]:
-    return [await _check_engine(engine_id) for engine_id in engine_ids]
+async def _check_engines(engine_ids: list[str], settings: Settings) -> list[EngineHealth]:
+    return [
+        await _check_engine(engine_id, settings.cli_path(engine_id)) for engine_id in engine_ids
+    ]
+
+
+def _tool_lines(infos: list[EngineInfo], settings: Settings) -> list[str]:
+    """Where each command-line engine's tool was found (ADR 0012), and from where."""
+    lines: list[str] = []
+    for info in infos:
+        if info.cli_name is None:
+            continue
+        override = settings.cli_path(info.id)
+        tool = find_cli(info.cli_name, override, which=shutil.which)
+        if tool is not None:
+            lines.append(f"{info.cli_name} CLI: found at {tool.path} ({tool.source_label})")
+        else:
+            lines.append(
+                f"{info.cli_name} CLI: not found on PATH or in the standard install folders "
+                f"(needed for the {info.id} engine)"
+            )
+        if override is not None and (tool is None or tool.source != "settings"):
+            lines.append(f"  the configured path {override} is not an executable file or folder")
+    return lines
 
 
 @app.command()
@@ -211,31 +246,33 @@ def doctor(
     `codex login status`; ollama lists the installed models.
     """
     settings = _state(ctx).settings()
-    claude_path = shutil.which(CLAUDE_CLI)
-
-    typer.echo(f"obt {__version__}")
-    typer.echo(f"Python: {platform.python_version()} ({sys.executable})")
-    exists = "exists" if settings.data_dir.is_dir() else "will be created on first use"
-    typer.echo(f"Data dir: {settings.data_dir} ({exists})")
-    if claude_path is not None:
-        typer.echo(f"claude CLI: found at {claude_path}")
-    else:
-        typer.echo("claude CLI: not found on PATH (needed for the claude-subscription engine)")
-
     infos = list_engines()
     if engine is not None:
         infos = [info for info in infos if info.id == engine]
         if not infos:
             known = ", ".join(info.id for info in list_engines())
             _fail(f"unknown engine {engine!r}; known engines: {known}", EXIT_USAGE)
+
+    typer.echo(f"obt {__version__}")
+    typer.echo(f"Python: {platform.python_version()} ({sys.executable})")
+    exists = "exists" if settings.data_dir.is_dir() else "will be created on first use"
+    typer.echo(f"Data dir: {settings.data_dir} ({exists})")
+    for line in _tool_lines(infos, settings):
+        typer.echo(line)
+
     typer.echo("Engines:")
-    for info, health in zip(infos, asyncio.run(_check_engines([i.id for i in infos])), strict=True):
+    healths = asyncio.run(_check_engines([i.id for i in infos], settings))
+    for info, health in zip(infos, healths, strict=True):
         line = f"  {info.id} ({info.display_name}): {health.status.value}"
         if health.message:
             line += f": {health.message}"
         typer.echo(line)
         if health.status is not HealthStatus.OK:
             typer.echo(f"    hint: {health.hint or info.setup_hint}")
+        if health.status is HealthStatus.NOT_INSTALLED:
+            line = _install_line(_install_plan(info.id))
+            if line is not None:
+                typer.echo(f"    install: {line}")
         if credentials.supports_keychain(info.id):
             typer.echo(f"    credentials: {_credential_source(info.id)}")
 
@@ -336,6 +373,135 @@ def key_status(engine: KeyEngine = "anthropic-api") -> None:
         typer.echo(f"Keychain: {status.backend}")
     else:
         typer.echo(f"Keychain: none available. {credentials.NO_KEYCHAIN_HINT}")
+
+
+# ---------------------------------------------------------------- engines install / login (E15)
+
+
+def _setup_platform() -> str:
+    """The OS install plans are made for (tests replace it)."""
+    return sys.platform
+
+
+def _install_plan(engine_id: str) -> InstallPlan:
+    return plan_install(engine_id, _setup_platform(), tool_which(shutil.which))
+
+
+def _install_line(plan: InstallPlan) -> str | None:
+    """How ``obt doctor`` suggests installing a missing tool."""
+    if plan.status == "not_needed":
+        return None
+    if plan.recipe is None:
+        return f"{plan.message} {plan.manual_url or ''}".strip()
+    first = f"{plan.recipe.command}  (`obt engines install {plan.engine_id}`"
+    return f"{first}; source: {plan.recipe.source_url})"
+
+
+def run_installer(argv: list[str], env: dict[str, str]) -> int:
+    """Run an installer in this terminal (its prompts work here) and return its exit code."""
+    return subprocess.run(argv, env=env, check=False).returncode  # noqa: S603 - a recipe argv
+
+
+def _setup_engine(engine_id: str) -> EngineInfo:
+    for info in list_engines():
+        if info.id == engine_id:
+            return info
+    known = ", ".join(info.id for info in list_engines())
+    _fail(f"unknown engine {engine_id!r}; known engines: {known}", EXIT_USAGE)
+
+
+SetupEngine = Annotated[str, typer.Argument(help="The engine, e.g. claude-subscription.")]
+
+
+@engines_app.command("install")
+def engines_install(
+    ctx: typer.Context,
+    engine: SetupEngine,
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Run the installer without asking first.")
+    ] = False,
+) -> None:
+    """Install an engine's tool with the vendor's official installer.
+
+    Prints the exact command and its source, asks before running it (unless --yes), and runs
+    it in this terminal. When a prerequisite is missing (Node.js for the Gemini CLI), that is
+    installed first; run the command again afterwards.
+    """
+    _setup_engine(engine)
+    settings = _state(ctx).settings()
+    plan = _install_plan(engine)
+    if plan.status == "not_needed":
+        typer.echo(f"{engine}: there is nothing to install.")
+        return
+    recipe = plan.recipe
+    if recipe is None:
+        typer.echo(f"{engine}: {plan.message}")
+        if plan.manual_url:
+            typer.echo(f"Instructions: {plan.manual_url}")
+        raise typer.Exit(code=EXIT_FAILURE)
+    if plan.next_recipe is not None:
+        typer.echo(plan.message)
+    typer.echo(f"The {recipe.vendor} installer for `{recipe.tool}` will run:")
+    typer.echo(f"  {recipe.command}")
+    typer.echo(f"Source: {recipe.source_url}")
+    if recipe.note:
+        typer.echo(f"Note: {recipe.note}")
+    if not yes and not typer.confirm("Run it now?", default=False):
+        typer.echo("Nothing was run.")
+        raise typer.Exit(code=EXIT_FAILURE)
+    tool = find_cli(recipe.argv[0], which=shutil.which)
+    if tool is None:
+        _fail(f"`{recipe.argv[0]}` was not found")
+    code = run_installer([tool.path, *recipe.argv[1:]], child_env(tool.path))
+    if code != 0:
+        _fail(f"the installer failed (exit code {code})", code)
+    override = settings.cli_path(engine) if recipe.engine_id == engine else None
+    installed = find_cli(recipe.tool, override, which=shutil.which)
+    if installed is None:
+        typer.echo(
+            f"The installer finished, but `{recipe.tool}` was not found yet. Open a new "
+            "terminal, or set its location in Settings → Engines."
+        )
+    else:
+        typer.echo(f"Installed: `{recipe.tool}` is at {installed.path}.")
+    if plan.next_recipe is not None:
+        typer.echo(f"Now run `obt engines install {engine}` again for `{plan.next_recipe.tool}`.")
+    elif engine in SIGN_IN:
+        typer.echo(f"Next, sign in: obt engines login {engine} --open")
+
+
+@engines_app.command("login")
+def engines_login(
+    ctx: typer.Context,
+    engine: SetupEngine,
+    open_window: Annotated[
+        bool, typer.Option("--open", help="Open a terminal window running the sign-in.")
+    ] = False,
+) -> None:
+    """Show the vendor's sign-in command for an engine (with --open, open it in a new terminal).
+
+    You sign in in the vendor's own tool; OpenBookTranslation never sees your credentials.
+    Check the result with `obt doctor --engine <id>`.
+    """
+    info = _setup_engine(engine)
+    entry = SIGN_IN.get(engine)
+    if entry is None or info.cli_name is None:
+        _fail(f"{engine} has no sign-in command (see `obt doctor --engine {engine}`)", EXIT_USAGE)
+    settings = _state(ctx).settings()
+    tool = find_cli(info.cli_name, settings.cli_path(engine), which=shutil.which)
+    if tool is None:
+        _fail(f"`{info.cli_name}` was not found; install it with `obt engines install {engine}`")
+    argv = sign_in_argv(engine, tool.path) or [tool.path]
+    command = command_text(argv, windows=_setup_platform() == "win32")
+    if not open_window:
+        typer.echo(f"Run: {command}")
+        typer.echo(entry.instructions.replace("In the window that opens, ", "Then, "))
+        return
+    result = open_terminal(argv, env=child_env(tool.path))
+    if not result.opened:
+        _fail(f"no terminal could be opened; run this yourself: {command}")
+    typer.echo(f"Opened a terminal ({result.terminal}) running: {command}")
+    typer.echo(entry.instructions)
 
 
 # ---------------------------------------------------------------- translate
@@ -457,7 +623,7 @@ async def _translate(
         _fail(f"--format {output_format} is not valid for a {info.source_format} book ({valid})")
 
     bus = EventBus()
-    manager = JobManager(bus)
+    manager = JobManager(bus, engine_factory=settings_engine_factory(settings.cli_path))
     with bus.subscribe(project=project.slug) as subscription:
         job = await manager.resume(project)
         err.print(
@@ -733,7 +899,8 @@ def analyze(
 
     async def run() -> tuple[Project, AnalysisOutcome]:
         project = await ProjectStore(settings.data_dir).open_project(slug)
-        return project, await JobManager(EventBus()).analyze(project)
+        manager = JobManager(EventBus(), engine_factory=settings_engine_factory(settings.cli_path))
+        return project, await manager.analyze(project)
 
     project, outcome = _run_engine_task(run())
     typer.echo(
@@ -763,7 +930,8 @@ def qa(
 
     async def run() -> tuple[QASummary, FindingSummary, list[FindingRecord]]:
         project = await ProjectStore(settings.data_dir).open_project(slug)
-        summary = await JobManager(EventBus()).run_qa(project)
+        manager = JobManager(EventBus(), engine_factory=settings_engine_factory(settings.cli_path))
+        summary = await manager.run_qa(project)
         findings, _total = await project.repo.findings(limit=limit)
         return summary, await project.repo.finding_summary(), findings
 
@@ -950,3 +1118,207 @@ def serve(
         _fail(str(exc), EXIT_USAGE)
     except OSError as exc:
         _fail(f"cannot listen on {config.host}:{config.port}: {exc}")
+
+
+# ---------------------------------------------------------------- launch (E14)
+
+
+def _launch(ctx: typer.Context, no_browser: bool, after_update: bool, gui: bool) -> None:
+    from openbooktranslation.launcher import LaunchOptions
+    from openbooktranslation.launcher import launch as run_launcher
+
+    settings = _state(ctx).settings()
+    configure_logging(settings.log_level, settings.data_dir)
+    options = LaunchOptions(open_browser=not no_browser, after_update=after_update, gui=gui)
+    try:
+        code = run_launcher(settings, options, announce=typer.echo)
+    except KeyboardInterrupt:
+        typer.echo("Stopped.")
+        return
+    except OSError as exc:
+        _fail(f"cannot start the server: {exc}")
+    if code:
+        raise typer.Exit(code=code)
+
+
+NoBrowser = Annotated[bool, typer.Option("--no-browser", help="Do not open the browser.")]
+AfterUpdate = Annotated[
+    bool,
+    typer.Option("--after-update", hidden=True, help="Started by the update helper."),
+]
+
+
+@app.command()
+def launch(
+    ctx: typer.Context, no_browser: NoBrowser = False, after_update: AfterUpdate = False
+) -> None:
+    """Open the app: start it on a free local port, or reuse it if it already runs.
+
+    What the desktop shortcuts run. Rate-limited jobs resume by themselves; Quit in the app's
+    menu stops it. With automatic updates on (Settings → About), a newer version is installed
+    first, at most once a day.
+    """
+    _launch(ctx, no_browser, after_update, gui=False)
+
+
+def launch_gui() -> None:
+    """Entry point of ``obt-app``: ``obt launch`` as a GUI script (no console window on
+    Windows), so the standard streams may be missing."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+    app(["launch", *sys.argv[1:]], prog_name="obt-app")
+
+
+# ---------------------------------------------------------------- shortcuts (E14)
+
+
+shortcuts_app = typer.Typer(
+    help="Add or remove the OpenBookTranslation icon in the app menu.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+app.add_typer(shortcuts_app, name="shortcuts")
+
+
+@shortcuts_app.command("install")
+def shortcuts_install(
+    desktop_icon: Annotated[
+        bool,
+        typer.Option("--desktop/--no-desktop", help="Also put an icon on the desktop."),
+    ] = True,
+) -> None:
+    """Add the app to the app menu (and the desktop). Running it again rewrites them."""
+    from openbooktranslation import desktop
+
+    try:
+        launcher = desktop.find_launcher()
+        written = desktop.install_shortcuts(
+            launcher,
+            version=__version__,
+            home=Path.home(),
+            env=dict(os.environ),
+            desktop=desktop_icon,
+        )
+    except (desktop.LauncherNotFound, desktop.ShortcutError, OSError) as exc:
+        _fail(str(exc))
+    typer.echo(f"Shortcuts for {' '.join(launcher.command())}:")
+    for path in written:
+        typer.echo(f"  {path}")
+
+
+@shortcuts_app.command("remove")
+def shortcuts_remove() -> None:
+    """Remove the app's icons from the app menu and the desktop."""
+    from openbooktranslation import desktop
+
+    try:
+        removed = desktop.remove_shortcuts(home=Path.home(), env=dict(os.environ))
+    except (desktop.ShortcutError, OSError) as exc:
+        _fail(str(exc))
+    if not removed:
+        typer.echo("No shortcuts to remove.")
+    for path in removed:
+        typer.echo(f"Removed {path}")
+
+
+# ---------------------------------------------------------------- install / uninstall (E14)
+
+
+@app.command("record-install", hidden=True)
+def record_install(
+    ctx: typer.Context,
+    uv_path: Annotated[Path, typer.Option("--uv-path", help="Absolute path of uv.")],
+    tool_dir: Annotated[
+        Path | None, typer.Option("--tool-dir", help="uv's tool folder (`uv tool dir`).")
+    ] = None,
+) -> None:
+    """Write install.json for the installer scripts (the app may then update itself)."""
+    from openbooktranslation import updates
+
+    settings = _state(ctx).settings()
+    info = updates.InstallInfo(
+        method="uv-tool",
+        uv_path=str(uv_path.absolute()),
+        installed_at=datetime.now(UTC),
+        tool_dir=None if tool_dir is None else str(tool_dir.absolute()),
+    )
+    typer.echo(f"Wrote {updates.write_install_info(settings.data_dir, info)}")
+
+
+def _stop_running_app(settings: Settings) -> list[int]:
+    """Ask a running app to quit; the pids to wait for."""
+    from openbooktranslation import instance
+
+    running = instance.find_running(instance.instance_path(settings.run_dir))
+    if running is None:
+        return []
+    typer.echo(f"Stopping the running app (pid {running.pid})…")
+    if not instance.request_quit(running.url):
+        typer.echo("It did not agree to stop; close it with Quit in its menu.", err=True)
+    return [running.pid]
+
+
+def _data_contents(data_dir: Path) -> list[str]:
+    if not data_dir.is_dir():
+        return []
+    return [str(child) for child in sorted(data_dir.iterdir())]
+
+
+@app.command()
+def uninstall(
+    ctx: typer.Context,
+    purge: Annotated[
+        bool,
+        typer.Option("--purge", help="Also delete the data folder: every book and translation."),
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask for confirmation.")] = False,
+) -> None:
+    """Remove the app: its shortcuts, install.json and (for installer-based installs) the
+    program. Your books and translations stay in the data folder unless --purge."""
+    from openbooktranslation import desktop, updates
+    from openbooktranslation.update_helper import wait_for_exit
+
+    settings = _state(ctx).settings()
+    data_dir = settings.data_dir
+    method = updates.detect_install_method(data_dir)
+    info = updates.read_install_info(data_dir)
+    if purge:
+        contents = _data_contents(data_dir)
+        typer.echo(f"--purge deletes the data folder {data_dir}:")
+        for item in contents or ["(empty)"]:
+            typer.echo(f"  {item}")
+        if not yes:
+            typer.confirm("Delete all of it, books and translations included?", abort=True)
+    elif not yes:
+        typer.confirm(f"Remove OpenBookTranslation? Your books stay in {data_dir}.", abort=True)
+
+    waiting = _stop_running_app(settings)
+    if waiting and not wait_for_exit(waiting, timeout=30):
+        _fail("the running app did not stop; close it with Quit, then try again")
+    try:
+        for path in desktop.remove_shortcuts(home=Path.home(), env=dict(os.environ)):
+            typer.echo(f"Removed {path}")
+    except (desktop.ShortcutError, OSError) as exc:
+        typer.echo(f"Could not remove the shortcuts: {exc}", err=True)
+    updates.install_info_path(data_dir).unlink(missing_ok=True)
+    if purge and data_dir.is_dir():
+        shutil.rmtree(data_dir)
+        typer.echo(f"Deleted {data_dir}")
+    elif data_dir.is_dir():
+        typer.echo(f"Your books stay in {data_dir}")
+
+    if method == "uv-tool" and info is not None and Path(info.uv_path).is_file():
+        log = None if purge else data_dir / "logs" / updates.UPDATE_LOG
+        updates.start_uninstall(uv_path=info.uv_path, wait_pids=[os.getpid()], log=log)
+        typer.echo("Removing the program (uv tool uninstall openbooktranslation)…")
+    else:
+        typer.echo(f"Remove the program itself with: {_uninstall_command(method)}")
+
+
+def _uninstall_command(method: str) -> str:
+    if method == "uvx":
+        return "nothing to do (uvx keeps no installation; `uv cache clean` frees the space)"
+    if method == "editable":
+        return "delete the checkout folder"
+    return "uv tool uninstall openbooktranslation (or pip uninstall openbooktranslation)"

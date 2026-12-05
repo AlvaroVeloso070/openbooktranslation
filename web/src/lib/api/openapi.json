@@ -68,6 +68,204 @@
         }
       }
     },
+    "/api/system/quit": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Quit App",
+        "description": "Stop the server gracefully (the UI's Quit). Running jobs stop like on Ctrl-C and are\nresumed on the next start.",
+        "operationId": "quit_app",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuitOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/update": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Update Status",
+        "description": "The update status (ADR 0011). PyPI is asked only when ``check`` is true (a click on\n\"Check now\") or, with ``updates.auto`` true, when the last check is 24 hours old.",
+        "operationId": "update_status",
+        "parameters": [
+          {
+            "name": "check",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Check"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/update/apply": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Apply Update",
+        "description": "Update and restart: start the update helper, then stop the server. Only for installs\nmade by the installer script (400 ``update_not_supported`` otherwise); 409 ``job_running``\nwhile a job runs.",
+        "operationId": "apply_update",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateApplyOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/engines": {
       "get": {
         "tags": [
@@ -140,7 +338,7 @@
           "system"
         ],
         "summary": "Engine Health",
-        "description": "Check whether an engine is ready. Runs only when called; cached for 30 s.\n\nFor ``claude-subscription`` the check sends one tiny request with the user's plan.",
+        "description": "Check whether an engine is ready. Runs only when called; cached for 30 s.\n\nFor ``claude-subscription`` the check sends one tiny request with the user's plan.\n``fresh=true`` skips the cache: the web UI asks so every 5 s while it waits for the user\nto sign in (E15-4), so the answer comes as soon as the sign-in is done.",
         "operationId": "engine_health",
         "parameters": [
           {
@@ -151,6 +349,18 @@
               "type": "string",
               "title": "Engine Id"
             }
+          },
+          {
+            "name": "fresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Check again even when a result is cached (sign-in polling).",
+              "default": false,
+              "title": "Fresh"
+            },
+            "description": "Check again even when a result is cached (sign-in polling)."
           }
         ],
         "responses": {
@@ -399,6 +609,960 @@
           },
           "422": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/engines/{engine_id}/install-plan": {
+      "get": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Get Install Plan",
+        "description": "How the engine's tool would be installed here: the vendor's command, its source and\nwhether it runs in the app or in a terminal window; ``manual`` when nothing applies.",
+        "operationId": "get_install_plan",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallPlanOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/engines/{engine_id}/install": {
+      "post": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Install Engine",
+        "description": "Run the plan's recipe, after the user confirmed its command.\n\nA ``background`` recipe starts here (follow ``/install/events``); a ``terminal`` recipe\nopens a terminal window instead (``terminal_opened``, or ``not_opened`` with the command\nto copy). 409 ``plan_changed`` when ``recipe_id`` is not the current plan's,\n``install_running`` while another install runs. Needs the app's ``Origin`` (403).",
+        "operationId": "install_engine",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Get Install",
+        "description": "The engine's latest background install in this server run (404 ``install_not_found``).",
+        "operationId": "get_install",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Cancel Install",
+        "description": "Stop the engine's running install (409 ``install_not_running``).",
+        "operationId": "cancel_install",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/engines/{engine_id}/install/events": {
+      "get": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Install Events",
+        "description": "The output of the engine's latest install (``text/event-stream``).",
+        "operationId": "install_events",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          },
+          {
+            "name": "last_event_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Like the Last-Event-ID header, for clients that cannot set it.",
+              "title": "Last Event Id"
+            },
+            "description": "Like the Last-Event-ID header, for clients that cannot set it."
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent events of the engine's latest install: `line` events (InstallLineEvent) with the installer's output, then one `finished` (InstallFinishedEvent). `id` is `<install id>-<seq>`; `Last-Event-ID` resumes. `: heartbeat` comments every 15 s.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/InstallLineEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InstallFinishedEvent"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/engines/{engine_id}/login": {
+      "post": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Login Engine",
+        "description": "Open a terminal window running the vendor's sign-in (``claude``, then ``/login``;\n``codex login``; ``gemini``) with the located tool.\n\nThe app never reads the window's output nor types into it: poll\n``GET /api/engines/{id}/health`` to learn the result. ``opened: false`` means no terminal\ncould be opened: show ``command`` to copy. 400 ``login_not_supported`` for engines without\na sign-in command; 409 ``engine_not_installed`` when the tool is not found.",
+        "operationId": "login_engine",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/engines/ollama/models/recommended": {
+      "get": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Recommended Model",
+        "description": "The small model the app offers to download first, and whether Ollama has it.",
+        "operationId": "recommended_model",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendedModelOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/engines/ollama/models/pull": {
+      "get": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Get Model Pull",
+        "description": "The latest model download in this server run (404 ``pull_not_found``).",
+        "operationId": "get_model_pull",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPullOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Pull Model",
+        "description": "Download a model into Ollama (follow ``/pull/events``). 409 ``pull_running`` while\nanother download runs. Needs the app's ``Origin`` (403).",
+        "operationId": "pull_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelPullIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPullOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Cancel Model Pull",
+        "description": "Stop the running model download (409 ``pull_not_running``).",
+        "operationId": "cancel_model_pull",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPullOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/engines/ollama/models/pull/events": {
+      "get": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Model Pull Events",
+        "description": "The progress of the latest model download (``text/event-stream``).",
+        "operationId": "model_pull_events",
+        "parameters": [
+          {
+            "name": "last_event_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Like the Last-Event-ID header, for clients that cannot set it.",
+              "title": "Last Event Id"
+            },
+            "description": "Like the Last-Event-ID header, for clients that cannot set it."
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent events of the latest model download: `progress` events (PullProgressEvent), then one `finished` (PullFinishedEvent). `id` is `<download id>-<seq>`; `Last-Event-ID` resumes. `: heartbeat` comments every 15 s.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PullProgressEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PullFinishedEvent"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
             "content": {
               "application/json": {
                 "schema": {
@@ -4339,6 +5503,17 @@
           },
           "capabilities": {
             "$ref": "#/components/schemas/EngineCapabilities"
+          },
+          "cli_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli Name"
           }
         },
         "type": "object",
@@ -4368,6 +5543,42 @@
           "model"
         ],
         "title": "EngineRef"
+      },
+      "EngineSettingsIn": {
+        "properties": {
+          "cli_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli Path"
+          }
+        },
+        "type": "object",
+        "title": "EngineSettingsIn",
+        "description": "New settings of one command-line engine."
+      },
+      "EngineSettingsOut": {
+        "properties": {
+          "cli_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli Path"
+          }
+        },
+        "type": "object",
+        "title": "EngineSettingsOut",
+        "description": "Settings of one command-line engine."
       },
       "EreaderConfig": {
         "properties": {
@@ -4972,6 +6183,286 @@
         "title": "InlineSpan",
         "description": "An inline element (or other inline node) replaced by a placeholder in ``Block.source``.\n\nPaired spans are written ``⟦n⟧…⟦/n⟧`` and void spans ``⟦n/⟧``."
       },
+      "InstallIn": {
+        "properties": {
+          "recipe_id": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Recipe Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "recipe_id"
+        ],
+        "title": "InstallIn"
+      },
+      "InstallOut": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "engine": {
+            "type": "string",
+            "title": "Engine"
+          },
+          "recipe": {
+            "$ref": "#/components/schemas/InstallRecipeOut"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "timed_out",
+              "terminal_opened",
+              "not_opened"
+            ],
+            "title": "Status"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "tool_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Path"
+          },
+          "terminal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "engine",
+          "recipe",
+          "status",
+          "started_at"
+        ],
+        "title": "InstallOut",
+        "description": "An install: a background run, or a terminal window that was (or could not be) opened."
+      },
+      "InstallPlanOut": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "title": "Engine"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "recipe",
+              "manual",
+              "not_needed"
+            ],
+            "title": "Status"
+          },
+          "recipe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstallRecipeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_recipe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstallRecipeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manual_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Url"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine",
+          "status",
+          "message"
+        ],
+        "title": "InstallPlanOut",
+        "description": "How the engine's tool would be installed on this computer."
+      },
+      "InstallRecipeOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "engine_id": {
+            "type": "string",
+            "title": "Engine Id"
+          },
+          "tool": {
+            "type": "string",
+            "title": "Tool"
+          },
+          "vendor": {
+            "type": "string",
+            "title": "Vendor"
+          },
+          "os": {
+            "type": "string",
+            "enum": [
+              "linux",
+              "macos",
+              "windows"
+            ],
+            "title": "Os"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "script",
+              "winget",
+              "brew",
+              "npm"
+            ],
+            "title": "Method"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "documented_command": {
+            "type": "string",
+            "title": "Documented Command"
+          },
+          "requires": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Requires"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "background",
+              "terminal"
+            ],
+            "title": "Mode"
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "engine_id",
+          "tool",
+          "vendor",
+          "os",
+          "method",
+          "command",
+          "documented_command",
+          "requires",
+          "mode",
+          "source_url"
+        ],
+        "title": "InstallRecipeOut",
+        "description": "An install command, as the consent dialog shows it (ADR 0012)."
+      },
       "JobOut": {
         "properties": {
           "id": {
@@ -5129,6 +6620,46 @@
         "title": "LengthRatioConfig",
         "description": "Length-ratio check bounds: a default range plus overrides per language pair.\n\n``pairs`` keys are ``source:target`` language tags (``en:ja``); a key with primary subtags\n(``en:zh``) also matches regional tags (``en:zh-Hant``). Built-in defaults cover pairs\nwhose scripts differ a lot in density (e.g. alphabetic → CJK)."
       },
+      "LoginOut": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "title": "Engine"
+          },
+          "opened": {
+            "type": "boolean",
+            "title": "Opened"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "terminal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal"
+          },
+          "instructions": {
+            "type": "string",
+            "title": "Instructions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine",
+          "opened",
+          "command",
+          "instructions"
+        ],
+        "title": "LoginOut",
+        "description": "The result of ``POST /api/engines/{id}/login``. The app never sees the window's\noutput; it learns the result from ``GET /api/engines/{id}/health``."
+      },
       "ModelInfo": {
         "properties": {
           "id": {
@@ -5185,6 +6716,82 @@
         ],
         "title": "ModelList",
         "description": "The models of one engine."
+      },
+      "ModelPullIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-/:]*$",
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "ModelPullIn"
+      },
+      "ModelPullOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "started_at"
+        ],
+        "title": "ModelPullOut",
+        "description": "An Ollama model download."
       },
       "NumberSetting": {
         "properties": {
@@ -5722,6 +7329,18 @@
         ],
         "title": "QAOut"
       },
+      "QuitOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "stopping",
+            "title": "Status",
+            "default": "stopping"
+          }
+        },
+        "type": "object",
+        "title": "QuitOut"
+      },
       "RatioBounds": {
         "properties": {
           "min": {
@@ -5743,6 +7362,41 @@
         "type": "object",
         "title": "RatioBounds",
         "description": "Accepted ``len(translation) / len(source)`` range (characters, placeholders ignored)."
+      },
+      "RecommendedModelOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "size": {
+            "type": "string",
+            "title": "Size"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "installed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "size",
+          "description"
+        ],
+        "title": "RecommendedModelOut",
+        "description": "The model the app offers to download first."
       },
       "RetranslateIn": {
         "properties": {
@@ -6000,6 +7654,48 @@
               }
             ],
             "title": "Pipeline Defaults"
+          },
+          "engines": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EngineSettingsIn"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engines"
+          },
+          "updates": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateSettingsIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "onboarding_completed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Onboarding Completed"
           }
         },
         "type": "object",
@@ -6072,6 +7768,20 @@
             "type": "object",
             "title": "Pipeline Defaults"
           },
+          "engines": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EngineSettingsOut"
+            },
+            "type": "object",
+            "title": "Engines"
+          },
+          "updates": {
+            "$ref": "#/components/schemas/UpdateSettingsOut"
+          },
+          "onboarding_completed": {
+            "type": "boolean",
+            "title": "Onboarding Completed"
+          },
           "overridden": {
             "items": {
               "type": "string"
@@ -6103,6 +7813,7 @@
           "max_upload_mb",
           "log_level",
           "pipeline_defaults",
+          "onboarding_completed",
           "overridden",
           "data_dir",
           "host",
@@ -6282,6 +7993,222 @@
         ],
         "title": "TranslationStatus"
       },
+      "UpdateApplyOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "restarting",
+            "title": "Status",
+            "default": "restarting"
+          }
+        },
+        "type": "object",
+        "title": "UpdateApplyOut"
+      },
+      "UpdateOut": {
+        "properties": {
+          "current": {
+            "type": "string",
+            "title": "Current"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "uv-tool",
+              "uvx",
+              "editable",
+              "other"
+            ],
+            "title": "Method"
+          },
+          "auto": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto"
+          },
+          "last_check": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check"
+          },
+          "checked": {
+            "type": "boolean",
+            "title": "Checked"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "can_apply": {
+            "type": "boolean",
+            "title": "Can Apply"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "after_update": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdateOutcomeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "current",
+          "latest",
+          "method",
+          "auto",
+          "last_check",
+          "checked",
+          "can_apply",
+          "command"
+        ],
+        "title": "UpdateOut",
+        "description": "The update status (ADR 0011). PyPI is asked only with ``?check=1`` or, with\n``updates.auto`` true, when the last check is 24 hours old."
+      },
+      "UpdateOutcomeOut": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "old_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Version"
+          },
+          "new_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Version"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "title": "UpdateOutcomeOut",
+        "description": "How the update before this start went (``obt launch --after-update``)."
+      },
+      "UpdateSettingsIn": {
+        "properties": {
+          "auto": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto"
+          }
+        },
+        "type": "object",
+        "title": "UpdateSettingsIn"
+      },
+      "UpdateSettingsOut": {
+        "properties": {
+          "auto": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto"
+          },
+          "last_check": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check"
+          }
+        },
+        "type": "object",
+        "title": "UpdateSettingsOut",
+        "description": "The opt-in update check (ADR 0011)."
+      },
       "UsageSummary": {
         "properties": {
           "calls": {
@@ -6440,6 +8367,187 @@
           "data"
         ],
         "title": "JobEvent",
+        "type": "object"
+      },
+      "InstallLineEvent": {
+        "description": "One line of the installer's output (stdout and stderr together).",
+        "properties": {
+          "type": {
+            "const": "line",
+            "default": "line",
+            "title": "Type",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "text"
+        ],
+        "title": "InstallLineEvent",
+        "type": "object"
+      },
+      "InstallFinishedEvent": {
+        "description": "The last event of an install.",
+        "properties": {
+          "type": {
+            "const": "finished",
+            "default": "finished",
+            "title": "Type",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "cancelled",
+              "timed_out"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "tool_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tool Path"
+          }
+        },
+        "required": [
+          "seq",
+          "status",
+          "exit_code",
+          "message"
+        ],
+        "title": "InstallFinishedEvent",
+        "type": "object"
+      },
+      "PullProgressEvent": {
+        "description": "Progress of a model download.",
+        "properties": {
+          "type": {
+            "const": "progress",
+            "default": "progress",
+            "title": "Type",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Digest"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total"
+          },
+          "completed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Completed"
+          }
+        },
+        "required": [
+          "seq",
+          "status"
+        ],
+        "title": "PullProgressEvent",
+        "type": "object"
+      },
+      "PullFinishedEvent": {
+        "description": "The last event of a model download.",
+        "properties": {
+          "type": {
+            "const": "finished",
+            "default": "finished",
+            "title": "Type",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "status",
+          "message"
+        ],
+        "title": "PullFinishedEvent",
         "type": "object"
       }
     }

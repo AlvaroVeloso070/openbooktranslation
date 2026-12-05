@@ -1,5 +1,5 @@
-"""A mocked Ollama server: an ``httpx2.MockTransport`` answering ``/api/tags`` and
-``/api/chat``. No socket is ever opened (the default network guard stays on)."""
+"""A mocked Ollama server: an ``httpx2.MockTransport`` answering ``/api/tags``,
+``/api/chat`` and ``/api/pull``. No socket is ever opened (the default network guard stays on)."""
 
 from __future__ import annotations
 
@@ -51,11 +51,51 @@ def tags_response(names: list[str]) -> httpx2.Response:
     return httpx2.Response(200, json={"models": models})
 
 
+def pull_response(events: list[dict[str, Any]], *, trailing: str = "") -> httpx2.Response:
+    """A streamed ``/api/pull`` answer: one JSON object per line."""
+    body = "".join(json.dumps(event) + "\n" for event in events) + trailing
+    return httpx2.Response(
+        200, headers={"content-type": "application/x-ndjson"}, content=body.encode("utf-8")
+    )
+
+
+PULL_EVENTS: list[dict[str, Any]] = [
+    {"status": "pulling manifest"},
+    {"status": "pulling aeda25e63ebd", "digest": "sha256:aeda25e63ebd", "total": 3338801664},
+    {
+        "status": "pulling aeda25e63ebd",
+        "digest": "sha256:aeda25e63ebd",
+        "total": 3338801664,
+        "completed": 1669400832,
+    },
+    {
+        "status": "pulling aeda25e63ebd",
+        "digest": "sha256:aeda25e63ebd",
+        "total": 3338801664,
+        "completed": 3338801664,
+    },
+    {"status": "verifying sha256 digest"},
+    {"status": "writing manifest"},
+    {"status": "success"},
+]
+"""What Ollama streams for a small model (shape from https://docs.ollama.com/api/pull)."""
+
+
 class OllamaMock:
     """Routes requests by path; records them; can refuse connections or hang."""
 
-    def __init__(self, *, chat: Answer | None = None, tags: Answer | None = None) -> None:
-        self.answers: dict[str, Answer | None] = {"/api/chat": chat, "/api/tags": tags}
+    def __init__(
+        self,
+        *,
+        chat: Answer | None = None,
+        tags: Answer | None = None,
+        pull: Answer | None = None,
+    ) -> None:
+        self.answers: dict[str, Answer | None] = {
+            "/api/chat": chat,
+            "/api/tags": tags,
+            "/api/pull": pull,
+        }
         self.requests: list[httpx2.Request] = []
         self.started = asyncio.Event()
         self.active = 0

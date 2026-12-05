@@ -90,6 +90,26 @@ async def test_an_upload_name_cannot_escape_the_upload_folder(api: Api, tmp_path
     assert response.json()["original_filename"] == "evil name_.txt"
 
 
+@pytest.mark.parametrize(
+    ("filename", "stored"),
+    [
+        ("CON.txt", "_CON.txt"),
+        ("nul.backup.txt", "_nul.backup.txt"),
+        ("console.txt", "console.txt"),
+    ],
+)
+async def test_an_upload_never_gets_a_windows_device_name(
+    api: Api, tmp_path: Path, filename: str, stored: str
+) -> None:
+    source = tmp_path / "book.txt"
+    source.write_text("Hello there.\n", encoding="utf-8")
+
+    response = await upload(api.client, source, filename=filename)
+
+    assert response.status_code == 201
+    assert response.json()["original_filename"] == stored
+
+
 async def test_an_oversized_upload_gets_413(settings: Settings, tmp_path: Path) -> None:
     epub = build_epub("public-domain-short", tmp_path / "fables.epub")
     app = create_app(settings, options=ServerOptions(static_dir=None, max_upload_bytes=1024))

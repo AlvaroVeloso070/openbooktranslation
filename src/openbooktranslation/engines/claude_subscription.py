@@ -2,8 +2,9 @@
 
 The SDK runs the user's installed, unmodified ``claude`` binary, which authenticates on its
 own (the user runs ``claude`` and ``/login`` once). This module never reads, stores, logs or
-forwards credentials, never inspects token environment variables and never looks under
-``~/.claude`` (ADR 0002).
+forwards credentials, never inspects token environment variables and never reads anything
+under ``~/.claude`` (ADR 0002); locating the CLI only checks whether the legacy binary
+``~/.claude/local/claude`` exists (``engines/locate.py``, ADR 0012).
 
 Every call is configured as a pure text completion (see :func:`build_options`): no tools, a
 single turn, our own system prompt, an isolated temporary working directory, and none of the
@@ -18,7 +19,7 @@ import re
 import shutil
 import tempfile
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Protocol
 
@@ -57,6 +58,7 @@ from openbooktranslation.engines.errors import (
     InvalidOutputReason,
     RateLimited,
 )
+from openbooktranslation.engines.locate import LocatedTool, child_env, find_cli, path_key
 from openbooktranslation.engines.output import parse_json_output, parse_translation_output
 
 logger = logging.getLogger(__name__)
@@ -64,9 +66,11 @@ logger = logging.getLogger(__name__)
 CLAUDE_CLI = "claude"
 LOGIN_HINT = "Run `claude` in a terminal, then `/login`, and sign in with your Claude plan."
 INSTALL_HINT = (
-    "Install Claude Code (https://code.claude.com/docs/en/setup) and make sure the `claude` "
-    "command is on your PATH, then run `claude` and `/login`."
+    "Install Claude Code (https://code.claude.com/docs/en/setup), then run `claude` and "
+    "`/login`. If `claude` is installed outside your PATH and the standard install folders, "
+    "set its location in Settings → Engines."
 )
+NOT_FOUND = "The `claude` command was not found on PATH or in the standard install folders."
 PROBE_MODEL = "claude-haiku-5-5"
 PROBE_SYSTEM = "You are a health check. Reply with the single word OK."
 
@@ -116,6 +120,7 @@ def build_options(
     effort: Effort | None,
     cwd: str,
     cli_path: str,
+    path_env: Mapping[str, str] | None = None,
 ) -> ClaudeAgentOptions:
     """Build the ``ClaudeAgentOptions`` for one isolated, single-turn, tool-less call.
 
@@ -134,9 +139,11 @@ def build_options(
     - ``mcp_servers={}`` + ``strict_mcp_config=True``: no MCP servers from any config.
     - ``verbatim_prompts=True``: the prompt is delivered as written (no ``@path`` file
       expansion of book text, no per-turn context attachments).
-    - ``cli_path``: the user's installed ``claude`` binary found on PATH, rather than the
-      copy bundled in the SDK wheel.
-    - ``env`` / ``extra_args``: see :data:`ISOLATION_ENV` and :data:`ISOLATION_FLAGS`.
+    - ``cli_path``: the user's installed ``claude`` binary (found by ``engines/locate.py``),
+      rather than the copy bundled in the SDK wheel.
+    - ``env`` / ``extra_args``: see :data:`ISOLATION_ENV` and :data:`ISOLATION_FLAGS`;
+      ``path_env`` (the ``PATH`` from :func:`~openbooktranslation.engines.locate.child_env`)
+      is added to ``env``.
     - ``client_app``: identifies OpenBookTranslation in the User-Agent, nothing else.
     """
     return ClaudeAgentOptions(
@@ -155,7 +162,7 @@ def build_options(
         strict_mcp_config=True,
         verbatim_prompts=True,
         cli_path=cli_path,
-        env=dict(ISOLATION_ENV),
+        env={**(path_env or {}), **ISOLATION_ENV},
         extra_args=dict(ISOLATION_FLAGS),
         client_app=f"openbooktranslation/{__version__}",
     )
@@ -197,6 +204,7 @@ class ClaudeSubscriptionEngine:
         default_model: str = DEFAULT_CLAUDE_MODEL,
         probe_model: str = PROBE_MODEL,
         query_fn: QueryFn | None = None,
+        cli_path: str | None = None,
         which: Callable[[str], str | None] = shutil.which,
         clock: Callable[[], float] = time.time,
     ) -> None:
@@ -206,18 +214,22 @@ class ClaudeSubscriptionEngine:
         self.default_model = default_model
         self.probe_model = probe_model
         self._query: QueryFn = query_fn or _default_query
+        self.cli_path = cli_path
+        """The ``cli_path`` setting: where the user says ``claude`` is (``None``: look)."""
         self._which = which
         self._clock = clock
         self._semaphore = asyncio.Semaphore(concurrency)
 
     # ---------------------------------------------------------------- protocol
 
+    def locate(self) -> LocatedTool | None:
+        """Where the ``claude`` command is (``engines/locate.py``), or ``None``."""
+        return find_cli(CLAUDE_CLI, self.cli_path, which=self._which)
+
     async def health(self) -> EngineHealth:
-        if self._which(CLAUDE_CLI) is None:
+        if self.locate() is None:
             return EngineHealth(
-                status=HealthStatus.NOT_INSTALLED,
-                message="The `claude` command was not found on PATH.",
-                hint=INSTALL_HINT,
+                status=HealthStatus.NOT_INSTALLED, message=NOT_FOUND, hint=INSTALL_HINT
             )
         try:
             await self._complete(
@@ -268,13 +280,25 @@ class ClaudeSubscriptionEngine:
     async def _complete(
         self, *, system: str, prompt: str, model: str, effort: Effort | None
     ) -> _Completion:
-        cli_path = self._which(CLAUDE_CLI)
-        if cli_path is None:
-            raise EngineUnavailable("The `claude` command was not found on PATH. " + INSTALL_HINT)
+        tool = self.locate()
+        if tool is None:
+            raise EngineUnavailable(f"{NOT_FOUND} {INSTALL_HINT}")
+        # Only PATH is passed on: the SDK starts `claude` with our environment plus `env`.
+        env = child_env(tool.path, which=self._which)
+        key = path_key(env)
         async with self._semaphore:
-            with tempfile.TemporaryDirectory(prefix="obt-claude-") as cwd:
+            # Best-effort removal: on Windows the `claude` process can still hold its working
+            # folder for a moment after the SDK closed it; that must not hide the result.
+            with tempfile.TemporaryDirectory(
+                prefix="obt-claude-", ignore_cleanup_errors=True
+            ) as cwd:
                 options = build_options(
-                    system=system, model=model, effort=effort, cwd=cwd, cli_path=cli_path
+                    system=system,
+                    model=model,
+                    effort=effort,
+                    cwd=cwd,
+                    cli_path=tool.path,
+                    path_env={key: env[key]},
                 )
                 state = await self._run(prompt, options)
         return self._finish(state)

@@ -44,6 +44,9 @@ async def test_get_reports_values_and_sources(api: Api) -> None:
         "max_upload_mb": 200,
         "log_level": "INFO",
         "pipeline_defaults": {},
+        "engines": {},
+        "updates": {"auto": None, "last_check": None},
+        "onboarding_completed": False,
         "overridden": [],
         "data_dir": {"value": str(api.settings.data_dir), "source": "default"},
         "host": {"value": "127.0.0.1", "source": "default"},
@@ -261,3 +264,31 @@ async def test_cross_origin_put_is_refused(api: Api) -> None:
 
     assert response.status_code == 403
     assert not (api.settings.data_dir / "settings.yaml").exists()
+
+
+async def test_onboarding_completed_is_saved_and_reset(api: Api) -> None:
+    assert (await api.client.get("/api/settings")).json()["onboarding_completed"] is False
+
+    done = await put(api, {"onboarding_completed": True})
+
+    assert done.status_code == 200, done.text
+    assert done.json()["onboarding_completed"] is True
+    assert settings_file(api) == {"onboarding_completed": True}
+    assert load_settings(api.settings.data_dir).onboarding_completed is True
+    # Choosing an engine elsewhere keeps it; null removes it from the file again.
+    await put(api, {"default_engine": "fake"})
+    assert settings_file(api)["onboarding_completed"] is True
+    reset = await put(api, {"onboarding_completed": None, "default_engine": None})
+    assert reset.json()["onboarding_completed"] is False
+    assert "onboarding_completed" not in settings_file(api)
+
+
+async def test_an_upgraded_install_with_projects_is_not_onboarded_again(
+    api: Api, tmp_path: Path
+) -> None:
+    await api.import_md(tmp_path)
+
+    response = await put(api, {"max_upload_mb": 10})
+
+    assert response.json()["onboarding_completed"] is True
+    assert "onboarding_completed" not in settings_file(api)

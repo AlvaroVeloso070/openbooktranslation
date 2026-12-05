@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 from fastapi import APIRouter
 from pydantic import ValidationError
 
 from openbooktranslation.pipeline.config import PipelineDefaultsError, validate_pipeline_defaults
 from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, FieldError, field_errors
-from openbooktranslation.server.schemas import NumberSetting, SettingsIn, SettingsOut, TextSetting
+from openbooktranslation.server.schemas import (
+    EngineSettingsOut,
+    NumberSetting,
+    SettingsIn,
+    SettingsOut,
+    TextSetting,
+    UpdateSettingsOut,
+)
 from openbooktranslation.server.state import StateDep
 from openbooktranslation.settings import (
     EDITABLE_FIELDS,
@@ -38,6 +46,14 @@ def settings_out(settings: Settings, *, restart_required: bool = False) -> Setti
         max_upload_mb=settings.max_upload_mb,
         log_level=settings.log_level,
         pipeline_defaults=settings.pipeline_defaults,
+        engines={
+            engine_id: EngineSettingsOut(cli_path=entry.cli_path)
+            for engine_id, entry in settings.engines.items()
+        },
+        updates=UpdateSettingsOut(
+            auto=settings.updates.auto, last_check=settings.updates.last_check
+        ),
+        onboarding_completed=settings.onboarding_completed,
         overridden=[name for name in EDITABLE_FIELDS if settings.source(name) in ("flag", "env")],
         data_dir=TextSetting(value=str(settings.data_dir), source=settings.source("data_dir")),
         host=TextSetting(value=settings.host, source=settings.source("host")),
@@ -79,11 +95,29 @@ def _new_file_settings(current: FileSettings, body: SettingsIn) -> FileSettings:
     data = current.model_dump()
     for name in body.model_fields_set & set(EDITABLE_FIELDS):
         value = getattr(body, name)
-        data[name] = {} if name == "pipeline_defaults" and value is None else value
+        if name == "engines":
+            data[name] = _merged_engines(data[name], body)
+        elif name == "updates":  # only `auto` is editable; `last_check` is the app's
+            data[name] = {**data[name], "auto": None if body.updates is None else body.updates.auto}
+        else:
+            data[name] = {} if name == "pipeline_defaults" and value is None else value
     try:
         return FileSettings.model_validate(data)
     except ValidationError as exc:
         raise _invalid(field_errors(exc.errors())) from None
+
+
+def _merged_engines(current: dict[str, Any], body: SettingsIn) -> dict[str, Any]:
+    """``engines`` merged by engine id: those left out keep their settings."""
+    if body.engines is None:
+        return {}
+    merged = dict(current)
+    for engine_id, entry in body.engines.items():
+        if entry is None or entry.cli_path is None or not entry.cli_path.strip():
+            merged.pop(engine_id, None)
+        else:
+            merged[engine_id] = entry.model_dump()
+    return merged
 
 
 @router.put("/settings")
@@ -108,6 +142,9 @@ async def put_settings(body: SettingsIn, state: StateDep) -> SettingsOut:
     state.settings = apply_file_settings(before, new_file)
     if state.settings.log_level != before.log_level:
         logging.getLogger().setLevel(state.settings.log_level)
+    for engine_id in set(before.engines) | set(state.settings.engines):
+        if before.cli_path(engine_id) != state.settings.cli_path(engine_id):
+            state.health.invalidate(engine_id)  # the tool is looked for again
     changed = {
         name for name in EDITABLE_FIELDS if getattr(before, name) != getattr(state.settings, name)
     }

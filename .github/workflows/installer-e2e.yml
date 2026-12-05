@@ -1,0 +1,78 @@
+name: Installer end-to-end
+
+# The one-line installer, the desktop shortcuts, `obt launch` and the self-update (E14), on
+# Linux, macOS and Windows. Run by hand, and by release.yml before anything is published.
+# See scripts/installer_e2e.py for the steps.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The installer scripts are linted on every push (installer-lint.yml); a release lints them too.
+  lint:
+    uses: ./.github/workflows/installer-lint.yml
+
+  # Two wheels of the same commit with versions newer than anything on PyPI, so uv takes them
+  # from a --find-links folder: 99.0.0 is installed, 99.0.1 is the update.
+  wheels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm -C web install --frozen-lockfile
+      - run: pnpm -C web build
+      - name: Build 99.0.0 and 99.0.1
+        run: |
+          SETUPTOOLS_SCM_PRETEND_VERSION=99.0.0 uv build --wheel --out-dir e2e/v1
+          SETUPTOOLS_SCM_PRETEND_VERSION=99.0.1 uv build --wheel --out-dir e2e/v2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-e2e-wheels
+          path: e2e/
+          retention-days: 3
+
+  e2e:
+    needs: [lint, wheels]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7 # for scripts/
+      - uses: astral-sh/setup-uv@v10.4.2 # the installer finds this uv instead of installing one
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-e2e-wheels
+          path: e2e/
+      - name: Install, launch, update and uninstall
+        shell: bash
+        run: |
+          export OBT_DATA_DIR="$RUNNER_TEMP/obt-data"
+          uv run --no-project --python 3.12 python scripts/installer_e2e.py \
+            --v1 e2e/v1/*.whl --v2 e2e/v2/*.whl
+      - name: Upload the app's logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-e2e-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/obt-data/logs/
+          retention-days: 7

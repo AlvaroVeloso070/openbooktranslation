@@ -1,16 +1,4 @@
-import AxeBuilder from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
-import { BOOK, THEME_NAME, expect, importBook, paragraph, test, translate, useTheme, type Theme } from './helpers'
-
-/** Runs axe (WCAG 2 A/AA) on the page as it is and returns its serious and critical violations. */
-async function scan(page: Page, name: string): Promise<string[]> {
-  // Let entrance transitions settle: half-faded text would be measured at the wrong contrast.
-  await page.waitForTimeout(400)
-  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
-  return results.violations
-    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
-    .map((v) => `${name}: ${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target.join(' ')} ${n.failureSummary ?? ''}`).join(' | ')}`)
-}
+import { BOOK, THEME_NAME, axeScan as scan, expect, importBook, paragraph, test, translate, useTheme, type Theme } from './helpers'
 
 for (const theme of ['dark', 'light'] as Theme[]) {
   test(`every screen passes axe (${THEME_NAME[theme]})`, async ({ page }) => {
