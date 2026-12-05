@@ -3795,7 +3795,7 @@
           "exports"
         ],
         "summary": "Build Export",
-        "description": "Write the translated book into the project's output folder.\n\nUntranslated blocks keep the source text; the counts say how many.",
+        "description": "Write the translated book into the project's output folder.\n\nUntranslated blocks keep the source text; the counts say how many. A PDF that Typst\ncannot render gives a 500 ``pdf_failed``.",
         "operationId": "build_export",
         "parameters": [
           {
@@ -3868,6 +3868,16 @@
           },
           "422": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The PDF could not be rendered (pdf_failed)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4001,7 +4011,8 @@
               "application/epub+zip": {},
               "text/markdown; charset=utf-8": {},
               "text/plain; charset=utf-8": {},
-              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {}
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {},
+              "application/pdf": {}
             }
           },
           "400": {
@@ -4053,7 +4064,7 @@
           "exports"
         ],
         "summary": "Put Cover",
-        "description": "Set the cover of the EPUB exports (JPEG, PNG, WebP or GIF, at most 20 MB).\n\nThe image is normalized for e-readers (baseline RGB JPEG without EXIF, at most\n1600x2560) unless it is already a clean JPEG or PNG. It replaces the book's own cover in\nthe next exports.",
+        "description": "Set the cover of the EPUB and PDF exports (JPEG, PNG, WebP or GIF, at most 20 MB).\n\nThe image is normalized for e-readers (baseline RGB JPEG without EXIF, at most\n1600x2560) unless it is already a clean JPEG or PNG. It replaces the book's own cover in\nthe next exports.",
         "operationId": "put_cover",
         "parameters": [
           {
@@ -6166,7 +6177,8 @@
                   "bilingual-epub",
                   "md",
                   "txt",
-                  "docx"
+                  "docx",
+                  "pdf"
                 ]
               },
               {
@@ -6206,7 +6218,8 @@
               "bilingual-epub",
               "md",
               "txt",
-              "docx"
+              "docx",
+              "pdf"
             ],
             "title": "Format"
           },
@@ -7266,7 +7279,8 @@
               "bilingual-epub",
               "md",
               "txt",
-              "docx"
+              "docx",
+              "pdf"
             ],
             "title": "Format",
             "default": "epub"
@@ -7286,11 +7300,42 @@
               "normalize_cover": true,
               "upgrade_epub2": true
             }
+          },
+          "pdf": {
+            "$ref": "#/components/schemas/PdfConfig",
+            "default": {
+              "page_size": "a5",
+              "toc": true
+            }
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "OutputConfig"
+      },
+      "PdfConfig": {
+        "properties": {
+          "page_size": {
+            "type": "string",
+            "enum": [
+              "a5",
+              "a4",
+              "us-letter",
+              "6x9in"
+            ],
+            "title": "Page Size",
+            "default": "a5"
+          },
+          "toc": {
+            "type": "boolean",
+            "title": "Toc",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PdfConfig",
+        "description": "Options of the ``pdf`` output (E16)."
       },
       "PipelineConfig": {
         "properties": {
@@ -7361,6 +7406,10 @@
                 "normalize_cover": true,
                 "page_numbers": "synthetic",
                 "upgrade_epub2": true
+              },
+              "pdf": {
+                "page_size": "a5",
+                "toc": true
               }
             }
           },
@@ -7558,7 +7607,8 @@
                 "bilingual-epub",
                 "md",
                 "txt",
-                "docx"
+                "docx",
+                "pdf"
               ]
             },
             "type": "array",

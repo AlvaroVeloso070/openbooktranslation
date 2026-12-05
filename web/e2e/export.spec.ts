@@ -11,9 +11,9 @@ test('export for Kindle with a chosen cover, read the report, then open it in th
   await openSection(page, 'Export')
   await expect(page.getByRole('heading', { name: 'Export', level: 2 })).toBeVisible()
 
-  // An EPUB book can be exported as EPUB or bilingual EPUB only.
+  // An EPUB book can be exported as EPUB, bilingual EPUB or PDF.
   const formats = page.getByRole('radiogroup', { name: 'Format' }).getByRole('radio')
-  await expect(formats).toHaveCount(2)
+  await expect(formats).toHaveCount(3)
   await page.getByRole('radiogroup', { name: 'Format' }).getByRole('radio', { name: /^EPUB/ }).click()
 
   // Kindle: page numbers on, with Kindle's page size.

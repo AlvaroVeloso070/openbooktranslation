@@ -98,7 +98,11 @@ EX_NOPERM = 77
 """``translate`` paused because the engine needs the user to sign in (sysexits.h)."""
 EXIT_INTERRUPTED = 130
 HEALTH_TIMEOUT_SECONDS = 120.0
-OUTPUT_FORMAT_CHOICES = ("epub", "bilingual-epub", "md", "txt", "docx")
+OUTPUT_FORMAT_CHOICES = ("epub", "bilingual-epub", "md", "txt", "docx", "pdf")
+FORMAT_HELP = (
+    "Output format: the source's (epub, md, txt, docx); EPUB books also bilingual-epub, DOCX"
+    " books also epub, and every book also pdf (page size: output.pdf in pipeline.yaml)."
+)
 
 app = typer.Typer(
     name="obt",
@@ -706,7 +710,9 @@ def _export_lines(report: ExportReport) -> list[str]:
             f"  {len(report.invalid)} translation(s) broke inline markup and kept the source: "
             + ", ".join(report.invalid[:10])
         )
-    if report.cover is not None:
+    if report.format == "pdf":
+        lines.append(f"  PDF cover: {report.cover}")
+    elif report.cover is not None:
         pages = "no page numbers" if report.pages is None else f"{report.pages} pages"
         lines.append(f"  Optimized for e-readers: {pages}, cover: {report.cover}")
     lines.extend(f"  Warning: {warning}" for warning in report.warnings)
@@ -762,12 +768,7 @@ def translate(
     ] = None,
     format: Annotated[
         str | None,
-        typer.Option(
-            "--format",
-            help="Output format: the source's (epub, md, txt, docx); EPUB books also"
-            " bilingual-epub, DOCX books also epub.",
-            show_default=False,
-        ),
+        typer.Option("--format", help=FORMAT_HELP, show_default=False),
     ] = None,
     out: Annotated[
         Path | None,
@@ -822,12 +823,7 @@ def export_command(
     slug: Annotated[str, typer.Argument(help="The project to export.")],
     format: Annotated[
         str | None,
-        typer.Option(
-            "--format",
-            help="Output format: the source's (epub, md, txt, docx); EPUB books also"
-            " bilingual-epub, DOCX books also epub.",
-            show_default=False,
-        ),
+        typer.Option("--format", help=FORMAT_HELP, show_default=False),
     ] = None,
     out: Annotated[
         Path | None,
@@ -837,8 +833,8 @@ def export_command(
         Path | None,
         typer.Option(
             "--cover",
-            help="Cover image (JPEG, PNG, WebP) for EPUB exports. It is kept in the project"
-            " and used by later exports too.",
+            help="Cover image (JPEG, PNG, WebP) for EPUB and PDF exports. It is kept in the"
+            " project and used by later exports too.",
             exists=True,
             dir_okay=False,
             readable=True,
@@ -852,7 +848,7 @@ def export_command(
     """Write the translated book (untranslated blocks keep the source text).
 
     EPUB exports are optimized for Kindle and Kobo (cover, page numbers); see
-    output.ereader in pipeline.yaml.
+    output.ereader in pipeline.yaml. PDF exports use output.pdf (page size, contents).
     """
     output_format = _output_format(format)
     if cover is not None and no_cover:

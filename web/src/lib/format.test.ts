@@ -20,10 +20,12 @@ describe('format', () => {
     expect(formatLabel('bilingual-epub')).toBe('Bilingual EPUB')
     expect(formatLabel('epub')).toBe('EPUB')
     expect(formatLabel('odt')).toBe('ODT')
-    expect(validOutputFormats('pdf')).toEqual(['epub', 'bilingual-epub'])
-    expect(validOutputFormats('docx')).toEqual(['docx', 'epub'])
-    expect(validOutputFormats('md')).toEqual(['md'])
-    expect(validOutputFormats('txt')).toEqual(['txt'])
+    expect(formatLabel('pdf')).toBe('PDF')
+    expect(validOutputFormats('epub')).toEqual(['epub', 'bilingual-epub', 'pdf'])
+    expect(validOutputFormats('pdf')).toEqual(['epub', 'bilingual-epub', 'pdf'])
+    expect(validOutputFormats('docx')).toEqual(['docx', 'epub', 'pdf'])
+    expect(validOutputFormats('md')).toEqual(['md', 'pdf'])
+    expect(validOutputFormats('txt')).toEqual(['txt', 'pdf'])
   })
 
   it('formats numbers, sizes and money', () => {

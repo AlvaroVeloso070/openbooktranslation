@@ -86,7 +86,8 @@ async def test_invalid_edits_keep_the_source_and_are_reported(md_project: Projec
 async def test_formats_that_do_not_match_the_source_are_refused(
     md_project: Project, fmt: str
 ) -> None:
-    with pytest.raises(ExportError, match=f"cannot export a md book as {fmt}; valid formats: md"):
+    message = f"cannot export a md book as {fmt}; valid formats: md, pdf"
+    with pytest.raises(ExportError, match=message):
         await export(md_project, fmt)  # type: ignore[arg-type]
 
 
