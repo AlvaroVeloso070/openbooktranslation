@@ -144,6 +144,23 @@ def test_runtime_dependencies_use_allowed_licenses(runtime_licenses: dict[str, s
     assert offenders == {}, "add an ADR before accepting these licenses (ADR 0006)"
 
 
+# typst (PDF export, E16) is a core dependency. Its wheel declares
+# ``License-Expression: Apache-2.0`` and ships the Apache-2.0 LICENSE of messense/typst-py; it
+# has no Python dependencies. pip-licenses cannot see what its compiled extension bundles,
+# reviewed by hand: Typst itself (Apache-2.0) and Rust crates (MIT, Apache-2.0, BSD, ISC,
+# Zlib, Unicode-3.0, MPL-2.0; see the CycloneDX SBOM in the wheel), and the fonts Libertinus
+# Serif (SIL OFL 1.1), New Computer Modern (GUST Font License, or GPL-3.0 with the font
+# exception) and DejaVu Sans Mono (Bitstream Vera license). If the declared license changes,
+# this test fails and the review must be done again.
+TYPST_LICENSE = "Apache-2.0"
+
+
+def test_typst_is_a_reviewed_core_dependency(runtime_licenses: dict[str, str]) -> None:
+    assert "typst" in runtime_closure()
+    assert runtime_licenses["typst"] == TYPST_LICENSE
+    assert distribution("typst").requires in (None, [])
+
+
 @pytest.mark.parametrize(
     ("license_string", "copyleft"),
     [

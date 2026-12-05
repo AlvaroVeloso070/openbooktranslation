@@ -246,6 +246,9 @@ class EpubInspection:
     image e-readers cannot use, such as SVG)."""
     linear: list[str]
     """Archive paths of the linear spine documents, in reading order."""
+    cover_page: str | None = None
+    """Archive path of the book's own cover page: a page that shows only the cover image
+    (``None`` when there is none). Found even when the image cannot be used as ``cover``."""
 
 
 def inspect_epub(source: Path) -> EpubInspection:
@@ -498,7 +501,11 @@ class _Optimizer:
                 cover = prepare_cover(data, normalize=self.options.normalize_cover)
             except CoverError as exc:
                 logger.info("the book's cover cannot be shown: %s", exc)
-        return EpubInspection(cover=cover, linear=self._linear())
+        return EpubInspection(
+            cover=cover,
+            linear=self._linear(),
+            cover_page=found.page if found is not None else None,
+        )
 
     def _load_documents(self) -> None:
         for item in self._items():

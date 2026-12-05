@@ -872,6 +872,7 @@ def test_inspect_finds_the_cover_and_the_linear_spine(tmp_path: Path) -> None:
         "OEBPS/fable2.xhtml",
         "OEBPS/fable3.xhtml",
     ]
+    assert found.cover_page is None  # title.xhtml shows the cover with text
 
 
 def test_inspect_normalizes_the_cover_like_an_export(tmp_path: Path) -> None:
@@ -884,6 +885,16 @@ def test_inspect_normalizes_the_cover_like_an_export(tmp_path: Path) -> None:
     assert found.cover.reencoded
     assert Image.open(io.BytesIO(found.cover.data)).mode == "RGB"
     assert found.linear[0] == "OEBPS/cover.xhtml"
+    assert found.cover_page == "OEBPS/cover.xhtml"
+
+
+def test_inspect_finds_the_cover_page_of_an_unusable_cover(tmp_path: Path) -> None:
+    epub = build_epub(FABLES, tmp_path / "c.epub", with_cover_page(b"not an image"))
+
+    found = inspect_epub(epub)
+
+    assert found.cover is None
+    assert found.cover_page == "OEBPS/cover.xhtml"
 
 
 def test_inspect_ignores_svg_and_unreadable_covers(tmp_path: Path) -> None:
