@@ -226,6 +226,11 @@ class DocumentOut(BaseModel):
     title: str | None
     blocks: int
     progress: StatusCounts
+    tokens: int
+    """Estimated source tokens of the document (the chunker's estimate), to weigh chapters
+    in a time-left estimate."""
+    tokens_done: int
+    """The same, over blocks that are ``done`` or ``edited``."""
 
 
 class EngineRef(BaseModel):
@@ -240,6 +245,10 @@ class ProjectOut(ProjectSummaryOut):
     output_formats: list[OutputFormat]
     """The export formats valid for this book."""
     documents: list[DocumentOut]
+    tokens: int
+    """Estimated source tokens of the whole book."""
+    tokens_done: int
+    """The same, over blocks that are ``done`` or ``edited``."""
     usage: UsageSummary
     analyzed_at: datetime | None
     """When the analyze stage last ran (``None``: never; a job then runs it first when

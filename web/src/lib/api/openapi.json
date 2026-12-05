@@ -3968,6 +3968,14 @@
           },
           "progress": {
             "$ref": "#/components/schemas/StatusCounts"
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens"
+          },
+          "tokens_done": {
+            "type": "integer",
+            "title": "Tokens Done"
           }
         },
         "type": "object",
@@ -3976,7 +3984,9 @@
           "href",
           "title",
           "blocks",
-          "progress"
+          "progress",
+          "tokens",
+          "tokens_done"
         ],
         "title": "DocumentOut"
       },
@@ -5287,6 +5297,14 @@
             "type": "array",
             "title": "Documents"
           },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens"
+          },
+          "tokens_done": {
+            "type": "integer",
+            "title": "Tokens Done"
+          },
           "usage": {
             "$ref": "#/components/schemas/UsageSummary"
           },
@@ -5323,6 +5341,8 @@
           "engine",
           "output_formats",
           "documents",
+          "tokens",
+          "tokens_done",
           "usage",
           "analyzed_at",
           "findings"

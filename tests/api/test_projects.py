@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from openbooktranslation.model import estimate_tokens
 from openbooktranslation.server import ServerOptions, create_app
 from openbooktranslation.server.routers.projects import check_magic
 from openbooktranslation.settings import Settings
@@ -238,6 +239,25 @@ async def test_project_details(api: Api, tmp_path: Path) -> None:
     ]
     documents = (await api.client.get(f"/api/projects/{project.slug}/documents")).json()
     assert documents == body["documents"]
+
+
+async def test_documents_carry_their_token_estimate(api: Api, tmp_path: Path) -> None:
+    project = await api.import_md(tmp_path)
+    blocks = (await project.repo.book()).documents
+    expected = [sum(estimate_tokens(b.source) for b in doc.blocks) for doc in blocks]
+    first = [b.id for b in blocks[0].blocks]
+    job = await project.repo.create_job({"engine": "fake"})
+    await project.repo.mark_in_progress([first[0], first[1], first[3]], job.id)
+    await project.repo.save_translations({first[0]: "um", first[1]: "dois"}, "fake", "m", job.id)
+    await project.repo.edit_translation(first[2], "três")
+    await project.repo.mark_failed([first[3]], "boom")
+
+    body = (await api.client.get(f"/api/projects/{project.slug}")).json()
+
+    assert [d["tokens"] for d in body["documents"]] == expected
+    done = sum(estimate_tokens(b.source) for b in blocks[0].blocks[:3])  # done + edited
+    assert [d["tokens_done"] for d in body["documents"]] == [done, 0]
+    assert (body["tokens"], body["tokens_done"]) == (sum(expected), done)
 
 
 async def test_reading_a_project_recovers_it_from_a_crash(api: Api, tmp_path: Path) -> None:

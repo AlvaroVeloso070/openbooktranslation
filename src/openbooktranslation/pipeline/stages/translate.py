@@ -195,6 +195,7 @@ class TranslateStage:
             "chunk.completed",
             {
                 "block_ids": saved,
+                "tokens": sum(block.tokens for block in blocks),
                 "usage": None if result.usage is None else result.usage.model_dump(),
                 "model": model,
             },

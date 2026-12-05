@@ -122,9 +122,13 @@ async def project_details(project: Project) -> ProjectOut:
                 title=doc.title,
                 blocks=doc.blocks,
                 progress=counts.get(doc.idx, StatusCounts()),
+                tokens=doc.tokens,
+                tokens_done=doc.tokens_done,
             )
             for doc in documents
         ],
+        tokens=sum(doc.tokens for doc in documents),
+        tokens_done=sum(doc.tokens_done for doc in documents),
         usage=await repo.usage_summary(),
         analyzed_at=info.analyzed_at,
         findings=await repo.finding_summary(),

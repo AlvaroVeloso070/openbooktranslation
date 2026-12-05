@@ -125,6 +125,10 @@ class DocumentInfo(BaseModel):
     title: str | None
     blocks: int
     """Number of blocks in the document."""
+    tokens: int = 0
+    """Estimated source tokens of its blocks (the chunker's estimate)."""
+    tokens_done: int = 0
+    """The same, over blocks that are ``done`` or ``edited``."""
 
 
 class TranslationRecord(BaseModel):
@@ -663,10 +667,17 @@ class Repository:
     async def documents(self) -> list[DocumentInfo]:
         def query(conn: sqlite3.Connection) -> list[DocumentInfo]:
             rows = conn.execute(
-                "SELECT d.idx, d.href, d.title, count(b.id) FROM documents d"
-                " LEFT JOIN blocks b ON b.document_idx = d.idx GROUP BY d.idx ORDER BY d.idx"
+                "SELECT d.idx, d.href, d.title, count(b.id), coalesce(sum(b.tokens), 0),"
+                " coalesce(sum(CASE WHEN t.status IN ('done', 'edited') THEN b.tokens END), 0)"
+                " FROM documents d LEFT JOIN blocks b ON b.document_idx = d.idx"
+                " LEFT JOIN translations t ON t.block_id = b.id GROUP BY d.idx ORDER BY d.idx"
             ).fetchall()
-            return [DocumentInfo(idx=r[0], href=r[1], title=r[2], blocks=r[3]) for r in rows]
+            return [
+                DocumentInfo(
+                    idx=r[0], href=r[1], title=r[2], blocks=r[3], tokens=r[4], tokens_done=r[5]
+                )
+                for r in rows
+            ]
 
         return await self._read(query)
 
