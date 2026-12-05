@@ -1,0 +1,17 @@
+# Check text files out with LF on every platform (Windows included, whatever core.autocrlf
+# says): the test fixtures, snapshots and recorded engine outputs are compared byte for byte,
+# and prettier expects LF.
+* text=auto eol=lf
+
+# Binary formats, never converted.
+*.epub binary
+*.docx binary
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary

@@ -10,6 +10,10 @@ The lock is an OS advisory lock on ``<project>/.lock`` (``flock`` on POSIX, ``ms
 on Windows). The OS releases it when the process dies, so a crash never leaves a stale lock.
 Locks are per open file: two :class:`ProjectLock` objects for the same file conflict even in
 one process.
+
+The file holds the pid of the holder, for the error message other processes show. Windows locks
+are mandatory byte-range locks (a locked byte cannot be read by anyone else), so there the lock
+is taken on a byte far past the pid, beyond the end of the file.
 """
 
 from __future__ import annotations
@@ -21,18 +25,24 @@ from types import TracebackType
 
 from openbooktranslation.storage.errors import ProjectLockedError
 
-if sys.platform == "win32":  # pragma: no cover - Windows only
+_WINDOWS_LOCK_OFFSET = 1 << 30
+"""The byte locked on Windows (``msvcrt.locking`` locks from the current position)."""
+
+if sys.platform == "win32":  # pragma: no cover - Windows only (the Windows CI job runs it)
     import msvcrt
 
     def _try_lock(fd: int) -> bool:
+        os.lseek(fd, _WINDOWS_LOCK_OFFSET, os.SEEK_SET)
         try:
             msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         except OSError:
             return False
+        finally:
+            os.lseek(fd, 0, os.SEEK_SET)
         return True
 
     def _unlock(fd: int) -> None:
-        os.lseek(fd, 0, os.SEEK_SET)
+        os.lseek(fd, _WINDOWS_LOCK_OFFSET, os.SEEK_SET)
         msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
 
 else:
@@ -65,13 +75,16 @@ class ProjectLock:
         """Take the lock or raise :class:`ProjectLockedError` at once (never waits)."""
         if self._fd is not None:
             return self
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        # O_BINARY: no newline translation on Windows (0 elsewhere).
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
+        fd = os.open(self.path, flags, 0o644)
         if not _try_lock(fd):
             holder = _read_pid(fd)
             os.close(fd)
             raise ProjectLockedError(self.slug, holder)
         # Record who holds it, for the error message other processes show.
         os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
         os.write(fd, str(os.getpid()).encode("ascii"))
         self._fd = fd
         return self
@@ -101,6 +114,6 @@ def _read_pid(fd: int) -> int | None:
     try:
         os.lseek(fd, 0, os.SEEK_SET)
         text = os.read(fd, 32).decode("ascii", "replace").strip()
-    except OSError:  # pragma: no cover - e.g. a Windows byte-range lock blocks the read
+    except OSError:  # pragma: no cover - defensive: the pid bytes are never locked
         return None
     return int(text) if text.isdigit() else None

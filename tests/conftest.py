@@ -1,6 +1,8 @@
 """Shared test configuration.
 
-- The network is disabled for every test (``--disable-socket`` in ``pyproject.toml``).
+- The network is disabled for every test (``--disable-socket`` in ``pyproject.toml``). On
+  Windows, ``socket.socketpair()`` is let through (asyncio's event loops need it there; see
+  ``tests/helpers/socketpair.py``).
 - ``live`` tests are skipped unless ``OBT_LIVE_TESTS=1``; when enabled, they may use the network.
 - ``epubcheck`` tests are skipped unless epubcheck is available (``EPUBCHECK_JAR`` or on PATH).
 - ``pdf`` tests (real docling conversions) are skipped unless ``OBT_PDF_TESTS=1`` and the ``pdf``
@@ -16,6 +18,8 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
+import socket
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -39,6 +43,10 @@ from hypothesis import settings as hypothesis_settings  # noqa: E402
 from openbooktranslation.engines import credentials  # noqa: E402
 from openbooktranslation.logging import shutdown_logging  # noqa: E402
 from tests.helpers.keychain import MEMORY_BACKEND_NAME, MemoryKeyring  # noqa: E402
+from tests.helpers.socketpair import allow_socketpair  # noqa: E402
+
+if sys.platform == "win32":
+    socket.socketpair = allow_socketpair(socket.socketpair)
 
 pytest_plugins = ["pytester"]
 

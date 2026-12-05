@@ -1,7 +1,9 @@
 """The clean-venv smoke test (scripts/wheel_smoke.py), driven against a fake `obt`.
 
-CI runs the real thing on the built wheel (`python scripts/wheel_smoke.py dist/`). Here a small
-fake `obt` script stands in for the installed package, so the checks run offline and fast.
+CI runs the real thing on the built wheel (`python scripts/wheel_smoke.py dist/`), on Linux and
+Windows. Here a small fake `obt` script stands in for the installed package, so the checks run
+offline and fast. The fake is a POSIX script (a shebang line), so the tests that start it are
+skipped on Windows; the pure helpers run everywhere.
 """
 
 from __future__ import annotations
@@ -27,7 +29,10 @@ from wheel_smoke import (
     venv_executable,
 )
 
-pytestmark = pytest.mark.skipif(os.name == "nt", reason="the fake obt is a POSIX script")
+needs_posix = pytest.mark.skipif(
+    os.name == "nt",
+    reason="the fake obt is a POSIX script; Windows CI smoke-tests the real wheel instead",
+)
 
 FAKE_OBT = """
 import http.server, json, os, signal, sys
@@ -124,7 +129,16 @@ def test_find_wheel_refuses_zero_or_several_wheels(tmp_path: Path) -> None:
 
 
 def test_venv_executable_is_in_bin_on_posix(tmp_path: Path) -> None:
-    assert venv_executable(tmp_path, "obt") == tmp_path / "bin" / "obt"
+    assert venv_executable(tmp_path, "obt", windows=False) == tmp_path / "bin" / "obt"
+
+
+def test_venv_executable_is_an_exe_in_scripts_on_windows(tmp_path: Path) -> None:
+    assert venv_executable(tmp_path, "obt", windows=True) == tmp_path / "Scripts" / "obt.exe"
+
+
+def test_venv_executable_defaults_to_this_platform(tmp_path: Path) -> None:
+    expected = venv_executable(tmp_path, "python", windows=os.name == "nt")
+    assert venv_executable(tmp_path, "python") == expected
 
 
 def test_check_version_output() -> None:
@@ -181,12 +195,14 @@ def test_clean_env_drops_obt_settings_and_virtualenv(
 # ---------------------------------------------------------------- against a fake obt
 
 
+@needs_posix
 @pytest.mark.enable_socket
 @pytest.mark.allow_hosts(["127.0.0.1"])
 def test_serve_and_check_passes_on_a_working_server(fake_obt: Path) -> None:
     serve_and_check(fake_obt, "1.0.0", env_with("ok"))
 
 
+@needs_posix
 @pytest.mark.enable_socket
 @pytest.mark.allow_hosts(["127.0.0.1"])
 @pytest.mark.parametrize(
@@ -204,6 +220,7 @@ def test_serve_and_check_fails_on_a_broken_server(fake_obt: Path, mode: str, err
         serve_and_check(fake_obt, "1.0.0", env_with(mode))
 
 
+@needs_posix
 @pytest.mark.enable_socket
 @pytest.mark.allow_hosts(["127.0.0.1"])
 def test_a_server_that_ignores_ctrl_c_is_killed_and_fails(
@@ -215,6 +232,7 @@ def test_a_server_that_ignores_ctrl_c_is_killed_and_fails(
         serve_and_check(fake_obt, "1.0.0", env_with("ignore-sigint"))
 
 
+@needs_posix
 @pytest.mark.enable_socket
 @pytest.mark.allow_hosts(["127.0.0.1"])
 def test_smoke_test_runs_every_step(
@@ -239,6 +257,7 @@ def test_smoke_test_runs_every_step(
     assert not list(tmp_path.glob("obt-wheel-smoke-*"))  # cleaned up
 
 
+@needs_posix
 def test_smoke_test_fails_when_the_fake_engine_is_not_ok(
     fake_obt: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -249,6 +268,7 @@ def test_smoke_test_fails_when_the_fake_engine_is_not_ok(
         smoke_test(Path("pkg.whl"), expect_version=None, python=None, keep=False)
 
 
+@needs_posix
 def test_main_reports_a_failure(
     tmp_path: Path,
     fake_obt: Path,

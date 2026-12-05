@@ -272,7 +272,11 @@ class ClaudeSubscriptionEngine:
         if cli_path is None:
             raise EngineUnavailable("The `claude` command was not found on PATH. " + INSTALL_HINT)
         async with self._semaphore:
-            with tempfile.TemporaryDirectory(prefix="obt-claude-") as cwd:
+            # Best-effort removal: on Windows the `claude` process can still hold its working
+            # folder for a moment after the SDK closed it; that must not hide the result.
+            with tempfile.TemporaryDirectory(
+                prefix="obt-claude-", ignore_cleanup_errors=True
+            ) as cwd:
                 options = build_options(
                     system=system, model=model, effort=effort, cwd=cwd, cli_path=cli_path
                 )
