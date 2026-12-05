@@ -1,6 +1,6 @@
 # E13 — Web UI v2 (React + shadcn/ui)
 
-**Status:** In progress · **Depends on:** E06, E07, E11, E12 · **MVP:** no
+**Status:** Done · **Depends on:** E06, E07, E11, E12 · **MVP:** no
 
 ## Goal
 
@@ -214,10 +214,10 @@ As a developer, I want one typed client and a reliable event stream.
 
 ## Definition of Done
 
-- [ ] Global DoD ([docs/epics/README.md](README.md#definition-of-done)), with `pnpm -C web lint`, `check`, `test`, `build` and `test:e2e` green.
-- [ ] Every MVP UI feature listed in architecture §8 is present (checklist in the PR).
-- [ ] Screenshots of every screen in both themes.
-- [ ] New npm dependencies have permissive licences (listed in the PR).
+- [x] Global DoD ([docs/epics/README.md](README.md#definition-of-done)), with `pnpm -C web lint`, `check`, `test`, `build` and `test:e2e` green.
+- [x] Every MVP UI feature listed in architecture §8 is present (checklist in the PR).
+- [x] Screenshots of every screen in both themes: `OBT_E2E_SCREENSHOTS=<dir> pnpm -C web exec playwright test --project=main screenshots` captures them (Graphite and Paper); the README uses the Paper set in `docs/images/`.
+- [x] New npm dependencies have permissive licences (listed in the PR).
 
 ## Kick-off prompt
 
