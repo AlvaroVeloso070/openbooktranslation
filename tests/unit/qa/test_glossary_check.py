@@ -35,8 +35,11 @@ def test_missing_rendering_is_a_warning_per_term() -> None:
 
     assert [f.check for f in findings] == ["glossary", "glossary"]
     assert {f.severity for f in findings} == {"warning"}
-    assert findings[0].message == "glossary: 'Mr. Fox' should be translated as 'Senhor Raposo'"
-    assert "'Grimwood'" in findings[1].message
+    assert findings[0].message == (
+        "\u201cMr. Fox\u201d should be translated as \u201cSenhor Raposo\u201d."
+    )
+    assert findings[0].data == {"term": "Mr. Fox", "rendering": "Senhor Raposo"}
+    assert findings[1].data["term"] == "Grimwood"
 
 
 def test_matching_is_case_insensitive_and_ignores_placeholders() -> None:

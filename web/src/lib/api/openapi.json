@@ -1223,7 +1223,7 @@
           "blocks"
         ],
         "summary": "List Blocks",
-        "description": "The blocks of one document in reading order, optionally filtered by status, by QA\nfinding (``check``: one check, or ``any``) and by whether the LLM review revised them.",
+        "description": "The blocks of one document in reading order, optionally filtered by status, by QA\nfinding (``check``: one check, or ``any``; findings the user dismissed do not count\nunless ``include_dismissed``) and by whether the LLM review revised them.",
         "operationId": "list_blocks",
         "parameters": [
           {
@@ -1324,6 +1324,16 @@
               "minimum": 1,
               "default": 100,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "include_dismissed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Dismissed"
             }
           }
         ],
@@ -3309,7 +3319,7 @@
           "quality"
         ],
         "summary": "List Findings",
-        "description": "QA findings in reading order, optionally for one document, check or severity.",
+        "description": "QA findings in reading order, optionally for one document, check or severity.\nFindings the user dismissed are left out (items and summary) unless\n``include_dismissed``.",
         "operationId": "list_findings",
         "parameters": [
           {
@@ -3403,6 +3413,16 @@
               "default": 100,
               "title": "Limit"
             }
+          },
+          {
+            "name": "include_dismissed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Dismissed"
+            }
           }
         ],
         "responses": {
@@ -3412,6 +3432,200 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FindingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{slug}/blocks/{block_id}/dismissals/{check}": {
+      "put": {
+        "tags": [
+          "quality"
+        ],
+        "summary": "Dismiss Finding",
+        "description": "Mark the block's ``check`` finding as fine. It stays dismissed while the translation\nis unchanged (re-running QA keeps it); editing or retranslating the block makes it lapse.\nDismissed findings keep ``dismissed: true`` on the block and are left out of finding\ncounts and filters. 404 ``finding_not_found`` when the block has no such finding.",
+        "operationId": "dismiss_finding",
+        "parameters": [
+          {
+            "name": "block_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Block Id"
+            }
+          },
+          {
+            "name": "check",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "placeholders",
+                "length_ratio",
+                "untranslated",
+                "glossary",
+                "artifacts"
+              ],
+              "type": "string",
+              "title": "Check"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "quality"
+        ],
+        "summary": "Undismiss Finding",
+        "description": "Undo a dismissal (nothing happens when there is none).",
+        "operationId": "undismiss_finding",
+        "parameters": [
+          {
+            "name": "block_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Block Id"
+            }
+          },
+          {
+            "name": "check",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "placeholders",
+                "length_ratio",
+                "untranslated",
+                "glossary",
+                "artifacts"
+              ],
+              "type": "string",
+              "title": "Check"
+            }
+          },
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockOut"
                 }
               }
             }
@@ -4499,6 +4713,19 @@
             "type": "string",
             "title": "Message"
           },
+          "data": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Data",
+            "default": {}
+          },
+          "dismissed": {
+            "type": "boolean",
+            "title": "Dismissed",
+            "default": false
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -4872,6 +5099,7 @@
         ],
         "title": "JobStatus"
       },
+      "JsonValue": {},
       "LengthRatioConfig": {
         "properties": {
           "min": {

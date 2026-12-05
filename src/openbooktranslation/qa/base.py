@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal, get_args
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from openbooktranslation.model import InlineSpan
 from openbooktranslation.pipeline.config import AUTO_LANGUAGE, LengthRatioConfig
@@ -30,6 +30,11 @@ class Finding(BaseModel):
     check: CheckName
     severity: Severity
     message: str
+    """One or two sentences for a reader (not a log line)."""
+    data: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
+    """The facts behind the message, per check: ``glossary`` {term, rendering};
+    ``length_ratio`` {ratio, min, max}; ``placeholders`` {missing, extra};
+    ``untranslated`` {detected_language}; ``artifacts`` {match}."""
 
 
 @dataclass(frozen=True)
@@ -66,6 +71,13 @@ class QAContext:
 def plain_text(text: str) -> str:
     """``text`` without placeholders, with runs of whitespace collapsed and ends stripped."""
     return _SPACES.sub(" ", strip_placeholders(text)).strip()
+
+
+def join_words(words: Sequence[str]) -> str:
+    """``a``, ``a and b``, ``a, b and c``."""
+    if len(words) <= 1:
+        return "".join(words)
+    return f"{', '.join(words[:-1])} and {words[-1]}"
 
 
 def primary_subtag(tag: str) -> str:

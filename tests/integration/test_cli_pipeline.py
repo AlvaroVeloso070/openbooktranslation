@@ -492,7 +492,7 @@ def test_qa_command_lists_findings(data_dir: Path, epub: Path) -> None:
     everything = obt(data_dir, "qa", SLUG, "--limit", "100")
     assert "more (see the Review screen)" not in everything.stdout
     for block_id in broken:
-        assert f"{block_id} [error] artifacts: the translation contains JSON" in everything.stdout
+        assert f"{block_id} [error] artifacts: The translation contains JSON" in everything.stdout
 
 
 def test_export_bilingual_epub_from_the_cli(data_dir: Path, epub: Path) -> None:

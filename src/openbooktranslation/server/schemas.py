@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 
 from openbooktranslation.engines.base import EngineCapabilities, HealthStatus
 from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
@@ -267,6 +267,14 @@ class FindingOut(BaseModel):
     check: CheckName
     severity: Severity
     message: str
+    """One or two sentences for a reader."""
+    data: dict[str, JsonValue] = {}
+    """The facts behind the message, per check: ``glossary`` {term, rendering};
+    ``length_ratio`` {ratio, min, max}; ``placeholders`` {missing, extra} (lists of
+    placeholders); ``untranslated`` {detected_language} (``null``: the text is identical to
+    the original); ``artifacts`` {match}. Empty for findings stored before E12."""
+    dismissed: bool = False
+    """The user marked it as fine for the current translation (``PUT .../dismissals/{check}``)."""
     created_at: datetime
 
     @classmethod
@@ -314,8 +322,9 @@ class QAOut(BaseModel):
     checked: int
     """Translated blocks checked."""
     findings: int
+    """Findings, without the ones the user dismissed."""
     flagged: int
-    """Blocks with at least one finding."""
+    """Blocks with at least one (not dismissed) finding."""
     summary: FindingSummary
 
 

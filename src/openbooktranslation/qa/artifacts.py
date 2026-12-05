@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import re
 
-from openbooktranslation.qa.base import Finding, QAContext, QAInput, plain_text
+from openbooktranslation.qa.base import Finding, QAContext, QAInput, join_words, plain_text
+
+MAX_MATCH_CHARS = 80
+"""The matched text kept in the finding's data is cut to this length."""
 
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("JSON", re.compile(r'"(?:id|text|translations?)"\s*:|\{\s*"[A-Za-z_]+"\s*:')),
@@ -22,18 +25,20 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 def check_artifacts(item: QAInput, context: QAContext) -> list[Finding]:
     source = plain_text(item.source)
     translation = plain_text(item.translation)
-    found = [
-        label
-        for label, pattern in _PATTERNS
-        if pattern.search(translation) and not pattern.search(source)
-    ]
+    found: list[tuple[str, str]] = []
+    for label, pattern in _PATTERNS:
+        match = pattern.search(translation)
+        if match is not None and not pattern.search(source):
+            found.append((label, match.group(0)))
     if not found:
         return []
+    labels = join_words([label for label, _ in found])
     return [
         Finding(
             block_id=item.block_id,
             check="artifacts",
             severity="error",
-            message=f"the translation contains {', '.join(found)} that the original does not",
+            message=f"The translation contains {labels}, which the original does not have.",
+            data={"match": found[0][1][:MAX_MATCH_CHARS]},
         )
     ]

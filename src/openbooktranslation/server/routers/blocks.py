@@ -35,9 +35,11 @@ async def list_blocks(
     revised: bool | None = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 100,
+    include_dismissed: bool = False,
 ) -> BlockPage:
     """The blocks of one document in reading order, optionally filtered by status, by QA
-    finding (``check``: one check, or ``any``) and by whether the LLM review revised them."""
+    finding (``check``: one check, or ``any``; findings the user dismissed do not count
+    unless ``include_dismissed``) and by whether the LLM review revised them."""
     progress = await project.repo.progress()
     counts = next((doc.counts for doc in progress.documents if doc.idx == idx), None)
     if counts is None:
@@ -46,8 +48,18 @@ async def list_blocks(
     if check is None and revised is None:
         total = counts.total if status is None else counts.count(status)
     else:
-        total = await repo.count_blocks(idx, status, check=check, revised=revised)
-    blocks = await repo.blocks(idx, status, offset, limit, check=check, revised=revised)
+        total = await repo.count_blocks(
+            idx, status, check=check, revised=revised, include_dismissed=include_dismissed
+        )
+    blocks = await repo.blocks(
+        idx,
+        status,
+        offset,
+        limit,
+        check=check,
+        revised=revised,
+        include_dismissed=include_dismissed,
+    )
     items = await blocks_out(project, blocks)
     return BlockPage(items=items, total=total, offset=offset, limit=limit)
 

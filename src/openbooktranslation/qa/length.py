@@ -58,12 +58,14 @@ def check_length_ratio(item: QAInput, context: QAContext) -> list[Finding]:
     bounds = resolve_bounds(context.length_ratio, context.known_source, context.target_language)
     if bounds.min <= ratio <= bounds.max:
         return []
-    pair = f"{context.known_source or 'source'} → {context.target_language}"
-    expected = f"expected {bounds.min:g} to {bounds.max:g} for {pair}"
     adjective = "shorter" if ratio < bounds.min else "longer"
-    message = (
-        f"the translation is much {adjective} than the original (ratio {ratio:.2f}; {expected})"
-    )
+    message = f"The translation is much {adjective} than the original ({ratio:.0%})."
     return [
-        Finding(block_id=item.block_id, check="length_ratio", severity="warning", message=message)
+        Finding(
+            block_id=item.block_id,
+            check="length_ratio",
+            severity="warning",
+            message=message,
+            data={"ratio": round(ratio, 3), "min": bounds.min, "max": bounds.max},
+        )
     ]

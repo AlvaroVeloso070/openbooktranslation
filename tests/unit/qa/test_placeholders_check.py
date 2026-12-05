@@ -34,14 +34,27 @@ def test_missing_placeholder_is_an_error() -> None:
     assert finding.check == "placeholders"
     assert finding.severity == "error"
     assert finding.block_id == "0001-00000"
-    assert "missing placeholder ⟦1⟧" in finding.message
+    assert finding.message == (
+        "The translation lost 2 formatting marks of the original (italics, links, notes...)."
+    )
+    assert finding.data == {"missing": ["⟦1⟧", "⟦/1⟧"], "extra": []}
 
 
 def test_unknown_and_duplicated_placeholders_are_reported_together() -> None:
     [finding] = check_placeholders(item("⟦1⟧a⟦/1⟧ ⟦2/⟧⟦2/⟧ ⟦9/⟧"), CONTEXT)
 
-    assert "appears 2 times" in finding.message
-    assert "unknown placeholder ⟦9/⟧" in finding.message
+    assert finding.message == "The translation has 2 formatting marks that the original does not."
+    assert finding.data == {"missing": [], "extra": ["⟦2/⟧", "⟦9/⟧"]}
+
+
+def test_missing_and_extra_together() -> None:
+    [finding] = check_placeholders(item("⟦1⟧a⟦/1⟧ ⟦3/⟧"), CONTEXT)
+
+    assert finding.message == (
+        "The translation lost 1 formatting mark of the original (italics, links, notes...)."
+        " It has 1 formatting mark that the original does not."
+    )
+    assert finding.data == {"missing": ["⟦2/⟧"], "extra": ["⟦3/⟧"]}
 
 
 def test_bad_nesting_is_reported() -> None:
@@ -50,7 +63,14 @@ def test_bad_nesting_is_reported() -> None:
 
     [finding] = check_placeholders(bad, CONTEXT)
 
-    assert "does not close" in finding.message
+    assert finding.message == "The formatting marks of the translation are out of order."
+    assert finding.data == {"missing": [], "extra": []}
+
+
+def test_a_stray_bracket_is_reported() -> None:
+    [finding] = check_placeholders(item("Ele disse ⟦1⟧nunca⟦/1⟧⟦2/⟧ mais ⟦."), CONTEXT)
+
+    assert finding.message == "The translation has a stray ⟦ or ⟧ bracket."
 
 
 def test_block_without_spans_and_text_without_placeholders() -> None:
