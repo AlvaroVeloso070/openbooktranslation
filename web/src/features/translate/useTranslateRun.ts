@@ -15,6 +15,7 @@ import type { JobEvent, JobOut, ProjectOut } from '@/lib/api/types'
 import { createEta, estimate, pauseEta, rate, recordChunk, resumeEta, type EtaState } from '@/lib/eta'
 import { runControls } from '@/lib/run'
 import { useJobStream } from '@/lib/useJobStream'
+import { useLibrary } from '@/stores/library'
 import { activityFromEvent, pushActivity, type ActivityItem } from './activity'
 import { groupFailedBlocks, mergeFailures, overallProgress, remainingBlocks, remainingTokens, type FailedGroup } from './runView'
 
@@ -138,6 +139,11 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
   const pending = starting ? 'start' : state.pending
   const controls = runControls({ status: job?.status ?? null, running: state.running, remaining, pending })
   const overall = overallProgress(book, state.progress, job)
+  // The sidebar's "In progress" entry follows the same counts as the screen.
+  const { done, failed, total } = overall
+  useEffect(() => {
+    useLibrary.getState().setLive(slug, { done, failed, total })
+  }, [slug, done, failed, total])
 
   // Only the time left is used: the screen adds it to its own clock for the expected finish.
   const eta = estimate(rates.tokens, remainingTokens(book), 0)

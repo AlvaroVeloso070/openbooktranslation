@@ -29,7 +29,7 @@ export function BookRoute() {
       if (shown.current !== slug) return null
       setState({ slug, book, error: null })
       // Keep the library entry (sidebar, palette) in step with the details.
-      useLibrary.getState().upsertIfPresent(book)
+      useLibrary.getState().opened(book)
       return book
     } catch (error) {
       if (shown.current !== slug) return null

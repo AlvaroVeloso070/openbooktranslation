@@ -1,5 +1,6 @@
 /** The Library screen's search, filter and sort (pure, so they are tested without the UI). */
 import type { LibraryBook } from '@/lib/api/types'
+import type { LiveCounts } from '@/stores/library'
 import { bookStatus, percent, type BookStatus } from '@/lib/progress'
 
 export type LibraryFilter = 'all' | 'progress' | 'done' | 'new'
@@ -52,6 +53,16 @@ export function compareBooks(sort: LibrarySort): (a: LibraryBook, b: LibraryBook
 
 export function visibleBooks(books: readonly LibraryBook[], options: { query: string; filter: LibraryFilter; sort: LibrarySort }): LibraryBook[] {
   return books.filter((b) => matchesQuery(b, options.query) && matchesFilter(statusOf(b), options.filter)).sort(compareBooks(options.sort))
+}
+
+/**
+ * How much of a book is translated (0–100) for the sidebar: the stored counts, or a job's live
+ * counts (the Translate screen's) when they are further along for the same book.
+ */
+export function livePercent(book: LibraryBook, live: LiveCounts | undefined): number {
+  const stored = percent(book.progress)
+  if (!live || live.total <= 0 || live.total !== book.progress.total) return stored
+  return Math.max(stored, Math.min(100, (live.done / live.total) * 100))
 }
 
 /** Books whose latest job runs or is paused (for the sidebar's "In progress"). */

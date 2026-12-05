@@ -5,8 +5,7 @@ import { Link, useLocation, useMatch } from 'react-router'
 import { CoverArt } from '@/components/CoverArt'
 import { Ring } from '@/components/Motion'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { activeBooks } from '@/features/library/libraryView'
-import { percent } from '@/lib/progress'
+import { activeBooks, livePercent } from '@/features/library/libraryView'
 import { cn } from '@/lib/utils'
 import { useLibrary, useLibraryBook } from '@/stores/library'
 import { useServer } from '@/stores/server'
@@ -105,9 +104,13 @@ export function Sidebar() {
   const slug = useMatch('/books/:slug/*')?.params.slug
   const book = useLibraryBook(slug)
   const books = useLibrary((s) => s.books)
+  const live = useLibrary((s) => s.live)
+  const details = useLibrary((s) => (slug && s.details?.slug === slug ? s.details : null))
   const openSettings = useUi((s) => s.openSettings)
   const active = activeBooks(books)
-  const failed = book?.progress.failed ?? 0
+  // Paragraphs to look at in Review: failed ones and those with open findings.
+  const failed = (details ?? book)?.progress.failed ?? 0
+  const toReview = failed + (details?.findings.blocks ?? 0)
 
   return (
     <aside className="relative z-10 flex w-[15.5rem] shrink-0 flex-col border-r border-sidebar-border bg-sidebar backdrop-blur-xl backdrop-saturate-150">
@@ -164,7 +167,7 @@ export function Sidebar() {
                       to={to}
                       icon={SECTION_ICON[section.id]}
                       active={location.pathname === to}
-                      trailing={section.id === 'review' && failed ? failed : undefined}
+                      trailing={section.id === 'review' && toReview ? toReview : undefined}
                     >
                       {section.label}
                     </NavItem>
@@ -181,17 +184,16 @@ export function Sidebar() {
             <div className="space-y-px">
               {active.map((b) => {
                 const paused = b.latest_job?.status === 'paused'
+                const pct = livePercent(b, live[b.slug])
                 return (
                   <Link
                     key={b.slug}
                     to={bookPath(b.slug)}
                     className="flex h-7 items-center gap-2.5 rounded-md px-2 text-[0.9rem] text-foreground/75 outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Ring value={percent(b.progress)} size={15} />
+                    <Ring value={pct} size={15} />
                     <span className="min-w-0 flex-1 truncate">{b.title}</span>
-                    <span className={cn('text-xs tabular', paused ? 'text-warn' : 'text-faint')}>
-                      {paused ? 'Paused' : `${Math.floor(percent(b.progress))}%`}
-                    </span>
+                    <span className={cn('text-xs tabular', paused ? 'text-warn' : 'text-faint')}>{paused ? 'Paused' : `${Math.floor(pct)}%`}</span>
                   </Link>
                 )
               })}

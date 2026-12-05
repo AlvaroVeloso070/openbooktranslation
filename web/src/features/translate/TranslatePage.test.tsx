@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EngineOut, JobEvent, JobOut, ProjectOut } from '@/lib/api/types'
 import { AUTO_RESUME_KEY } from '@/lib/run'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
-import { config, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
+import { config, counts, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { MockEventSource } from '@/lib/testing/mockEventSource'
 import { useServer } from '@/stores/server'
 
@@ -136,6 +136,28 @@ describe('Translate screen', () => {
     const feed = screen.getByRole('list', { name: 'Activity' })
     expect(within(feed).getAllByText('One: 2 paragraphs')).toHaveLength(2)
     expect(within(feed).getByText('Two: 2 paragraphs')).toBeInTheDocument()
+  })
+
+  it('keeps the sidebar’s "In progress" entry on the same live counts as the screen', async () => {
+    api({ 'GET /api/projects': [summary({ progress: counts({ done: 1, pending: 9 }), latest_job: job() })] })
+    await open()
+    snapshot(job())
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    const entry = () => within(nav).getByRole('link', { name: /^Three Fables/ })
+    await waitFor(() => expect(entry()).toHaveTextContent('40%'))
+    emit(event('job.progress', { done: 7, failed: 0, pending: 3, total: 10 }))
+    expect(screen.getByTestId('run-count')).toHaveTextContent('7 of 10 paragraphs')
+    expect(entry()).toHaveTextContent('70%')
+  })
+
+  it('counts paragraphs with open findings in the sidebar’s Review badge', async () => {
+    api(
+      {},
+      project({ latest_job: job(), progress: counts({ done: 8, failed: 1, pending: 1 }), findings: { total: 3, blocks: 2, by_check: {}, by_severity: {} } }),
+    )
+    await open()
+    const group = screen.getByRole('group', { name: 'This book' })
+    expect(within(group).getByRole('link', { name: /Review/ })).toHaveTextContent('3')
   })
 
   it('shows the quality stages and the findings', async () => {

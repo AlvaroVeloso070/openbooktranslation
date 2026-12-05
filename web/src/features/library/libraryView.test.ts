@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { counts, job, summary } from '@/lib/testing/fixtures'
-import { activeBooks, chaptersLabel, matchesQuery, statusOf, visibleBooks } from './libraryView'
+import { activeBooks, chaptersLabel, livePercent, matchesQuery, statusOf, visibleBooks } from './libraryView'
 
 const fresh = summary({ slug: 'fresh', title: 'Zebra Tales', authors: ['Ann Lee'], updated_at: '2026-12-04T08:00:00Z' })
 const running = summary({
@@ -65,6 +65,14 @@ describe('library view', () => {
 
   it('lists running and paused books as active', () => {
     expect(slugs(activeBooks(books))).toEqual(['running', 'failed'])
+  })
+
+  it('shows a running job’s live counts when they are further along than the stored ones', () => {
+    expect(livePercent(running, undefined)).toBe(30)
+    expect(livePercent(running, { done: 6, failed: 0, total: 10 })).toBe(60)
+    // An older answer, or counts of another size (a job over part of the book), change nothing.
+    expect(livePercent(running, { done: 2, failed: 0, total: 10 })).toBe(30)
+    expect(livePercent(running, { done: 6, failed: 0, total: 12 })).toBe(30)
   })
 
   it('labels chapters, and says nothing for a book without any', () => {
