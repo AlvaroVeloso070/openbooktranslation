@@ -48,7 +48,7 @@ def test_docx_translates_to_docx_and_exports_as_epub(data_dir: Path, tmp_path: P
     assert result.exit_code == 0, result.output
     project = data_dir / "projects" / "the-garden-notebook"
     assert (project / "source.docx").read_bytes() == source.read_bytes()
-    output = project / "output" / "the-garden-notebook.pt-BR.docx"
+    output = project / "output" / "The Garden Notebook - A. Gardener.docx"
     translated = read_docx(output)
     assert translated.language == "pt-BR"
     assert all(text.startswith("[pt-BR] ") for text in all_sources(translated) if text.strip())
@@ -100,7 +100,7 @@ def test_pdf_is_converted_translated_and_exported_as_epub(
     project = data_dir / "projects" / "the-lighthouse-keeper"
     assert (project / "source.epub").is_file()
     assert not (project / "source.pdf").exists()
-    output = project / "output" / "the-lighthouse-keeper.pt-BR.epub"
+    output = project / "output" / "The Lighthouse Keeper - Ann Keeper, Bo Lamp.epub"
     book = read_epub(output)
     assert book.language == "pt-BR"
     assert chapters(book) == ["[pt-BR] Chapter One", "[pt-BR] Chapter Two"]
@@ -130,7 +130,7 @@ def test_real_docling_pdf_to_translated_epub(data_dir: Path, tmp_path: Path) -> 
     result = obt(data_dir, "translate", str(source), "--to", "fr", "--engine", "fake")
 
     assert result.exit_code == 0, result.output
-    output = next((data_dir / "projects").glob("*/output/*.fr.epub"))
+    output = next((data_dir / "projects").glob("*/output/*.epub"))
     book = read_book(output)
     assert chapters(book) == ["[fr] Chapter One", "[fr] Chapter Two"]
     text = " ".join(all_sources(book))

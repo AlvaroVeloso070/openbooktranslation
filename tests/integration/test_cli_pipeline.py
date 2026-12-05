@@ -30,6 +30,8 @@ from tests.helpers.engines import HookEngine, JsonEngine
 
 runner = CliRunner()
 SLUG = "three-fables-of-aesop"
+NAME = "Three Fables of Aesop - Aesop"
+"""The name of its exports (the original title and author: no translated title yet)."""
 
 
 @pytest.fixture
@@ -62,7 +64,7 @@ def test_translate_happy_path_produces_the_output_file(data_dir: Path, epub: Pat
     result = obt(data_dir, "translate", str(epub), "--to", "pt-BR", "--engine", "fake")
 
     assert result.exit_code == 0, result.output
-    output = project_dir(data_dir) / "output" / f"{SLUG}.pt-BR.epub"
+    output = project_dir(data_dir) / "output" / f"{NAME}.epub"
     assert f"Wrote {output}" in result.stdout
     assert "25/25 blocks translated" in result.stdout
     assert f"Created project {SLUG}" in result.stderr
@@ -165,7 +167,7 @@ def test_rate_limit_exits_75_and_resume_continues(
     assert paused.exit_code == EX_TEMPFAIL == 75
     assert "Paused: usage or rate limit reached. Resume after " in paused.stdout
     assert f"obt translate --resume {SLUG}" in paused.stdout
-    assert not (project_dir(data_dir) / "output" / f"{SLUG}.pt-BR.epub").exists()
+    assert not (project_dir(data_dir) / "output" / f"{NAME}.epub").exists()
     done_before = {b.id for b in first.log[0].blocks}
 
     second = HookEngine()
@@ -281,7 +283,7 @@ def test_translate_errors_exit_1(data_dir: Path, epub: Path, tmp_path: Path) -> 
 def test_translate_markdown_to_markdown(data_dir: Path) -> None:
     result = obt(data_dir, "translate", str(TEXTS / "book.md"), "--to", "fr", "--engine", "fake")
     assert result.exit_code == 0, result.output
-    written = next((data_dir / "projects").glob("*/output/*.fr.md"))
+    written = data_dir / "projects" / "the-garden-book" / "output" / "The Garden Book.md"
     assert "\\[fr\\] " in written.read_text(encoding="utf-8")  # Markdown-escaped brackets
 
 
@@ -348,7 +350,7 @@ def test_export_command(data_dir: Path, epub: Path, tmp_path: Path) -> None:
 
     default = obt(data_dir, "export", SLUG)
     assert default.exit_code == 0
-    assert f"{SLUG}.pt-BR.epub" in default.stdout
+    assert f"{NAME}.epub" in default.stdout
 
     wrong = obt(data_dir, "export", SLUG, "--format", "txt")
     assert wrong.exit_code == 1
@@ -502,8 +504,8 @@ def test_export_bilingual_epub_from_the_cli(data_dir: Path, epub: Path) -> None:
     result = obt(data_dir, "export", SLUG, "--format", "bilingual-epub")
 
     assert result.exit_code == 0, result.output
-    assert f"{SLUG}.pt-BR.bilingual.epub" in result.stdout
-    assert (project_dir(data_dir) / "output" / f"{SLUG}.pt-BR.bilingual.epub").is_file()
+    assert f"{NAME}.bilingual.epub" in result.stdout
+    assert (project_dir(data_dir) / "output" / f"{NAME}.bilingual.epub").is_file()
 
 
 # ---------------------------------------------------------------- e-reader optimization (E11)

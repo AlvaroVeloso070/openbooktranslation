@@ -15,6 +15,7 @@ from PIL import Image
 from openbooktranslation.formats.epub.ereader import EreaderOptions, EreaderReport
 from openbooktranslation.pipeline.config import PipelineConfig, SegmentationConfig, save_config
 from openbooktranslation.pipeline.stages import rebuild
+from openbooktranslation.pipeline.stages.metadata import export_metadata
 from openbooktranslation.pipeline.stages.rebuild import (
     CoverError,
     ExportError,
@@ -44,8 +45,9 @@ async def test_export_markdown_with_a_report(md_project: Project) -> None:
     report = await export(md_project)
 
     assert report.format == "md"
-    assert report.path == md_project.paths.output_dir / "one.pt-BR.md"
-    assert report.path == output_path(md_project, "pt-BR", "md")
+    assert report.path == md_project.paths.output_dir / "One.md"  # no authors
+    original = await export_metadata(md_project, "pt-BR")
+    assert report.path == output_path(md_project, "md", original)
     assert (report.total, report.translated, report.untranslated) == (7, 2, 5)
     assert (report.failed, report.edited, report.invalid) == (1, 1, [])
     text = report.path.read_text(encoding="utf-8")
@@ -120,9 +122,10 @@ async def test_epub_project_exports_a_bilingual_epub(epub_project: Project) -> N
     report = await export(epub_project, "bilingual-epub")
 
     assert report.format == "bilingual-epub"
-    expected = epub_project.paths.output_dir / f"{epub_project.slug}.pt-BR.bilingual.epub"
+    expected = epub_project.paths.output_dir / "Three Fables of Aesop - Aesop.bilingual.epub"
     assert report.path == expected
-    assert report.path == output_path(epub_project, "pt-BR", "bilingual-epub")
+    original = await export_metadata(epub_project, "pt-BR")
+    assert report.path == output_path(epub_project, "bilingual-epub", original)
     assert report.translated == len(blocks)
     with zipfile.ZipFile(report.path) as archive:
         chapter = archive.read("OEBPS/fable1.xhtml").decode()

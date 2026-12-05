@@ -45,12 +45,12 @@ async def test_a_docx_upload_translates_and_exports_as_docx_or_epub(
     epub = (await api.client.post(f"/api/projects/{slug}/exports", json={"format": "epub"})).json()
 
     assert docx["format"] == "docx"
-    assert docx["name"] == f"{slug}.pt-BR.docx"
+    assert docx["name"] == "The Garden Notebook - A. Gardener.docx"
     download = await api.client.get(docx["url"], params={"download": 1})
     assert download.headers["content-type"] == DOCX_TYPE
     with zipfile.ZipFile(BytesIO(download.content)) as archive:
         assert "[xx] " in archive.read("word/document.xml").decode()
-    assert epub["name"] == f"{slug}.pt-BR.epub"
+    assert epub["name"] == "The Garden Notebook - A. Gardener.epub"
     wrong = await api.client.post(f"/api/projects/{slug}/exports", json={"format": "md"})
     assert wrong.status_code == 400
 

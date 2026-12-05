@@ -4,7 +4,6 @@ used by EPUB exports (E11) and shown in the library (E12)."""
 from __future__ import annotations
 
 import asyncio
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -19,11 +18,11 @@ from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorRe
 from openbooktranslation.server.schemas import CoverOut, ExportFileOut, ExportIn, ExportOut
 from openbooktranslation.server.state import ProjectDep
 from openbooktranslation.storage.bookinfo import CoverImage, project_cover
+from openbooktranslation.storage.filenames import is_safe_export_name
 from openbooktranslation.storage.project import Project
 
 router = APIRouter(tags=["exports"], responses=ERROR_RESPONSES)
 
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 _MEDIA_TYPES = {
     ".epub": "application/epub+zip",
     ".md": "text/markdown; charset=utf-8",
@@ -48,7 +47,7 @@ def _list_exports(slug: str, folder: Path) -> list[ExportFileOut]:
     files = [
         path
         for path in folder.iterdir()
-        if path.is_file() and _NAME.fullmatch(path.name) and path.suffix in _MEDIA_TYPES
+        if path.is_file() and is_safe_export_name(path.name) and path.suffix in _MEDIA_TYPES
     ]
     outs = [_file_out(slug, path) for path in files]
     return sorted(outs, key=lambda out: out.modified_at, reverse=True)
@@ -86,7 +85,7 @@ async def list_exports(project: ProjectDep) -> list[ExportFileOut]:
 
 
 def _export_path(folder: Path, name: str) -> Path | None:
-    if not _NAME.fullmatch(name) or Path(name).suffix not in _MEDIA_TYPES:
+    if not is_safe_export_name(name) or Path(name).suffix not in _MEDIA_TYPES:
         return None
     root = folder.resolve()
     path = (root / name).resolve()
