@@ -68,6 +68,8 @@ describe('Book settings', () => {
     expect(within(sheet).getByLabelText('Characters per page')).toHaveValue(1850)
     // Bilingual headings only for books that can be written as bilingual EPUB.
     expect(within(sheet).getByLabelText('Bilingual EPUB headings')).toBeInTheDocument()
+    // The PDF page size only for books that can be written as PDF.
+    expect(within(sheet).queryByLabelText('PDF page size')).not.toBeInTheDocument()
     expect(within(sheet).getByText(/Custom settings\./)).toBeInTheDocument()
 
     const glossary = within(sheet).getByRole('table', { name: 'Glossary' })
@@ -185,6 +187,28 @@ describe('Book settings', () => {
     fireEvent.change(within(sheet).getByLabelText('Style notes'), { target: { value: 'Formal.' } })
     expect(within(sheet).getByRole('button', { name: 'Run analysis now' })).toBeDisabled()
     expect(within(sheet).getByText(/Save your changes first\./)).toBeInTheDocument()
+  })
+
+  it('sets the PDF page size for books that can be written as PDF', async () => {
+    const server = api({
+      [`GET ${BASE}`]: project({ output_formats: ['epub', 'bilingual-epub', 'pdf'] }),
+      [`PUT ${BASE}/pipeline`]: async (r: Request) => (await r.json()) as unknown,
+      [`PUT ${BASE}/glossary`]: async (r: Request) => (await r.json()) as unknown,
+    })
+    const { sheet, user } = await openSheet()
+    await user.click(within(sheet).getByRole('combobox', { name: 'Output format' }))
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['EPUB', 'Bilingual EPUB', 'PDF'])
+    await user.click(screen.getByRole('option', { name: 'PDF' }))
+    const size = within(sheet).getByRole('combobox', { name: 'PDF page size' })
+    expect(size).toHaveTextContent('A5')
+    await user.click(size)
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['A5', 'A4', 'US Letter', '6 × 9 in'])
+    await user.click(screen.getByRole('option', { name: '6 × 9 in' }))
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(1))
+    const pipeline = (await server.calls(`PUT ${BASE}/pipeline`)[0].json()) as PipelineConfig
+    expect(pipeline.output.format).toBe('pdf')
+    expect(pipeline.output.pdf).toEqual({ page_size: '6x9in', toc: true })
   })
 
   it('turns the e-reader settings off for books that are not EPUB', async () => {
