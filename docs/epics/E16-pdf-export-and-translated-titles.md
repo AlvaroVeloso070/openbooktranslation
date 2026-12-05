@@ -133,7 +133,7 @@ As a contributor, I want the decisions and the new behaviour written down.
 - [x] `typst`'s reviewed license (`tests/test_licenses.py`); the wheel smoke test exports a PDF (`tests/packaging/test_wheel_smoke.py`).
 - [x] Web: the title card (`TitleSection.test.tsx`), encoded names in links (`ExportPage.test.tsx`), the title step in the activity feed, the client's metadata calls, the PDF format label and validity (Vitest).
 - [x] E2E: the exports carry the translated title, and an edit renames the next one (`export.spec.ts`); `translate.spec.ts` and `quality.spec.ts` expect the new names.
-- [ ] Web: the PDF options on the Export screen (page size, no "Reading on", open inline) (Vitest), and a `pdf.spec.ts` end to end.
+- [x] Web: the PDF options on the Export screen (page size, contents, cover, no "Reading on", open in a new tab), the PDF page size in the book settings, PDFs never opened by the reader, Preview builds a format it can show (`ExportPage.test.tsx`, `BookSettingsSheet.test.tsx`, `files.test.ts`, `PreviewPage.test.tsx`); `pdf.spec.ts` end to end (page size saved, exact name, inline `application/pdf`, new-tab link, download).
 
 ## Deliverables
 
@@ -158,7 +158,8 @@ As a contributor, I want the decisions and the new behaviour written down.
 
 ## Notes / follow-ups
 
-- **Status (2026-12-05):** E16-1 to E16-8 and E16-10 are done. E16-9 has the PDF format option on the Export screen; its page size choice, the hidden "Reading on" section, opening the PDF inline and `pdf.spec.ts` are still being finished. The epic stays *In progress* until they are, and until the manual checks of the Definition of Done are done (the global DoD asks for demonstrated acceptance criteria).
+- **Status (2026-12-05):** every story (E16-1 to E16-10) is implemented with its tests. The epic stays *In progress* until the manual checks of the Definition of Done are done (the global DoD asks for demonstrated acceptance criteria).
+- **Preview builds a readable format:** with PDF (or Word) as a book's default output, Preview's "Build an export" asks for an EPUB (or the book's own text format) instead, so the reader can show what it built.
 - **The book's own SVG cover** (E16-8, after review): the PDF uses it (the EPUB keeps it, with E11's warning). SVG images lose their `href`s to other files before Typst sees them: Typst reads in-root links (the other assets) and fails the whole PDF on a link it cannot follow (outside the root, absolute, a URL). Links into the SVG and embedded bitmaps are kept; SVGs with external entities or over 10 MB are left out with a warning. A user-chosen cover is never SVG (uploads accept JPEG, PNG, WebP and GIF).
 - **Same name in two languages:** a title identical in two target languages gives both exports the same name, and the second overwrites the first. Add a language suffix when the name is taken by another language's export.
 - **Fonts for other scripts:** the embedded fonts cover Latin, Greek, Cyrillic, Armenian and Georgian. Arabic, Hebrew, Devanagari, CJK, Korean and Thai need system fonts. Add a `font_paths` setting, or bundle a Noto subset as an optional extra.
