@@ -36,6 +36,7 @@ ALLOWED = (
     "Apache Software License",
     "Apache License 2.0",
     "PSF-2.0",
+    "PSF",  # pywin32 (claude-agent-sdk -> mcp, Windows only) spells the PSF license this way
     "Python Software Foundation License",
     "MPL-2.0",
     "Mozilla Public License 2.0 (MPL 2.0)",
