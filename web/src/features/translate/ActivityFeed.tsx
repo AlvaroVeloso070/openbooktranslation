@@ -46,7 +46,7 @@ export function QualitySummary({ book, stages, revised }: { book: ProjectOut; st
           <p className="text-foreground/80">
             {findings.total === 1 ? '1 finding' : `${findings.total.toLocaleString('en')} findings`} to look at
             {checks.length > 0 && `: ${checks.map(([check, n]) => `${CHECK_LABELS[check] ?? check} ${n}`).join(', ')}`}.{' '}
-            <Link to={bookPath(book.slug, 'review')} className="text-primary underline-offset-4 hover:underline">
+            <Link to={bookPath(book.slug, 'review')} className="text-primary underline underline-offset-4">
               Review them
             </Link>
           </p>

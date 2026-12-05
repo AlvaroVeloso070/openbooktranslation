@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { JobEvent } from '@/lib/api/types'
-import { FEED_LIMIT, activityFromEvent, describeActivity, pushActivity, type ActivityItem } from './activity'
+import { job } from '@/lib/testing/fixtures'
+import { FEED_LIMIT, activityFromEndedJob, activityFromEvent, describeActivity, pushActivity, type ActivityItem } from './activity'
 
 const event = (type: JobEvent['type'], data: Record<string, unknown> = {}): JobEvent => ({
   seq: 1,
@@ -18,6 +19,18 @@ const text = (e: JobEvent) => {
 }
 
 describe('activity feed', () => {
+  it('ends the run for a job that ended before its stream connected', () => {
+    const at = Date.parse('2026-12-04T10:00:05Z')
+    expect(activityFromEndedJob(job({ status: 'completed', finished_at: '2026-12-04T10:00:05Z' }))).toEqual({ at, kind: 'completed' })
+    expect(activityFromEndedJob(job({ status: 'cancelled', finished_at: '2026-12-04T10:00:05Z' }))).toEqual({ at, kind: 'cancelled' })
+    expect(activityFromEndedJob(job({ status: 'failed', reason: 'disk full', finished_at: '2026-12-04T10:00:05Z' }))).toEqual({
+      at,
+      kind: 'job_failed',
+      error: 'disk full',
+    })
+    expect(activityFromEndedJob(job({ status: 'interrupted' }))).toBeNull()
+  })
+
   it('describes chunks by chapter and paragraph count', () => {
     expect(text(event('chunk.completed', { block_ids: ['0001-00001', '0001-00002'], tokens: 40 }))).toEqual({ text: 'Two: 2 paragraphs' })
     expect(text(event('chunk.failed', { block_ids: ['0000-00003'], error: 'The reply was not valid JSON', kind: 'InvalidOutput' }))).toEqual({

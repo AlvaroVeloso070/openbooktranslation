@@ -114,6 +114,34 @@ describe('Translate screen', () => {
     expect(await started.calls(`POST ${BASE}/jobs`)[0].json()).toEqual({ scope: null })
   })
 
+  it('catches up with a run that ended before its stream connected', async () => {
+    api({}, project())
+    await open()
+    api({ [`POST ${BASE}/jobs`]: job({ id: 7 }) }, project())
+    fireEvent.click(screen.getByRole('button', { name: 'Continue translation' }))
+    await waitFor(() => expect(MockEventSource.instances).toHaveLength(1))
+
+    // The whole run happened before the stream opened: its snapshot is all there is.
+    const done = { pending: 0, in_progress: 0, done: 10, failed: 0, edited: 0, total: 10 }
+    const finished = job({ id: 7, status: 'completed', finished_at: '2026-12-04T10:00:05Z' })
+    const server = api(
+      {},
+      project({
+        latest_job: finished,
+        progress: done,
+        documents: project().documents.map((d) => ({ ...d, progress: { ...d.progress, pending: 0, done: d.progress.total } })),
+      }),
+    )
+    snapshot(finished, { done: 10, failed: 0, pending: 0, total: 10 })
+
+    // The project is fetched again, so the chapters and the banner show the finished book.
+    await waitFor(() => expect(screen.getByTestId('run-status')).toHaveTextContent('Translated'))
+    expect(server.calls(`GET ${BASE}`).length).toBeGreaterThan(0)
+    expect(screen.getByRole('region', { name: 'Translated' })).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'One' })).toHaveAttribute('aria-valuenow', '100')
+    expect(within(screen.getByRole('list', { name: 'Activity' })).getByText('Translation finished')).toBeInTheDocument()
+  })
+
   it('follows the job on its event stream: progress, time left, speed and activity', async () => {
     api()
     await open()
