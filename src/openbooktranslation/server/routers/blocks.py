@@ -104,11 +104,19 @@ async def retranslate_block(
 ) -> RetranslateOut:
     """Translate one block again, now, and return the result (one-chunk job, with a timeout).
 
-    409 while a job runs, and for an ``edited`` block unless ``force`` is true.
+    409 while a job runs, and for an ``edited`` block unless ``force`` is true. ``note``
+    tells the engine what was wrong (it is not stored); ``model`` picks another model of the
+    project's engine for this retranslation only.
     """
     request = body or RetranslateIn()
+    note = request.note.strip() if request.note else ""
     outcome = await state.manager.retranslate(
-        project, [block_id], force=request.force, timeout=state.options.retranslate_timeout
+        project,
+        [block_id],
+        force=request.force,
+        timeout=state.options.retranslate_timeout,
+        notes={block_id: note} if note else None,
+        model=request.model,
     )
     if outcome.failed:
         message = outcome.error or "the engine could not translate the block"

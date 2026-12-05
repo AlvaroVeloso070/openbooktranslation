@@ -8,7 +8,7 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 
-from openbooktranslation.engines.base import EngineCapabilities, HealthStatus
+from openbooktranslation.engines.base import MAX_NOTE_CHARS, EngineCapabilities, HealthStatus
 from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
 from openbooktranslation.pipeline.config import OutputFormat
 from openbooktranslation.pipeline.events import EventType
@@ -393,6 +393,12 @@ class BlockEditIn(_In):
 class RetranslateIn(_In):
     force: bool = False
     """Replace a manual edit. Without it, retranslating an ``edited`` block is a 409."""
+    note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS)
+    """What was wrong, for the engine: sent with this block only, as reviewer guidance after
+    the glossary and the context. Never stored."""
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    """Another model of the project's engine, for this retranslation only (``pipeline.yaml``
+    is unchanged)."""
 
 
 class RetranslateOut(BaseModel):

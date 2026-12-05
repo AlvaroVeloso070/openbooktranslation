@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from openbooktranslation.engines.base import TranslationRequest
+from openbooktranslation.engines.base import TranslationRequest, render_user_message
 from openbooktranslation.engines.errors import AuthRequired, EngineUnavailable, RateLimited
 from openbooktranslation.storage.project import Project
 
@@ -131,6 +131,51 @@ async def test_retranslate_returns_the_new_translation(api: Api, tmp_path: Path)
     # Exactly one request, with only that block; the neighbours are untouched.
     assert [req.block_ids for req in api.engine.log[calls_before:]] == [[BOLD]]
     assert (await project.repo.get_translation(PLAIN)).text == "[xx] Beta paragraph."
+
+
+NOTE = "Too literal: 'word' is slang here, use 'termo'."
+
+
+async def test_retranslate_with_a_note_and_another_model(api: Api, tmp_path: Path) -> None:
+    project = await api.import_md(tmp_path)
+    await translate_all(api, project)
+    calls_before = len(api.engine.log)
+    pipeline_before = project.paths.pipeline.read_bytes()
+
+    response = await api.client.post(
+        f"{block_url(project, BOLD)}/retranslate",
+        json={"note": f"  {NOTE}  ", "model": "claude-haiku-5-5"},
+    )
+
+    assert response.status_code == 200, response.text
+    [request] = api.engine.log[calls_before:]
+    assert [(block.id, block.note) for block in request.blocks] == [(BOLD, NOTE)]
+    assert request.model == "claude-haiku-5-5"
+    assert f"Reviewer guidance for block {BOLD}" in render_user_message(request)
+    assert response.json()["job"]["model"] == "claude-haiku-5-5"
+    # The note is never stored, and the project keeps its model.
+    assert project.paths.pipeline.read_bytes() == pipeline_before
+    assert project.load_pipeline().engine.model == "claude-opus-5-5"
+    for path in project.paths.root.rglob("*"):
+        if path.is_file():
+            assert NOTE.encode() not in path.read_bytes(), path
+    jobs = (await api.client.get(f"/api/projects/{project.slug}/jobs")).text
+    assert NOTE not in jobs
+    # Without a note, nothing is sent.
+    await api.client.post(f"{block_url(project, PLAIN)}/retranslate", json={"note": "  "})
+    assert [block.note for block in api.engine.log[-1].blocks] == [None]
+
+
+async def test_retranslate_note_and_model_are_validated(api: Api, tmp_path: Path) -> None:
+    project = await api.import_md(tmp_path)
+    url = f"{block_url(project, BOLD)}/retranslate"
+
+    too_long = await api.client.post(url, json={"note": "n" * 2001})
+    empty_model = await api.client.post(url, json={"model": ""})
+
+    assert too_long.status_code == empty_model.status_code == 422
+    assert too_long.json()["error"]["fields"][0]["path"] == "note"
+    assert empty_model.json()["error"]["fields"][0]["path"] == "model"
 
 
 async def test_retranslate_of_a_pending_block_works_too(api: Api, tmp_path: Path) -> None:

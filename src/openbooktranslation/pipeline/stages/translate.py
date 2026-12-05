@@ -17,7 +17,7 @@ For each chunk:
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -70,6 +70,7 @@ class TranslateStage:
         glossary: Sequence[GlossaryEntry],
         job_id: int,
         emit: Emit,
+        notes: Mapping[str, str] | None = None,
     ) -> None:
         self.repo = repo
         self.engine = engine
@@ -77,6 +78,8 @@ class TranslateStage:
         self.glossary = list(glossary)
         self.job_id = job_id
         self._emit = emit
+        self.notes = dict(notes or {})
+        """Reviewer notes per block id (a single-block retranslation); never stored."""
 
     # ------------------------------------------------------------ public
 
@@ -168,7 +171,10 @@ class TranslateStage:
         request = TranslationRequest(
             system=system,
             context=context,
-            blocks=[BlockIn(id=block.id, text=block.source) for block in blocks],
+            blocks=[
+                BlockIn(id=block.id, text=block.source, note=self.notes.get(block.id))
+                for block in blocks
+            ],
             model=self.config.engine.model,
             effort=self.config.engine.effort,
         )

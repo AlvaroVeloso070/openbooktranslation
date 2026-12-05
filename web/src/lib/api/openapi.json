@@ -1569,7 +1569,7 @@
           "blocks"
         ],
         "summary": "Retranslate Block",
-        "description": "Translate one block again, now, and return the result (one-chunk job, with a timeout).\n\n409 while a job runs, and for an ``edited`` block unless ``force`` is true.",
+        "description": "Translate one block again, now, and return the result (one-chunk job, with a timeout).\n\n409 while a job runs, and for an ``edited`` block unless ``force`` is true. ``note``\ntells the engine what was wrong (it is not stored); ``model`` picks another model of the\nproject's engine for this retranslation only.",
         "operationId": "retranslate_block",
         "parameters": [
           {
@@ -5750,6 +5750,31 @@
             "type": "boolean",
             "title": "Force",
             "default": false
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           }
         },
         "additionalProperties": false,
