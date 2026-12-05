@@ -65,6 +65,7 @@ export function activityFromEvent(event: JobEvent): Omit<ActivityItem, 'id'> | n
     case 'stage.completed':
     case 'stage.failed': {
       const stage = str(data.stage)
+      if (stage === 'metadata') return metadataActivity(event.type, data, at)
       if (stage !== 'analyze' && stage !== 'review') return null
       const status = event.type === 'stage.started' ? 'running' : event.type === 'stage.completed' ? 'completed' : 'failed'
       return { at, kind: 'stage', text: stageText(stage, status, data), tone: status === 'failed' ? 'warn' : 'muted' }
@@ -72,6 +73,21 @@ export function activityFromEvent(event: JobEvent): Omit<ActivityItem, 'id'> | n
     default:
       return null
   }
+}
+
+/**
+ * The line for the title stage (E16): a job asks the engine for the book's title and authors in
+ * the target language before translating, when none are stored. A failure never stops the job.
+ */
+function metadataActivity(type: JobEvent['type'], data: Record<string, unknown>, at: number): Omit<ActivityItem, 'id'> | null {
+  if (type === 'stage.started') return { at, kind: 'stage', text: 'Translating the title…', tone: 'muted' }
+  if (type === 'stage.failed') {
+    const error = str(data.error)
+    return { at, kind: 'stage', text: error ? `Could not translate the title: ${error}` : 'Could not translate the title.', tone: 'warn' }
+  }
+  // `saved: false`: the engine suggested nothing (or a title was stored meanwhile).
+  const title = str(data.title)
+  return data.saved === true && title ? { at, kind: 'stage', text: `Title translated: “${title}”`, tone: 'muted' } : null
 }
 
 /**
