@@ -1,6 +1,6 @@
 # E14: One-line installer, desktop launcher and opt-in self-update
 
-**Status:** Not started · **Depends on:** E10 (published to PyPI, Windows in CI; see *Prerequisites*), E15-1 (tool lookup outside `PATH`) · **MVP:** no
+**Status:** In progress (implemented; waiting for the installer end-to-end workflow on macOS and Windows and for the clean-machine demonstration) · **Depends on:** E10 (published to PyPI, Windows in CI; see *Prerequisites*), E15-1 (tool lookup outside `PATH`) · **MVP:** no
 
 ## Goal
 
@@ -87,18 +87,18 @@ As a user who agreed to automatic updates, I want the app to update itself, so t
 - `docs/architecture.md` (no-telemetry bullet, `obt launch`, the new routes) and the user guide describe the behaviour.
 
 ## Required tests
-- [ ] `desktop.py`: the `.desktop` file, `Info.plist`, launcher script and PowerShell shortcut command for each OS (OS faked), including paths with spaces and non-ASCII user names; install and remove are idempotent (tmp home).
-- [ ] Single instance: a live instance file leads to "open browser and exit"; a dead pid or an unanswered health check leads to a fresh start; the file is removed on shutdown.
-- [ ] `POST /api/system/quit` stops the server (integration test with a real uvicorn on a free port).
-- [ ] `updates.check_latest` with `httpx.MockTransport`: newer, equal, older, pre-release handling, malformed JSON, timeout → `None`; the request carries no query string, no cookies and the generic `User-Agent`.
-- [ ] `detect_install_method` for each method (faked `install.json`, `sys.prefix`, metadata).
-- [ ] The update helper, driven with a fake `uv` script that records its arguments: success relaunches with `--after-update`; failure relaunches the old version and writes `update.log`; it waits for the parent pid.
-- [ ] **No silent network:** with `updates.auto` `null` or `false`, `obt launch` plus a tour of the API makes no request to `pypi.org` (network guard fixture); `GET /api/system/update` without `?check=1` makes none either.
-- [ ] The 24-hour throttle and the 2 s timeout fallback.
-- [ ] `POST /api/system/update/apply` → 409 while a job runs; 400 for non-`uv-tool` installs.
-- [ ] Installer scripts: `shellcheck` and `PSScriptAnalyzer` clean (CI step); `tests/packaging/` checks the release workflow attaches them.
-- [ ] Vitest: the About panel's toggle, check, update-ready and command-only states.
-- [ ] **Installer end-to-end** (new `.github/workflows/installer-e2e.yml`, on `workflow_dispatch` and called by `release.yml`), on ubuntu, macos and windows: run the script with `OBT_INSTALL_SPEC=<built wheel>`, check the shortcut files exist, run `obt launch --no-browser` and request `/api/health`, then simulate an update (install wheel N, offer N+1 through `--find-links`, apply, check `obt --version`), then `obt uninstall --yes` keeps the data folder.
+- [x] `desktop.py`: the `.desktop` file, `Info.plist`, launcher script and PowerShell shortcut command for each OS (OS faked), including paths with spaces and non-ASCII user names; install and remove are idempotent (tmp home).
+- [x] Single instance: a live instance file leads to "open browser and exit"; a dead pid or an unanswered health check leads to a fresh start; the file is removed on shutdown.
+- [x] `POST /api/system/quit` stops the server (integration test with a real uvicorn on a free port).
+- [x] `updates.check_latest` with `httpx.MockTransport`: newer, equal, older, pre-release handling, malformed JSON, timeout → `None`; the request carries no query string, no cookies and the generic `User-Agent`.
+- [x] `detect_install_method` for each method (faked `install.json`, `sys.prefix`, metadata).
+- [x] The update helper, driven with a fake `uv` script that records its arguments: success relaunches with `--after-update`; failure relaunches the old version and writes `update.log`; it waits for the parent pid.
+- [x] **No silent network:** with `updates.auto` `null` or `false`, `obt launch` plus a tour of the API makes no request to `pypi.org` (network guard fixture); `GET /api/system/update` without `?check=1` makes none either.
+- [x] The 24-hour throttle and the 2 s timeout fallback.
+- [x] `POST /api/system/update/apply` → 409 while a job runs; 400 for non-`uv-tool` installs.
+- [ ] Installer scripts: `shellcheck` and `PSScriptAnalyzer` clean (CI step); `tests/packaging/` checks the release workflow attaches them. *The CI step (`installer-lint.yml`) and the packaging tests exist; neither linter has run yet (not installed on the development machine; `test_shellcheck_is_clean` skips without shellcheck).*
+- [x] Vitest: the About panel's toggle, check, update-ready and command-only states.
+- [x] **Installer end-to-end** (new `.github/workflows/installer-e2e.yml`, on `workflow_dispatch` and called by `release.yml`), on ubuntu, macos and windows: run the script with `OBT_INSTALL_SPEC=<built wheel>`, check the shortcut files exist, run `obt launch --no-browser` and request `/api/health`, then simulate an update (install wheel N, offer N+1 through `--find-links`, apply, check `obt --version`), then `obt uninstall --yes` keeps the data folder. *`scripts/installer_e2e.py` passed locally on Linux (Fedora) with throw-away `HOME`, `XDG_*`, `UV_TOOL_*` and data folders; macOS and Windows run only in CI.*
 
 ## Deliverables
 
@@ -118,6 +118,12 @@ As a user who agreed to automatic updates, I want the app to update itself, so t
 > Implement epic E14 described in `docs/epics/E14-installer-and-updates.md`, following ADR 0011. Check the prerequisites first (Windows in CI, a published release). Build `obt launch` with the single-instance file, the desktop shortcuts, the install scripts and the opt-in self-update, with the tests listed in *Required tests*.
 
 ## Notes / follow-ups
+- **Implementation notes (2026-12-05):**
+  - `uv tool install` exposes GUI scripts: installing the wheel put `obt`, `obt-app` and `openbooktranslation` in `UV_TOOL_BIN_DIR` (uv 0.13.12, Linux; checked with throw-away `UV_TOOL_DIR`/`UV_TOOL_BIN_DIR`). On Windows uv builds `obt-app.exe` with the GUI launcher, so the shortcuts and `install.ps1` use it and fall back to `obt launch` in a minimized window (with the "keep this window open" line) when it is missing. Not yet seen on a real Windows machine.
+  - Single instance: besides `run/instance.json`, the launcher holds the OS lock `run/launch.lock` (the per-project `ProjectLock`), so two clicks at once cannot start two servers; the loser waits for the winner's instance file. Only the lock holder replaces a stale file.
+  - The update helper (`update_helper.py`, standard library only) also runs `obt uninstall`'s `uv tool uninstall`, for the same reason (Windows cannot remove a running environment). On Windows it waits two more seconds after the app's pid exits, for file handles; unverified.
+  - The first-run question lives in the About panel until the E15 assistant asks it.
+  - The prerequisites (Windows in `ci.yml`, a published PyPI release) are handled separately; the one-liners work only once a release carries the scripts and the package is on PyPI.
 - **Native desktop app:** a Tauri shell with a bundled Python sidecar, signed installers and Tauri's signed updater. Needs an Apple Developer ID (notarization) and a Windows code-signing certificate. Revisit if users ask for a "real app" or the browser tab confuses them.
 - **Package managers:** a `winget` manifest, a Homebrew tap and a Flathub entry could replace the scripts for users who prefer them.
 - **Install size:** `claude-agent-sdk` wheels bundle a ~400 MB `claude` binary that the app does not use (ADR 0012 decision 5), so an install is about 500 MB. Watch for an SDK option or a slimmer wheel.
