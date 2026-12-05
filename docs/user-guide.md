@@ -316,17 +316,42 @@ Read the book as a reader will see it: the original, your latest export, or **Si
 
 ![The Export screen](images/export.png)
 
-1. Choose a **format**. EPUB books (and PDFs, which become EPUBs at import) export to EPUB, with the original layout, styles, images, links and footnotes, or to a **Bilingual EPUB**: each paragraph of the original followed by its translation (in a slightly different style), for language learners. Word books export to Word or EPUB. Text and Markdown books export to their own format.
-2. For an EPUB, choose where you will read it: **Any reading app** (the book is left as it is), **Kindle** or **Kobo** (see below), with page numbers and the characters per page.
-3. Optionally choose a **cover** (see below), then click the export button (it names the format or the device: **Export for Kindle**).
+1. Check the **title and author** at the top (see [Title and file names](#title-and-file-names) below).
+2. Choose a **format**. EPUB books (and PDFs, which become EPUBs at import) export to EPUB, with the original layout, styles, images, links and footnotes, or to a **Bilingual EPUB**: each paragraph of the original followed by its translation (in a slightly different style), for language learners. Word books export to Word or EPUB. Text and Markdown books export to their own format. Every book can also be exported as a **PDF**, to print it or to read it on any screen (see [PDF](#pdf) below).
+3. For an EPUB, choose where you will read it: **Any reading app** (the book is left as it is), **Kindle** or **Kobo** (see below), with page numbers and the characters per page. For a PDF, choose the page size.
+4. Optionally choose a **cover** (see below), then click the export button (it names the format or the device: **Export for Kindle**).
 
-The result shows the pages, the cover used and any warnings, with **Download** and **Open in reader**. Parts that are not translated yet keep the original text, and the export tells you how many there are. Earlier exports are listed below, and are also saved in the book's project folder (`output/`), see [Where your data lives](#8-where-your-data-lives-and-backups).
+The result shows the pages, the cover used and any warnings, with **Download** and **Open in reader** (a PDF opens in a new browser tab). Parts that are not translated yet keep the original text, and the export tells you how many there are. Earlier exports are listed below, and are also saved in the book's project folder (`output/`), see [Where your data lives](#8-where-your-data-lives-and-backups).
+
+#### Title and file names
+
+When a translation starts, the engine suggests the book's title and authors in the language you translate into: the title the book is already published under in that language, when there is one, and the authors' names as they are written there (kept, or written in the language's alphabet, never translated). It is one short request, and it never stops the translation if it fails. The **Activity** list shows it.
+
+The card at the top of the Export screen shows the title and the authors, where they come from (the original, suggested by the engine, or edited by you) and the name your files will get: **Files are named “Três Fábulas de Esopo - Esopo.epub”**.
+
+- **Edit** changes the title and the authors (one field per author, **Add author** for more; no author is fine too). The engine never replaces your edit.
+- **Suggest with engine** asks again. Over your own edit, it asks you first.
+- **Use the original** goes back to the original title and authors (the next translation run suggests a title again).
+
+The title and authors go inside EPUB, Word and PDF exports, so an e-reader's library shows the translated title. Text and Markdown exports only get the new file name. Each language you translate into has its own title.
+
+Files are named **"Title - Author.epub"** (`.bilingual.epub` for the bilingual EPUB, `.pdf`, `.docx`…). Up to three authors are listed (more become "First Author et al."). Characters that some systems do not allow in file names are replaced (`Title: Subtitle` becomes `Title - Subtitle`), and very long titles are shortened. A book translated into two languages under the same title gets the same file name, so the second export replaces the first in `output/`; download the first one before, or use `obt export --out`.
+
+#### PDF
+
+A PDF export is made from the translated book with [Typst](https://typst.app/), inside the app (nothing to install):
+
+- a cover page (your chosen cover, else the book's own), a title page with the title and authors, a table of contents, then the book, with justified text, hyphenation in the book's language and page numbers;
+- page size **A5** (the default, a book-like size), **A4**, **Letter** or **6×9 in** (a common paperback size), and the table of contents on or off: `output.pdf` in the book's `pipeline.yaml` (`page_size: a5 | a4 | us-letter | 6x9in`, `toc: true | false`);
+- images, lists, tables, quotes and notes are kept. The book's own styles (CSS) are not: the PDF has its own book layout. Links inside the book and footnote references are plain text for now.
+
+The fonts built into the app cover Latin, Greek, Cyrillic, Armenian and Georgian. For Arabic, Hebrew, the Indian scripts, Chinese, Japanese, Korean and Thai, the PDF uses the fonts installed on your computer; without one, those characters show as empty boxes. A long book can take a while: the export button waits until the PDF is ready.
 
 #### Reading on Kindle and Kobo
 
 Choosing Kindle or Kobo prepares the EPUB for e-readers (also the bilingual one, and EPUBs made from Word books):
 
-- **Cover.** The book's cover is found and fixed so that it shows in the device library and fills the screen. **Choose image…** (or drop an image on the cover, or use `obt export --cover my-cover.jpg`) uses your own image, for example for a Word or PDF book that has no cover. It is kept with the book and used by every later export; **Remove your image** goes back to the book's own. JPEG, PNG, WebP or GIF, up to 20 MB. Big or unusual images are converted for you.
+- **Cover.** The book's cover is found and fixed so that it shows in the device library and fills the screen. **Choose image…** (or drop an image on the cover, or use `obt export --cover my-cover.jpg`) uses your own image, for example for a Word or PDF book that has no cover. It is kept with the book and used by every later export, PDF exports included; **Remove your image** goes back to the book's own. JPEG, PNG, WebP or GIF, up to 20 MB. Big or unusual images are converted for you.
 - **Pages instead of locations.** The export lists page numbers, about 1850 characters per page (the size Kindle uses), and every chapter starts a new page. On a Kindle, tap the bottom-left corner of the reading screen until it shows **Page x of y** ("Page in book"). If you sent the book before, send the new export again. You can check the result before sending it by opening the EPUB in Amazon's free Kindle Previewer app. Kobo shows its own page count.
 - **Older EPUB 2 books** are turned into EPUB 3, which Kindle needs for the page list. The table of contents for older readers is kept.
 
@@ -363,7 +388,14 @@ obt projects delete my-book
 # Export again (after editing in the browser, for example)
 obt export my-book --out ~/Books/my-book.pt-BR.epub
 obt export my-book --format bilingual-epub
+obt export my-book --format pdf                    # page size: output.pdf in pipeline.yaml
 obt export my-book --cover ~/Pictures/cover.jpg   # use your own cover from now on (--no-cover to stop)
+
+# The title and authors in the target language (they name the exports)
+obt metadata my-book                                          # show them, and the file name
+obt metadata my-book --title "Três Fábulas de Esopo" --author "Esopo"
+obt metadata my-book --suggest                                # ask the engine (--replace-edit over your edit)
+obt metadata my-book --reset                                  # back to the original
 
 # Quality stages: analyze before translating, list what the checks flag
 obt analyze my-book
@@ -381,7 +413,7 @@ obt shortcuts remove
 obt uninstall                 # remove the icons and the program, keep your data (--purge: delete it too)
 ```
 
-`obt translate` options: `--engine` (`claude-subscription`, `anthropic-api`, `codex-cli`, `gemini-cli`, `ollama` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format` (`bilingual-epub` for EPUB and PDF books, `epub` for Word books), `--out`. With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
+`obt translate` options: `--engine` (`claude-subscription`, `anthropic-api`, `codex-cli`, `gemini-cli`, `ollama` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format` (`pdf` for every book, `bilingual-epub` for EPUB and PDF books, `epub` for Word books), `--out` (a file name of your own; by default the export goes to the project's `output/` as "Title - Author.epub"). With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
 
 Exit codes of `obt translate`, for scripts:
 
@@ -472,8 +504,8 @@ projects/<book>/           one folder per book
   project.sqlite           every paragraph, its translation and the run history
   pipeline.yaml            the book's settings (what Book settings edits)
   glossary.yaml            the glossary
-  cover.jpg                the cover you chose for EPUB exports (if any)
-  output/                  your exports
+  cover.jpg                the cover you chose for EPUB and PDF exports (if any)
+  output/                  your exports, named "Title - Author.epub" (and .pdf, .docx…)
 ```
 
 **Backups.** Stop the app (**Quit**, or Ctrl-C in a terminal) and copy the data folder, or just one project folder, anywhere. To restore, copy it back. A project folder is self-contained, so you can also move it to another computer.

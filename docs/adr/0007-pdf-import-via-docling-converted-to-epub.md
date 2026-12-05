@@ -1,6 +1,6 @@
 # ADR 0007: PDF import through docling, converted to EPUB at import
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [0013](0013-pdf-export-with-typst.md) (PDF output is no longer out of scope: every book can be exported as a PDF made with Typst)
 - **Date:** 2026-12-04
 
 ## Context

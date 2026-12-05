@@ -127,4 +127,5 @@ As a user who agreed to automatic updates, I want the app to update itself, so t
 - **Native desktop app:** a Tauri shell with a bundled Python sidecar, signed installers and Tauri's signed updater. Needs an Apple Developer ID (notarization) and a Windows code-signing certificate. Revisit if users ask for a "real app" or the browser tab confuses them.
 - **Package managers:** a `winget` manifest, a Homebrew tap and a Flathub entry could replace the scripts for users who prefer them.
 - **Install size:** `claude-agent-sdk` wheels bundle a ~400 MB `claude` binary that the app does not use (ADR 0012 decision 5), so an install is about 500 MB. Watch for an SDK option or a slimmer wheel.
+- **PDF export adds to every install** (E16, [ADR 0013](../adr/0013-pdf-export-with-typst.md)): the `typst` core dependency is a ~30 MB download (about 81 MB installed), which the one-line installer and every update now fetch too.
 - Corporate Windows machines may block `irm | iex` (ExecutionPolicy, AppLocker): document downloading `install.ps1` and running it.
