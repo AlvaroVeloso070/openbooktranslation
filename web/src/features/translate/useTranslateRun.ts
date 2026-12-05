@@ -14,9 +14,10 @@ import { ApiError, api, reportError } from '@/lib/api/client'
 import type { JobEvent, JobOut, ProjectOut } from '@/lib/api/types'
 import { createEta, estimate, pauseEta, rate, recordChunk, resumeEta, type EtaState } from '@/lib/eta'
 import { runControls } from '@/lib/run'
+import { TERMINAL_STATUSES } from '@/lib/jobStream'
 import { useJobStream } from '@/lib/useJobStream'
 import { useLibrary } from '@/stores/library'
-import { activityFromEvent, pushActivity, type ActivityItem } from './activity'
+import { activityFromEndedJob, activityFromEvent, pushActivity, type ActivityItem } from './activity'
 import { groupFailedBlocks, mergeFailures, overallProgress, remainingBlocks, remainingTokens, type FailedGroup } from './runView'
 
 const LIFECYCLE = new Set<JobEvent['type']>(['job.started', 'job.paused', 'job.resumed', 'job.completed', 'job.failed', 'job.cancelled', 'stage.completed'])
@@ -44,6 +45,8 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
   const [retried, setRetried] = useState<ReadonlySet<string>>(() => new Set())
   const [retrying, setRetrying] = useState<string | null>(null)
   const feedId = useRef(0)
+  /** The last job whose end arrived as an event (`onEvent` then brought the project up to date). */
+  const endedByEvent = useRef<number | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const live = useRef(true)
 
@@ -123,6 +126,7 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
     const item = activityFromEvent(event)
     if (item) setFeed((f) => pushActivity(f, { ...item, id: ++feedId.current }))
     if (TERMINAL.has(event.type)) {
+      endedByEvent.current = event.job_id
       scheduleRefresh(0, true)
       if (event.type === 'job.completed') toast('Translation finished')
     } else if (event.type === 'chunk.failed') {
@@ -133,6 +137,22 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
   }
 
   const { stream, state } = useJobStream(slug, jobId, { onEvent })
+
+  // A run can end before its stream connects (a short book on a quick engine): the stream then
+  // brings only a snapshot with the final status, and no event to bring the project up to date.
+  const ended = state.job && TERMINAL_STATUSES.has(state.job.status) ? state.job : null
+  const knownId = book.latest_job?.id ?? null
+  const knownStatus = book.latest_job?.status ?? null
+  useEffect(() => {
+    if (!ended || endedByEvent.current === ended.id) return
+    endedByEvent.current = ended.id
+    // The project already knew (a book opened after its run): nothing to catch up on.
+    if (knownId === ended.id && knownStatus === ended.status) return
+    scheduleRefresh(0, true)
+    const item = activityFromEndedJob(ended)
+    if (item) setFeed((f) => pushActivity(f, { ...item, id: ++feedId.current }))
+    if (ended.status === 'completed') toast('Translation finished')
+  }, [ended, knownId, knownStatus, scheduleRefresh])
 
   const job = state.job ?? (started && started.id === jobId ? started : (book.latest_job ?? null))
   const remaining = remainingBlocks(book)

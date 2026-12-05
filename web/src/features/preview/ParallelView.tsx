@@ -383,7 +383,7 @@ function Row({ block: b, chapter, from, to, look }: { block: BlockOut; chapter: 
     >
       {heading ? (
         <>
-          <h2 className="text-[1.6em] leading-tight font-normal opacity-70" lang={from ?? undefined}>
+          <h2 className="text-[1.6em] leading-tight font-normal opacity-80" lang={from ?? undefined}>
             <RichText text={b.source} spans={b.spans} />
           </h2>
           <h2 className="text-[1.6em] leading-tight font-normal" lang={to}>
@@ -392,7 +392,7 @@ function Row({ block: b, chapter, from, to, look }: { block: BlockOut; chapter: 
         </>
       ) : (
         <>
-          <p className="text-pretty hyphens-auto opacity-70" lang={from ?? undefined}>
+          <p className="text-pretty hyphens-auto opacity-80" lang={from ?? undefined}>
             <RichText text={b.source} spans={b.spans} />
           </p>
           {b.translation ? (

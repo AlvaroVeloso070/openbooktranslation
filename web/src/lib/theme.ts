@@ -48,6 +48,6 @@ export function switchTheme(mode: ThemeMode): void {
 
 /** Colours the book reader's pages use for each theme (the iframe cannot read our CSS). */
 export const READER_COLORS = {
-  dark: { bg: '#262624', fg: '#cfccc5', muted: '#8d8a83', link: '#b7a6e6' },
-  light: { bg: '#f7f4ee', fg: '#423f39', muted: '#8a857b', link: '#6b55b5' },
+  dark: { bg: '#262624', fg: '#cfccc5', muted: '#a29f98', link: '#b7a6e6' },
+  light: { bg: '#f7f4ee', fg: '#423f39', muted: '#6c675e', link: '#6b55b5' },
 } as const

@@ -50,7 +50,7 @@ export function ChapterList({ book, running }: { book: ProjectOut; running: bool
               aria-current={isCurrent ? 'step' : undefined}
             >
               <span className="text-right text-faint tabular">{d.idx + 1}</span>
-              <span className={cn('truncate', done ? 'text-foreground/70' : 'text-foreground/90')} title={title}>
+              <span className={cn('truncate', done ? 'text-muted-foreground' : 'text-foreground/90')} title={title}>
                 {title}
                 {d.progress.failed > 0 && <span className="ml-2 text-[0.8rem] text-warn">{d.progress.failed} failed</span>}
               </span>

@@ -4,20 +4,31 @@ import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
 
-/** Builds the fixture EPUB (from tests/fixtures/books/public-domain-short) for the specs. */
+/**
+ * Builds the fixture EPUB (from tests/fixtures/books/public-domain-short) and a cover image
+ * (a 400×600 PNG) for the specs.
+ */
 export default function globalSetup() {
   if (!existsSync(join(ROOT, 'src/openbooktranslation/server/static/index.html'))) {
     throw new Error('The web UI is not built: run `pnpm -C web build` before `pnpm test:e2e`.')
   }
-  const out = join(process.env.OBT_E2E_TMP!, 'books', 'Three Fables.epub')
+  const books = join(process.env.OBT_E2E_TMP!, 'books')
   execFileSync(
     'uv',
     [
       'run',
       'python',
       '-c',
-      'import sys; from pathlib import Path; from tests.helpers.books import build_epub; ' + "build_epub('public-domain-short', Path(sys.argv[1]))",
-      out,
+      [
+        'import sys',
+        'from pathlib import Path',
+        'from tests.helpers.books import build_epub',
+        'from tests.helpers.docx import png',
+        "build_epub('public-domain-short', Path(sys.argv[1]))",
+        'Path(sys.argv[2]).write_bytes(png(400, 600, (40, 90, 160)))',
+      ].join('; '),
+      join(books, 'Three Fables.epub'),
+      join(books, 'cover.png'),
     ],
     { cwd: ROOT, stdio: 'inherit' },
   )

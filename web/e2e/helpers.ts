@@ -1,8 +1,9 @@
-import { expect, test as base, type Page } from '@playwright/test'
+import { expect, test as base, type Locator, type Page } from '@playwright/test'
 import { join } from 'node:path'
 
-/** The fixture book (built by global-setup.ts). */
+/** The fixture book and a cover image (built by global-setup.ts). */
 export const BOOK = join(process.env.OBT_E2E_TMP ?? '', 'books', 'Three Fables.epub')
+export const COVER = join(process.env.OBT_E2E_TMP ?? '', 'books', 'cover.png')
 
 /**
  * `page` that fails the test on Content-Security-Policy violations and uncaught page errors,
@@ -27,22 +28,70 @@ export const test = base.extend<{ problems: string[] }>({
 
 export { expect }
 
-/** Imports the fixture book from the Library and returns the new project's slug. */
-export async function importBook(page: Page, target = 'de'): Promise<string> {
-  await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeVisible()
-  await page.getByLabel('Translate into').fill(target)
-  await page.getByLabel('Book file', { exact: true }).setInputFiles(BOOK)
-  await page.waitForURL(/\/projects\/[^/]+\/configure$/)
-  const slug = new URL(page.url()).pathname.split('/')[2]
-  await expect(page.getByRole('heading', { name: 'Configure', level: 1 })).toBeVisible()
-  return slug
+export type Theme = 'dark' | 'light'
+/** The names the settings window gives the themes. */
+export const THEME_NAME: Record<Theme, string> = { dark: 'Graphite', light: 'Paper' }
+
+/** Opens every page of this test in the given theme (as if chosen in Settings → Appearance). */
+export async function useTheme(page: Page, theme: Theme) {
+  await page.addInitScript((mode) => {
+    localStorage.setItem('obt.appearance', JSON.stringify({ state: { theme: mode, accent: 'violet', scale: 'medium', reduceMotion: false }, version: 1 }))
+  }, theme)
 }
 
-/** Starts a run from the Run screen and waits until every block is translated. */
-export async function runToCompletion(page: Page, slug: string) {
-  await page.goto(`/projects/${slug}/run`)
-  await page.getByRole('button', { name: /Start/ }).click()
-  await expect(page.getByRole('progressbar').first()).toHaveAttribute('aria-valuenow', '100')
-  await expect(page.getByRole('heading', { name: 'Every block is translated' })).toBeVisible()
+/** Picks a language by its tag in a `LanguageSelect` (a combobox with a searchable list). */
+export async function chooseLanguage(page: Page, combobox: Locator, tag: string) {
+  await combobox.click()
+  await page.getByPlaceholder('Search languages').fill(tag)
+  await page.getByRole('option', { name: new RegExp(` ${tag.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')}$`) }).click()
+}
+
+/**
+ * Adds the fixture book from the Library ("Add book", the import sheet) and returns the new
+ * book's slug once its Translate screen is open.
+ */
+export async function importBook(page: Page, { target = 'pt-BR', preset = 'Quick' }: { target?: string; preset?: 'Quick' | 'Careful' } = {}) {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeVisible()
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: 'Add book' }).first().click()
+  await (await chooser).setFiles(BOOK)
+  const sheet = page.getByRole('dialog', { name: 'Add a book' })
+  await expect(sheet.getByText('Three Fables.epub')).toBeVisible()
+  await chooseLanguage(page, sheet.getByRole('combobox', { name: 'Translate into' }), target)
+  await sheet.getByRole('radio', { name: new RegExp(`^${preset}`) }).click()
+  await sheet.getByRole('button', { name: 'Add to library' }).click()
+  await page.waitForURL(/\/books\/[^/]+$/)
+  await expect(page.getByRole('heading', { name: 'Translate', level: 1 })).toBeVisible()
+  return decodeURIComponent(new URL(page.url()).pathname.split('/')[2])
+}
+
+/** Starts the translation on the Translate screen and waits until every paragraph is translated. */
+export async function translate(page: Page, slug: string) {
+  if (!new URL(page.url()).pathname.endsWith(`/books/${slug}`)) await page.goto(`/books/${slug}`)
+  await page.getByRole('button', { name: /^(Start|Continue) translation$/ }).click()
+  await expectTranslated(page)
+}
+
+/** The Translate screen says the whole book is translated. */
+export async function expectTranslated(page: Page) {
+  const progress = page.getByRole('region', { name: 'Progress' })
+  await expect(progress.getByRole('region', { name: 'Translated' })).toBeVisible()
+  await expect(progress.getByRole('progressbar', { name: 'Book translated' })).toHaveAttribute('aria-valuenow', '100')
+  await expect(page.getByTestId('run-status')).toHaveText('Translated')
+}
+
+/** A paragraph of the Review list: the `n`th (from 1) of a chapter. */
+export function paragraph(page: Page, chapter: string, n: number): Locator {
+  return page.getByRole('region', { name: chapter, exact: true }).getByRole('article', { name: `Paragraph ${n}`, exact: true })
+}
+
+/** The toasts. */
+export function toasts(page: Page): Locator {
+  return page.getByRole('region', { name: /^Notifications/ })
+}
+
+/** Opens a book screen from the sidebar. */
+export async function openSection(page: Page, name: 'Translate' | 'Review' | 'Preview' | 'Export') {
+  await page.getByRole('group', { name: 'This book' }).getByRole('link', { name, exact: true }).click()
 }

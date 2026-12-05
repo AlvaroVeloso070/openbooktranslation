@@ -34,7 +34,7 @@ export function ChapterRail({ book, issues, active, onPick }: { book: ProjectOut
                 aria-current={active === d.idx ? 'location' : undefined}
                 className={cn(
                   'relative flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-[0.88rem] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  active === d.idx ? 'text-foreground' : 'text-foreground/70 hover:text-foreground',
+                  active === d.idx ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 {active === d.idx && (

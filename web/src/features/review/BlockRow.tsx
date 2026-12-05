@@ -235,10 +235,10 @@ function Details(props: RowProps & { findings: FindingOut[] }) {
 
 function Note({ icon, label, action, muted, children }: { icon: ReactNode; label: string; action?: ReactNode; muted?: boolean; children?: ReactNode }) {
   return (
-    <div className={cn('flex items-start gap-2.5', muted && 'opacity-70')}>
+    <div className="flex items-start gap-2.5">
       <span className="mt-[3px] [&_svg]:size-3.5">{icon}</span>
       <p className="min-w-0 flex-1 leading-snug">
-        <span className="font-medium text-foreground/90">{label}</span>
+        <span className={cn('font-medium', muted ? 'text-muted-foreground' : 'text-foreground/90')}>{label}</span>
         {children && <span className="text-muted-foreground"> · {children}</span>}
       </p>
       {action && <span className="-my-0.5 shrink-0">{action}</span>}
@@ -457,7 +457,7 @@ function Diff({ before, after, className }: { before: string; after: string; cla
             {part.text}
           </del>
         ) : (
-          <ins key={i} className="mx-px rounded-[3px] bg-ok/15 box-decoration-clone px-[2px] text-ok no-underline">
+          <ins key={i} className="mx-px rounded-[3px] bg-ok/10 box-decoration-clone px-[2px] text-ok no-underline">
             {part.text}
           </ins>
         ),

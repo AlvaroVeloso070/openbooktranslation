@@ -156,7 +156,7 @@ As a developer, I want one typed client and a reliable event stream.
   - "Run checks" (`POST .../qa`) with the summary.
 
 ### E13-7 Preview
-**Progress:** done (`src/features/preview/`, `src/lib/foliate.ts`, `src/lib/readerLocation.ts`, `src/stores/reader.ts`). The reader opens the latest export it can show, or the one named by `?export=<file name>` (see *Notes*). The Playwright spec (`e2e/preview.spec.ts`) is ported in E13-9.
+**Progress:** done (`src/features/preview/`, `src/lib/foliate.ts`, `src/lib/readerLocation.ts`, `src/stores/reader.ts`). The reader opens the latest export it can show, or the one named by `?export=<file name>` (see *Notes*). The Playwright spec (`e2e/preview.spec.ts`) was ported in E13-9.
 
 **Acceptance criteria**
 - **Reader:** foliate-js, with the original (`/source`) or the latest export.
@@ -203,7 +203,7 @@ As a developer, I want one typed client and a reliable event stream.
   - [x] export: device fills `output.ereader`, cover upload, report, earlier exports.
 - [x] JobStream reconnects with `last_event_id` and stops on terminal events.
 - [x] Stale-schema test for `schema.d.ts`.
-- [ ] Playwright e2e (CI `e2e` job): all ported specs plus review, settings and export; axe clean in both themes; no CSP violation.
+- [x] Playwright e2e (CI `e2e` job): all ported specs plus review, settings and export; axe clean in both themes; no CSP violation.
 - [x] `check_dist.py` and `wheel_smoke.py` pass with the new build.
 
 ## Deliverables
@@ -228,7 +228,7 @@ As a developer, I want one typed client and a reliable event stream.
 - **Foundation (E13-1 to E13-4)** is in: the React app, shell, themes, settings window (Appearance and About), API client, `JobStream`, Library and import. (The book screens' `ScreenPlaceholder` is gone: E13-5 to E13-8 replaced it.)
 - **New npm dependencies** (all permissive): react, react-dom, react-router, radix-ui, cmdk, cn, motion, sonner, zustand, lucide-react (ISC), class-variance-authority (Apache-2.0), openapi-fetch, `@fontsource-variable/inter` (fonts under OFL-1.1, like Literata); dev: vite, `@vitejs/plugin-react`, tailwindcss, `@tailwindcss/vite`, tw-animate-css, shadcn, oxlint, `@testing-library/react`, `@testing-library/user-event`, `@types/react`, `@types/react-dom`, `@types/node`, typescript (Apache-2.0). MIT unless stated. Removed: Svelte, SvelteKit, ESLint and the Atkinson Hyperlegible font.
 - **TypeScript 6**, not 7: `openapi-typescript` (and `pnpm gen:api`) needs the TypeScript JS API, which TS 7 does not ship yet.
-- **The e2e specs** (`web/e2e/`) still describe the MVP screens, so the CI `e2e` job fails until E13-9 ports them. The Playwright config (two `obt serve --engine-override fake` servers) is unchanged.
+- **The e2e specs** (`web/e2e/`) were ported to the React UI in E13-9 (see *E13-9* below). The Playwright config still starts two `obt serve --engine-override fake` servers.
 - **Backend follow-ups (not changed here):**
   - ~~`server/security.py`'s `inline_script_hashes` docstring still says SvelteKit boots from an inline script~~ (done in E13-9: it names the appearance boot script).
   - The sidebar footer shows the default engine and the result of its last on-demand check (done in E13-2; with the fake-engine override it still shows the override and the version).
@@ -249,7 +249,7 @@ As a developer, I want one typed client and a reliable event stream.
     - A text search in the blocks listing (`?q=`), so a search does not have to load the whole book.
     - Per-document review counts (blocks with open findings, revised blocks) in `DocumentOut`, so the rail and the filter counts need no `/findings` scan, and *Corrected* can show its count.
     - `status` on the blocks listing takes one value; *needs attention* needs two requests per chapter (`check=any` and `status=failed`).
-  - **UI follow-ups:** ~~the sidebar's Review badge counts failed blocks only~~ (done in E13-9: failed blocks plus `findings.blocks`); an e2e spec for Review comes with E13-9.
+  - **UI follow-ups:** ~~the sidebar's Review badge counts failed blocks only~~ (done in E13-9: failed blocks plus `findings.blocks`); the e2e spec for Review came with E13-9.
 - **E13-5 (Translate screen and book settings):**
   - **Engine and model select** (`features/translate/EngineModelSelect.tsx`, store `features/translate/engines.ts`): engines from `GET /api/engines`, models from `.../models` for every engine. Health is checked when the select opens (results reused for a minute), never when the screen loads, because the `claude-subscription` and `gemini-cli` checks send a request with the user's plan; under `--engine-override fake` nothing is checked and the select says so. An engine whose check is not `ok` is listed with its message and hint and its models are disabled (the current one stays selectable). The model in `pipeline.yaml` stays free text: a model missing from the list is still shown. The settings window's Engines panel (E13-2) can reuse the store (done in E13-9: one `stores/engines.ts`).
   - **Engine, model and effort** on the screen save `pipeline.yaml` at once (`PUT .../pipeline`); they are locked while a job runs (a running job keeps its settings; a paused one picks up the change on resume). Effort is disabled for engines without `supports_effort`.
@@ -297,3 +297,9 @@ As a developer, I want one typed client and a reliable event stream.
   - **Dead code removed:** unused helpers in `lib/quality.ts` (`qualityOptions`, `qualityQuery`, the MVP check tables), `lib/format.ts` (status text and tone, `languagePair`, `blockNumber`), `lib/languages.ts` (`searchLanguages`), `lib/chipEditor.ts` (`plainToEncoded`), `lib/foliate.ts` (`flattenToc`), `lib/progress.ts` (`emptyCounts`), and the unused shadcn components (badge, progress, scroll-area, separator, tabs, toggle, toggle-group).
   - **Screenshots** (`docs/images/`): taken with Playwright in script mode against `obt serve --engine-override fake` (1280×800, Paper theme, the Three Fables test book), as CONTRIBUTING describes; `configure.png` and `run.png` are gone with their screens.
   - **`prototype/web-v2` is kept, frozen** (decided in E13-9): everything in it has moved to `web/`, but it stays as the design reference (the mocked flows run without a server). Its README says so; it gets no fixes and is not built or tested in CI. Delete it when it stops being useful.
+- **E13-9 (end-to-end specs and accessibility):**
+  - **Specs:** `translate`, `rate-limit`, `preview`, `quality`, `a11y` and `screenshots` ported; `review`, `settings` and `export` added (see [testing.md](../testing.md)). Locators go by role and name; the CSP and page-error fixture is on every spec. Two full runs: 18 passed, 1 skipped (screenshots, opt-in).
+  - **Fake keychain:** `tests/helpers/e2e_keyring.py` (a `MemoryKeyring` subclass registered as "In-memory keychain (e2e)" in `credentials.SECURE_BACKENDS`), loaded by the e2e servers through `PYTHON_KEYRING_BACKEND` with the repository root on `PYTHONPATH`; `ANTHROPIC_API_KEY` is removed from their environment. No backend change.
+  - **Bugs fixed:** a run that ended before the Translate screen's stream connected (a short book with the fake engine) left the screen on "Stopped" with stale counts; the screen now catches up from the stream's snapshot (`activityFromEndedJob`). The settings' *Parallel requests* slider had no accessible name (`Slider` forwards `aria-labelledby` to its thumb). Library cards had an `aria-label` that did not contain their visible text (label-in-name); the status is now in the text, with a screen-reader prefix.
+  - **Contrast (WCAG AA, both themes):** Paper's `--primary`, `--tint`, `--ring`, `--ok`, `--warn`, `--destructive`, `--muted-foreground` and `--faint` are darker; Graphite's `--muted-foreground`, `--faint` and `--destructive` are lighter; the reader's muted colours too. `text-foreground/70` and `opacity-70` text became `text-muted-foreground` or `opacity-80`; the Review list is a focusable region (axe's scrollable-region-focusable); the Activity feed's *Review them* link is underlined.
+  - **Follow-ups:** `rate-limit.spec.ts` depends on the fake engine's call counts (the script rate-limits calls 3 and 10 of the server process, so the two tests must run in order on a fresh server); keyboard shortcuts in the reader are ignored while a sheet is still closing (the spec waits for it), which a fast user may notice.

@@ -97,6 +97,9 @@ describe('Settings window', () => {
       expect(await within(dialog).findByRole('heading', { level: 2, name })).toBeInTheDocument()
       expect(await within(dialog).findByText(text)).toBeInTheDocument()
     }
+    // A slider labelled by its row's label carries the name on its thumb (the role="slider" element).
+    await user.click(within(nav).getByRole('button', { name: 'Translation' }))
+    expect(await within(dialog).findByRole('slider', { name: 'Parallel requests' })).toBeInTheDocument()
     // With the fake-engine override, the fake engine is listed too.
     await user.click(within(nav).getByRole('button', { name: 'Engines' }))
     expect(await within(dialog).findByTestId('engine-card-fake')).toBeInTheDocument()

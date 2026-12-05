@@ -2,7 +2,7 @@
  * The Translate screen's activity feed: one line per job event worth showing (chunks done or
  * failed, pauses, stages, the end of the run), newest first.
  */
-import type { JobEvent } from '@/lib/api/types'
+import type { JobEvent, JobOut } from '@/lib/api/types'
 import { blockDocument } from '@/lib/format'
 import { stageText } from '@/lib/quality'
 
@@ -69,6 +69,24 @@ export function activityFromEvent(event: JobEvent): Omit<ActivityItem, 'id'> | n
       const status = event.type === 'stage.started' ? 'running' : event.type === 'stage.completed' ? 'completed' : 'failed'
       return { at, kind: 'stage', text: stageText(stage, status, data), tone: status === 'failed' ? 'warn' : 'muted' }
     }
+    default:
+      return null
+  }
+}
+
+/**
+ * The feed line for a job that ended before its event stream connected (only the stream's
+ * snapshot says so): the end of the run, as its terminal event would have put it.
+ */
+export function activityFromEndedJob(job: JobOut): Omit<ActivityItem, 'id'> | null {
+  const at = Date.parse(job.finished_at ?? '') || Date.now()
+  switch (job.status) {
+    case 'completed':
+      return { at, kind: 'completed' }
+    case 'cancelled':
+      return { at, kind: 'cancelled' }
+    case 'failed':
+      return { at, kind: 'job_failed', error: job.reason ?? undefined }
     default:
       return null
   }

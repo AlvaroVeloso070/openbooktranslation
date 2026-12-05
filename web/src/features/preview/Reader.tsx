@@ -440,7 +440,7 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
                   style={{ paddingLeft: `${0.75 + t.depth}rem` }}
                 >
                   <span className="font-book">{t.label}</span>
-                  <span className="text-xs text-faint tabular">{Math.round(t.fraction * 100)}%</span>
+                  <span className="text-xs text-muted-foreground tabular">{Math.round(t.fraction * 100)}%</span>
                 </button>
               )
             })}

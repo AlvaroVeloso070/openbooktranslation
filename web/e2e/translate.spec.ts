@@ -1,59 +1,57 @@
 import { readFileSync } from 'node:fs'
-import { BOOK, expect, importBook, runToCompletion, test } from './helpers'
+import { chooseLanguage, expect, expectTranslated, importBook, openSection, paragraph, test, toasts } from './helpers'
 
-test('import, configure, run to 100% and review the translation', async ({ page }) => {
-  const slug = await importBook(page, 'de')
+test('import, change the book settings, translate to 100%, review and export the EPUB', async ({ page }) => {
+  const slug = await importBook(page, { target: 'de' })
+  await expect(page.getByRole('main').getByText('English → German')).toBeVisible()
+  await expect(page.getByRole('progressbar', { name: 'Book translated' })).toHaveAttribute('aria-valuenow', '0')
 
-  // Configure: target pt-BR, preset "fast".
-  await page.getByLabel('Translate into').fill('pt-BR')
-  await page.getByLabel('Preset', { exact: true }).selectOption('fast')
-  await page.getByRole('button', { name: 'Apply preset' }).click()
-  await page.getByRole('button', { name: 'Save settings' }).click()
-  await expect(page.getByText('Settings saved.')).toBeVisible()
-  await expect(page.getByText('All changes saved.')).toBeVisible()
+  // Book settings: translate into Brazilian Portuguese instead, with the Quick preset.
+  await page.getByRole('button', { name: 'Book settings' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Book settings' })
+  await chooseLanguage(page, sheet.getByRole('combobox', { name: 'Translate into' }), 'pt-BR')
+  await sheet.getByRole('combobox', { name: 'Preset' }).click()
+  await page.getByRole('option', { name: 'Quick' }).click()
+  await sheet.getByRole('button', { name: 'Apply preset' }).click()
+  await expect(sheet.getByText('Unsaved changes')).toBeVisible()
+  await sheet.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(toasts(page).getByText('Book settings saved')).toBeVisible()
+  await expect(sheet.getByText('All changes saved')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(sheet).toBeHidden()
+  await expect(page.getByRole('main').getByText('English → Brazilian Portuguese')).toBeVisible()
 
-  await runToCompletion(page, slug)
+  // Translate: the progress, the chapters and the activity follow the run to the end.
+  await page.getByRole('button', { name: 'Start translation' }).click()
+  await expectTranslated(page)
+  await expect(page.getByTestId('run-count')).toHaveText('25 of 25 paragraphs')
+  const chapters = page.getByRole('region', { name: 'Chapters' })
+  for (const bar of await chapters.getByRole('progressbar').all()) await expect(bar).toHaveAttribute('aria-valuenow', '100')
+  await expect(page.getByRole('list', { name: 'Activity' }).getByText('Translation finished')).toBeVisible()
 
-  // Review shows the fake engine's prefixed translations.
-  await page.getByRole('link', { name: 'Review' }).first().click()
-  await expect(page.getByRole('heading', { name: 'Review', level: 1 })).toBeVisible()
-  await page.getByRole('button', { name: /The Fox and the Grapes/ }).click()
-  const rows = page.locator('tr[data-block]')
-  await expect(rows.first()).toBeVisible()
-  await expect(rows.first().locator('td.target')).toContainText('[pt-BR] ')
-  await expect(rows.first().getByText('Translated')).toBeVisible()
-})
+  // Review shows the fake engine's translations ("[pt-BR] " + the original).
+  await page.getByRole('region', { name: 'Translated' }).getByRole('link', { name: 'Review', exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`/books/${slug}/review$`))
+  await expect(paragraph(page, 'I. The Fox and the Grapes', 2)).toContainText('[pt-BR] A hungry Fox saw some fine bunches of grapes')
+  await expect(page.getByRole('status').filter({ hasText: '25 paragraphs' })).toBeVisible()
 
-test('edit one block, export the EPUB and download it', async ({ page }) => {
-  const slug = await importBook(page, 'pt-BR')
-  await runToCompletion(page, slug)
-
-  await page.goto(`/projects/${slug}/review`)
-  await page.getByRole('button', { name: /The Fox and the Grapes/ }).click()
-  const row = page.locator('tr[data-block]').nth(1)
-  await row.getByRole('button', { name: 'Edit' }).click()
-  const editor = row.getByRole('textbox')
-  await expect(editor).toBeFocused()
-  // Replace the text but keep the chips: select all text and type over it is not possible
-  // without losing chips, so append a word at the end.
-  await page.keyboard.press('End')
-  await page.keyboard.type(' (revisado)')
-  await page.keyboard.press('Control+Enter')
-  await expect(row.getByText('Edited', { exact: true })).toBeVisible()
-  await expect(row.locator('td.target')).toContainText('(revisado)')
-
-  await page.getByRole('link', { name: 'Export' }).first().click()
-  await page.getByRole('button', { name: 'Build export' }).click()
-  const report = page.getByRole('region').filter({ has: page.getByRole('heading', { name: /\.epub$/ }) })
-  await expect(page.getByText('Edited by you')).toBeVisible()
-  const downloadPromise = page.waitForEvent('download')
-  await page.getByRole('link', { name: 'Download', exact: true }).click()
-  const download = await downloadPromise
-  expect(download.suggestedFilename()).toMatch(/\.epub$/)
-  const path = await download.path()
-  const bytes = readFileSync(path)
+  // Export an EPUB for any reading app and download it.
+  await openSection(page, 'Export')
+  await expect(page.getByText('The whole book is translated.')).toBeVisible()
+  await page.getByRole('radiogroup', { name: 'Format' }).getByRole('radio', { name: /^EPUB/ }).click()
+  await page
+    .getByRole('radiogroup', { name: 'Reading on' })
+    .getByRole('radio', { name: /^Any reading app/ })
+    .click()
+  await page.getByRole('button', { name: 'Export EPUB' }).click()
+  const report = page.getByRole('region', { name: 'Export report' })
+  await expect(report).toContainText(/\.pt-BR\.epub/)
+  await expect(report).toContainText('25 of 25')
+  const downloading = page.waitForEvent('download')
+  await report.getByRole('link', { name: 'Download' }).click()
+  const download = await downloading
+  expect(download.suggestedFilename()).toMatch(/\.pt-BR\.epub$/)
+  const bytes = readFileSync(await download.path())
   expect(bytes.subarray(0, 2).toString()).toBe('PK')
   expect(bytes.length).toBeGreaterThan(1000)
-  expect(BOOK).toBeTruthy()
-  void report
 })

@@ -46,18 +46,18 @@ describe('Library', () => {
     expect(screen.getByText('3 books')).toBeInTheDocument()
     await waitFor(() => expect(titles()).toEqual(['Moby Dick', 'Anna Karenina', 'Aesop Tales']))
 
-    const moby = screen.getByRole('link', { name: 'Moby Dick, Translating' })
+    const moby = screen.getByRole('link', { name: /^Moby Dick.*Translating,\s*40%$/ })
     expect(within(moby).getByText('Word · 12 chapters')).toBeInTheDocument()
     expect(within(moby).getByText('EN → PT-BR')).toBeInTheDocument()
     expect(within(moby).getByText('40%')).toBeInTheDocument()
 
     // No chapter label for a book without chapters, and a generated cover without cover_url.
-    const zebra = screen.getByRole('link', { name: 'Aesop Tales, Not started' })
+    const zebra = screen.getByRole('link', { name: /^Aesop Tales.*Not started$/ })
     expect(within(zebra).getByText('EPUB')).toBeInTheDocument()
     expect(within(zebra).getByText('Not started')).toBeInTheDocument()
     expect(zebra.querySelector('[data-cover]')).toHaveAttribute('data-cover', 'generated')
 
-    const anna = screen.getByRole('link', { name: 'Anna Karenina, Translated' })
+    const anna = screen.getByRole('link', { name: /^Anna Karenina.*Translated,\s*100%$/ })
     expect(anna.querySelector('img')).toHaveAttribute('src', '/api/projects/anna/cover?v=1')
     // A cover that fails to load falls back to the generated one.
     fireEvent.error(anna.querySelector('img')!)
@@ -97,7 +97,7 @@ describe('Library', () => {
     await loaded()
     await user.click(screen.getByRole('radio', { name: 'List' }))
     expect(screen.getByText('Languages')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Moby Dick, Translating' })).toHaveTextContent('12 chapters')
+    expect(screen.getByRole('link', { name: /^Moby Dick.*Translating,\s*40%/ })).toHaveTextContent('12 chapters')
     expect(localStorage.getItem('obt.library.view')).toBe('list')
   })
 
@@ -107,7 +107,7 @@ describe('Library', () => {
       'DELETE /api/projects/zebra': () => new Response(null, { status: 204 }),
     })
     const { user } = renderApp('/')
-    const zebra = await screen.findByRole('link', { name: 'Aesop Tales, Not started' })
+    const zebra = await screen.findByRole('link', { name: /^Aesop Tales.*Not started$/ })
     fireEvent.contextMenu(zebra)
     await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
     const dialog = await screen.findByRole('dialog', { name: 'Delete “Aesop Tales”?' })
@@ -127,7 +127,7 @@ describe('Library', () => {
       'DELETE /api/projects/moby': () => jsonResponse(409, { error: { code: 'job_running', message: 'A job is running for this book.' } }),
     })
     const { user } = renderApp('/')
-    fireEvent.contextMenu(await screen.findByRole('link', { name: 'Moby Dick, Translating' }))
+    fireEvent.contextMenu(await screen.findByRole('link', { name: /^Moby Dick.*Translating,\s*40%$/ }))
     await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('A job is running for this book.', undefined))
@@ -138,7 +138,7 @@ describe('Library', () => {
   it('opens a book from the context menu', async () => {
     mockApi({ 'GET /api/projects': books, 'GET /api/projects/anna': project({ slug: 'anna', title: 'Anna Karenina' }) })
     const { user, router } = renderApp('/')
-    fireEvent.contextMenu(await screen.findByRole('link', { name: 'Anna Karenina, Translated' }))
+    fireEvent.contextMenu(await screen.findByRole('link', { name: /^Anna Karenina.*Translated,\s*100%$/ }))
     await user.click(await screen.findByRole('menuitem', { name: 'Export…' }))
     expect(router.state.location.pathname).toBe('/books/anna/export')
   })
