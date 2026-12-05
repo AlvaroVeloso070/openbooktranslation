@@ -1,6 +1,6 @@
 # ADR 0002: LLM engines through the user's own tools, never their credentials
 
-- **Status:** Accepted; decision 3 amended by [0010](0010-api-key-in-os-keychain.md) (the API key may be saved in the OS keychain)
+- **Status:** Accepted; decision 3 amended by [0010](0010-api-key-in-os-keychain.md) (the API key may be saved in the OS keychain); amended by [0012](0012-guided-engine-setup.md) (the app may run official installers on an explicit click and open a terminal for the user's own sign-in)
 - **Date:** 2026-12-04
 
 ## Context

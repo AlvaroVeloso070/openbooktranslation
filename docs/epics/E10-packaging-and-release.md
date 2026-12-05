@@ -110,7 +110,7 @@ As a new user, I want clear setup instructions, so that I can translate my first
 **Follow-ups**
 - Release `v0.1.0rc1` to TestPyPI and try it on a clean machine (open DoD item), then `v0.1.0`. Before tagging: configure the trusted publishers and the `pypi`/`testpypi` environments, and rename the CHANGELOG section (CONTRIBUTING.md#releasing).
 - When FastAPI supports `opentelemetry-api` ≥ 1.46 without the deprecation warning, upgrade both in `uv.lock`.
-- Windows: not in the smoke-test matrix yet (`wheel_smoke.py` already sends `CTRL_BREAK_EVENT` there). Add `windows-latest` once someone checks the app on Windows.
-- Native installers or PyInstaller builds: not done (out of scope); worth it only if users ask for a download without uv.
+- Windows: not in the smoke-test matrix yet (`wheel_smoke.py` already sends `CTRL_BREAK_EVENT` there). Add `windows-latest` once someone checks the app on Windows. This, and the first release, are prerequisites of [E14](E14-installer-and-updates.md).
+- Native installers or PyInstaller builds: not done (out of scope). The no-terminal install is planned as a uv-based one-line installer with desktop shortcuts and opt-in self-update in [E14](E14-installer-and-updates.md); native builds stay an E14 follow-up.
 - Screenshots show a dev version in the sidebar; recapture them for a release if that bothers anyone (`OBT_E2E_SCREENSHOTS=<dir> pnpm -C web exec playwright test --project=main screenshots`).
 - Optional: run actionlint on the workflows in CI.

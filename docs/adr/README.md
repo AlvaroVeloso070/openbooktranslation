@@ -3,7 +3,7 @@
 | # | Decision | Status |
 |---|---|---|
 | [0001](0001-python-and-uv.md) | Python 3.12+ with uv | Accepted |
-| [0002](0002-llm-engines-via-user-owned-cli-no-credentials.md) | LLM engines through the user's own tools, never their credentials | Accepted (amended by 0010) |
+| [0002](0002-llm-engines-via-user-owned-cli-no-credentials.md) | LLM engines through the user's own tools, never their credentials | Accepted (amended by 0010, 0012) |
 | [0003](0003-epub-in-place-xhtml-rewrite-zip-lxml.md) | EPUB via zipfile + lxml, in-place XHTML rewrite | Accepted |
 | [0004](0004-frontend-sveltekit-static-foliate-js.md) | SvelteKit static frontend + foliate-js preview | Superseded by 0009 |
 | [0005](0005-local-storage-project-folder-sqlite.md) | One folder + one SQLite DB per project | Accepted |
@@ -12,6 +12,8 @@
 | [0008](0008-ereader-optimization-pass.md) | EPUB exports optimized for e-readers in a separate pass (cover, page list, EPUB 2 upgrade; Pillow) | Accepted |
 | [0009](0009-frontend-react-shadcn.md) | React + shadcn/ui frontend (Vite, Tailwind), foliate-js kept | Accepted |
 | [0010](0010-api-key-in-os-keychain.md) | The Anthropic API key can be saved in the OS keychain (`keyring`) | Accepted |
+| [0011](0011-opt-in-update-check.md) | Opt-in update check against PyPI; self-update for installer-based installs | Accepted |
+| [0012](0012-guided-engine-setup.md) | Guided installation (official vendor installers, on explicit click) and sign-in (terminal window) of engine tools | Accepted |
 
 ## Format
 
