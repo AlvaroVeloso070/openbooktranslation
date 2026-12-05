@@ -189,7 +189,7 @@ As a reviewer, I want to tell the engine what was wrong when I retranslate one p
 
 - [x] Global DoD ([docs/epics/README.md](README.md#definition-of-done)). The "no credentials" item now reads: nothing but ADR 0010's keychain path handles a key, and subscription credentials are never touched.
 - [x] `keyring` and its dependencies accepted by the licence test.
-- [ ] The existing SvelteKit UI still builds against the regenerated schema (`pnpm -C web check`), unless E13 has already replaced it. *Not checked:* E12 was implemented backend-only, and E13 (in progress) replaces the SvelteKit UI. `web/src/lib/api/schema.d.ts` was not regenerated, and the old ExportScreen reads `cover_url` from `ProjectOut`, which moved to the summary (see the notes below).
+- [x] The existing SvelteKit UI still builds against the regenerated schema (`pnpm -C web check`), unless E13 has already replaced it. *Resolved by E13:* the React UI replaced SvelteKit; `schema.d.ts` was regenerated after merging E12 and `pnpm -C web check` is green.
 
 ## Kick-off prompt
 
