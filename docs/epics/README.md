@@ -21,7 +21,7 @@ The implementation is split into epics. Each one is sized for one or a few focus
 | [E12](E12-api-for-ui-v2.md) | API for the v2 web UI: models, settings, API key in the keychain, covers, dismissals | E05, E07, E09, E11 | | Done |
 | [E13](E13-web-ui-v2.md) | Web UI v2 (React + shadcn/ui), replacing SvelteKit | E06, E07, E11, E12 | | Done |
 | [E14](E14-installer-and-updates.md) | One-line installer, desktop launcher and opt-in self-update | E10 (released), E15-1 | | Not started |
-| [E15](E15-guided-engine-setup.md) | Guided engine setup (install, sign-in) and first-run assistant | E09, E13 | | In progress |
+| [E15](E15-guided-engine-setup.md) | Guided engine setup (install, sign-in) and first-run assistant | E09, E13 | | In progress (E15-1 to E15-5 done) |
 
 Status values: `Not started`, `In progress`, `Done`. Update this table when an epic changes status.
 

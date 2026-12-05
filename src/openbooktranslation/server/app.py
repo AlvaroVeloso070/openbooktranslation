@@ -20,15 +20,20 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.telemetry import TelemetryConfig
 
 from openbooktranslation import __version__
+from openbooktranslation.engines.install.runner import InstallRun, InstallRunner
+from openbooktranslation.engines.locate import find_cli
 from openbooktranslation.engines.registry import EngineRegistry
 from openbooktranslation.pipeline.events import EventBus
 from openbooktranslation.pipeline.jobs import JobManager, settings_engine_factory
 from openbooktranslation.server.errors import ApiError, install_error_handlers
 from openbooktranslation.server.fake_script import override_factory
+from openbooktranslation.server.fake_setup import FakeSetup
 from openbooktranslation.server.health import HealthCache
+from openbooktranslation.server.model_pull import PullManager
 from openbooktranslation.server.routers import (
     blocks,
     config,
+    engine_setup,
     exports,
     jobs,
     projects,
@@ -78,14 +83,16 @@ def create_app(
     options: ServerOptions | None = None,
     sleep: SleepFn = asyncio.sleep,
     health_cache: HealthCache | None = None,
+    install_runner: InstallRunner | None = None,
 ) -> FastAPI:
     """Build the app.
 
     Without ``job_manager``, one is created with its own :class:`EventBus` (keeping a ring
     buffer of recent events for SSE replays); ``options.engine_override`` (``fake``) replaces
     the configured engine of every job. ``sleep`` paces the SSE heartbeats (tests pass a fake
-    clock). Raises :class:`~openbooktranslation.server.fake_script.FakeScriptError` for an
-    invalid engine override.
+    clock). ``install_runner`` runs engine installs (tests shrink its timeout). Raises
+    :class:`~openbooktranslation.server.fake_script.FakeScriptError` for an invalid engine
+    override.
     """
     opts = options or ServerOptions()
     registry = engine_registry or EngineRegistry()
@@ -105,6 +112,8 @@ def create_app(
             engine_factory=factory,
             auto_resume=opts.auto_resume,
         )
+    # Engine setup (E15): simulated under --engine-override fake, real otherwise.
+    fake_setup = FakeSetup() if opts.engine_override == "fake" else None
     state = AppState(
         settings=settings,
         options=opts,
@@ -112,14 +121,33 @@ def create_app(
         manager=job_manager,
         registry=registry,
         health=health_cache
-        or HealthCache(registry, ttl=opts.health_ttl, engine_options=engine_options),
+        or HealthCache(
+            registry,
+            ttl=opts.health_ttl,
+            engine_options=engine_options,
+            override=None if fake_setup is None else fake_setup.health,
+        ),
         run_id=secrets.token_hex(4),
         sleep=sleep,
+        installs=install_runner or InstallRunner(),
+        fake_setup=fake_setup,
+    )
+
+    def on_install_finished(run: InstallRun) -> str | None:
+        return install_finished(state, run)
+
+    state.installs.on_finished = on_install_finished
+    state.pulls = PullManager(
+        engine_setup.default_puller(state),
+        on_finished=lambda _pull: state.health.invalidate(engine_setup.OLLAMA),
     )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         yield
+        await state.installs.shutdown()
+        if state.pulls is not None:
+            await state.pulls.shutdown()
         await state.manager.shutdown()
 
     app = FastAPI(
@@ -138,6 +166,7 @@ def create_app(
     install_error_handlers(app)
     for module in (
         system,
+        engine_setup,
         credentials_router,
         settings_router,
         projects,
@@ -167,6 +196,22 @@ def create_app(
     return app
 
 
+def install_finished(state: AppState, run: InstallRun) -> str | None:
+    """After an install: drop the engine's cached health and locate the tool again (in fake
+    mode, advance the simulation). Returns where the tool is now."""
+    fake = state.fake_setup
+    if fake is not None and fake.simulates(run.engine_id):
+        if run.status == "succeeded":
+            fake.installed(run.engine_id)
+        state.health.invalidate(run.engine_id)
+        return fake.tool_path(run.engine_id)
+    state.health.invalidate(run.engine_id)
+    # A prerequisite (Node.js) is not the engine's tool: the engine's cli_path does not apply.
+    own_tool = run.recipe.engine_id == run.engine_id
+    tool = find_cli(run.recipe.tool, state.settings.cli_path(run.engine_id) if own_tool else None)
+    return None if tool is None else tool.path
+
+
 def _openapi(app: FastAPI) -> dict[str, Any]:
     """The OpenAPI schema, plus the SSE message models (only named in a description)."""
     if app.openapi_schema is None:
@@ -177,7 +222,7 @@ def _openapi(app: FastAPI) -> dict[str, Any]:
             routes=app.routes,
         )
         components: dict[str, Any] = schema.setdefault("components", {}).setdefault("schemas", {})
-        for model in jobs.SSE_MODELS:
+        for model in (*jobs.SSE_MODELS, *engine_setup.SSE_MODELS):
             model_schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
             for name, definition in model_schema.pop("$defs", {}).items():
                 components.setdefault(name, definition)

@@ -9,6 +9,8 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 
 from openbooktranslation.engines.base import MAX_NOTE_CHARS, EngineCapabilities, HealthStatus
+from openbooktranslation.engines.install.plan import InstallPlan
+from openbooktranslation.engines.install.recipes import InstallRecipe
 from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
 from openbooktranslation.pipeline.config import OutputFormat
 from openbooktranslation.pipeline.events import EventType
@@ -514,3 +516,153 @@ class JobEvent(BaseModel):
     job_id: int | None
     at: datetime
     data: dict[str, Any]
+
+
+# ---------------------------------------------------------------- engine setup (E15)
+
+
+class InstallRecipeOut(BaseModel):
+    """An install command, as the consent dialog shows it (ADR 0012)."""
+
+    id: str
+    """Send it back in ``POST /api/engines/{id}/install``."""
+    engine_id: str
+    """The engine it sets up, or ``node`` for the Node.js prerequisite."""
+    tool: str
+    """The command it installs (``claude``, ``codex``, ``gemini``, ``ollama``, ``node``)."""
+    vendor: str
+    os: Literal["linux", "macos", "windows"]
+    method: Literal["script", "winget", "brew", "npm"]
+    command: str
+    """Exactly what runs, as one line (quoted for the OS)."""
+    documented_command: str
+    """The command as the vendor's documentation shows it (to run by hand instead)."""
+    requires: list[str]
+    mode: Literal["background", "terminal"]
+    """``background``: runs in the app, its output streams to ``/install/events``;
+    ``terminal``: opens a terminal window (it needs a password or answers)."""
+    source_url: str
+    """The vendor page that documents the command."""
+    note: str | None = None
+
+    @classmethod
+    def of(cls, recipe: InstallRecipe) -> InstallRecipeOut:
+        return cls(
+            id=recipe.id,
+            engine_id=recipe.engine_id,
+            tool=recipe.tool,
+            vendor=recipe.vendor,
+            os=recipe.os,
+            method=recipe.method,
+            command=recipe.command,
+            documented_command=recipe.documented_command,
+            requires=list(recipe.requires),
+            mode=recipe.mode,
+            source_url=recipe.source_url,
+            note=recipe.note,
+        )
+
+
+class InstallPlanOut(BaseModel):
+    """How the engine's tool would be installed on this computer."""
+
+    engine: str
+    status: Literal["recipe", "manual", "not_needed"]
+    """``recipe``: ``recipe`` can run; ``manual``: nothing applies here, see ``manual_url``;
+    ``not_needed``: the engine has nothing to install (``anthropic-api``, ``fake``)."""
+    recipe: InstallRecipeOut | None = None
+    next_recipe: InstallRecipeOut | None = None
+    """Set when ``recipe`` installs a prerequisite (Node.js): the engine's own recipe, for
+    after it. Ask for the plan again once the prerequisite is installed."""
+    manual_url: str | None = None
+    """The vendor's install instructions (the fallback)."""
+    message: str
+    simulated: bool = False
+    """``True`` under ``--engine-override fake``: the recipe is a harmless simulation."""
+
+    @classmethod
+    def of(cls, plan: InstallPlan, *, simulated: bool = False) -> InstallPlanOut:
+        return cls(
+            engine=plan.engine_id,
+            status=plan.status,
+            recipe=None if plan.recipe is None else InstallRecipeOut.of(plan.recipe),
+            next_recipe=None if plan.next_recipe is None else InstallRecipeOut.of(plan.next_recipe),
+            manual_url=plan.manual_url,
+            message=plan.message,
+            simulated=simulated,
+        )
+
+
+class InstallIn(_In):
+    recipe_id: str = Field(min_length=1, max_length=200)
+    """The ``recipe.id`` of the current plan (409 ``plan_changed`` otherwise)."""
+
+
+InstallOutStatus = Literal[
+    "running", "succeeded", "failed", "cancelled", "timed_out", "terminal_opened", "not_opened"
+]
+
+
+class InstallOut(BaseModel):
+    """An install: a background run, or a terminal window that was (or could not be) opened."""
+
+    id: str | None
+    """The run's id (the prefix of its SSE event ids); ``None`` for a ``terminal`` recipe."""
+    engine: str
+    recipe: InstallRecipeOut
+    status: InstallOutStatus
+    """Background: ``running``, then ``succeeded``, ``failed``, ``cancelled`` or ``timed_out``.
+    Terminal: ``terminal_opened`` (follow the window, then check the engine's health) or
+    ``not_opened`` (no terminal found: show ``recipe.command`` to copy)."""
+    exit_code: int | None = None
+    message: str | None = None
+    tool_path: str | None = None
+    """Where the tool was found after a successful install."""
+    terminal: str | None = None
+    """The terminal that was opened (``terminal`` recipes)."""
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+class LoginOut(BaseModel):
+    """The result of ``POST /api/engines/{id}/login``. The app never sees the window's
+    output; it learns the result from ``GET /api/engines/{id}/health``."""
+
+    engine: str
+    opened: bool
+    """Whether a terminal window was opened. ``False``: show ``command`` to copy."""
+    command: str
+    """The sign-in command with the tool's path, quoted for this OS."""
+    terminal: str | None = None
+    """The terminal used (``wt``, ``cmd``, ``Terminal.app``, ``gnome-terminal``, ...); ``fake``
+    under ``--engine-override fake``, where nothing is opened."""
+    instructions: str
+    """What to do in the window."""
+
+
+class ModelPullIn(_In):
+    name: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._\-/:]*$")
+    """An Ollama model name, e.g. ``gemma3:4b``."""
+
+
+class ModelPullOut(BaseModel):
+    """An Ollama model download."""
+
+    id: str
+    """The prefix of its SSE event ids."""
+    name: str
+    status: Literal["running", "succeeded", "failed", "cancelled"]
+    message: str | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
+
+
+class RecommendedModelOut(BaseModel):
+    """The model the app offers to download first."""
+
+    name: str
+    size: str
+    """Approximate download size, for display (``3.4 GB``)."""
+    description: str
+    installed: bool | None = None
+    """Whether Ollama already has it (``None``: Ollama could not be asked)."""

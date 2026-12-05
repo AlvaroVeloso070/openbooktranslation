@@ -1,6 +1,6 @@
 # E15: Guided engine setup and first-run assistant
 
-**Status:** In progress (E15-1 done) · **Depends on:** E09, E13 (E15-1 can start right away; E14 needs it) · **MVP:** no
+**Status:** In progress (E15-1 to E15-5 done; E15-6 open) · **Depends on:** E09, E13 (E15-1 can start right away; E14 needs it) · **MVP:** no
 
 ## Goal
 
@@ -44,6 +44,8 @@ As a user who started the app from an icon, I want an installed engine to be fou
 - `obt doctor` prints the resolved path and where it was found (`settings`, `PATH`, `standard location`).
 
 ### E15-2 Install recipes
+**Status:** Done (2026-12-05)
+
 As a maintainer, I want install methods to be data, so that fixing a vendor change is a one-line edit.
 
 **Acceptance criteria**
@@ -54,19 +56,21 @@ As a maintainer, I want install methods to be data, so that fixing a vendor chan
   - `mode` (`background`: output streamed to the UI; `terminal`: needs `sudo` or interaction)
   - `source_url` (the vendor page that documents the command)
 - `engines/install/plan.py::plan_install(engine_id, platform, which)` is pure. It returns the first recipe whose prerequisites are met, or the prerequisite's own recipe first (for example Node.js before the Gemini CLI), or "manual" with the documentation link when nothing applies.
-- Initial table. **Check every command against the vendor's documentation when implementing**, and record the date checked in the module.
+- Table, **checked against the vendors' documentation on 2026-12-05** (sources and corrections in `recipes.py` and the notes below):
 
   | Engine | macOS | Linux | Windows |
   |---|---|---|---|
-  | `claude-subscription` | `curl -fsSL https://claude.ai/install.sh \| bash`; alt. `brew install --cask claude-code` | same script | `irm https://claude.ai/install.ps1 \| iex`; alt. `winget install Anthropic.ClaudeCode` |
-  | `codex-cli` | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh`; alt. `brew install --cask codex` | same script | the vendor's PowerShell installer; alt. `npm i -g @openai/codex` |
-  | `gemini-cli` | `npm i -g @google/gemini-cli` (Node ≥ 20; prerequisite `brew install node`) | `npm i -g @google/gemini-cli` (prerequisite: Node.js from the distribution, terminal mode) | `npm i -g @google/gemini-cli` (prerequisite `winget install OpenJS.NodeJS.LTS`) |
-  | `ollama` | `brew install --cask ollama`, else the download page | `curl -fsSL https://ollama.com/install.sh \| sh` (uses `sudo`: terminal mode) | `winget install Ollama.Ollama` |
+  | `claude-subscription` | `curl -fsSL https://claude.ai/install.sh \| bash`; alt. `brew install --cask claude-code` | same script | `irm https://claude.ai/install.ps1 \| iex`; alt. `winget install Anthropic.ClaudeCode` (terminal) |
+  | `codex-cli` | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh`; alt. `brew install --cask codex`, `npm install -g @openai/codex` | same script; alt. npm | `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 \| iex"`; alt. npm |
+  | `gemini-cli` | `npm install -g @google/gemini-cli` (Node.js ≥ 20; prerequisite `brew install node`) | npm (Node.js by hand from nodejs.org: distributions often ship Node < 20) | npm (prerequisite `winget install OpenJS.NodeJS.LTS`, terminal) |
+  | `ollama` | `curl -fsSL https://ollama.com/install.sh \| sh` (terminal: it may ask for a password) | same script (uses `sudo`: terminal mode) | `irm https://ollama.com/install.ps1 \| iex` (silent, per user) |
   | `anthropic-api` | nothing to install (API key field) | | |
 
 - Known risks to handle: the Homebrew `gemini-cli` formula is deprecated (removal planned for 2026-12-18), so npm is the method; the `winget` Codex package may lag behind the vendor's releases.
 
 ### E15-3 Run an installer
+**Status:** Done (2026-12-05)
+
 As a user, I want to click **Install** and see it happen, so that I know what the app is doing on my computer.
 
 **Acceptance criteria**
@@ -81,6 +85,8 @@ As a user, I want to click **Install** and see it happen, so that I know what th
 - `obt engines install <id> [--yes]` does the same from the terminal, printing the command and asking first.
 
 ### E15-4 Sign in through a terminal window
+**Status:** Done (2026-12-05), except the UI polling (E15-6)
+
 As a user, I want a **Sign in** button, so that I do not have to find a terminal and the right command myself.
 
 **Acceptance criteria**
@@ -94,6 +100,8 @@ As a user, I want a **Sign in** button, so that I do not have to find a terminal
 - `obt engines login <id>` prints the command and, with `--open`, opens the terminal.
 
 ### E15-5 Ollama model download
+**Status:** Done (2026-12-05), except the UI (E15-6)
+
 As a user of Ollama, I want to download a model from the app, so that I do not need `ollama pull`.
 
 **Acceptance criteria**
@@ -120,13 +128,13 @@ As a first-time user, I want the app to walk me through getting an engine ready,
 ## Required tests
 - [x] `locate.find_cli` per OS with a fake file system: override first, then `PATH`, then each standard location; a non-executable file is skipped; `child_env` prepends the tool's and `node`'s folders.
 - [x] Engines use `locate`: a tool present only in a standard location is `ok`/`auth_required`, not `not_installed` (existing engine tests extended).
-- [ ] `plan_install` for every engine × OS × prerequisite combination in the table, including "prerequisite first" and "manual".
-- [ ] Recipe hygiene: every recipe has a `https` `source_url` and a non-empty `argv`; one-liners are only in `bash -c`/`powershell -Command` form; nothing contains `sudo` in `background` mode.
-- [ ] Runner with fake commands (`python -c` printing lines and exiting with codes): streamed lines, exit code, timeout, cancel, the one-at-a-time rule.
-- [ ] `open_terminal` builds the right argv for each OS and terminal (subprocess mocked) and falls back to "copy this command".
-- [ ] API: install, login and pull routes refuse a missing or foreign `Origin` (403) and a stale `recipe_id` (409); a finished install drops the cached health.
-- [ ] **Credential guard:** `tests/credential_guard.py` runs over the new modules; the login route never captures the terminal's output; no new code reads `~/.claude`, `~/.codex` or `~/.gemini`.
-- [ ] Ollama `pull_model` with a mocked HTTP stream: progress, error, Ollama not running.
+- [x] `plan_install` for every engine × OS × prerequisite combination in the table, including "prerequisite first" and "manual".
+- [x] Recipe hygiene: every recipe has a `https` `source_url` and a non-empty `argv`; one-liners are only in `bash -c`/`powershell -Command` form; nothing contains `sudo` in `background` mode.
+- [x] Runner with fake commands (`python -c` printing lines and exiting with codes): streamed lines, exit code, timeout, cancel, the one-at-a-time rule.
+- [x] `open_terminal` builds the right argv for each OS and terminal (subprocess mocked) and falls back to "copy this command".
+- [x] API: install, login and pull routes refuse a missing or foreign `Origin` (403) and a stale `recipe_id` (409); a finished install drops the cached health.
+- [x] **Credential guard:** `tests/credential_guard.py` runs over the new modules; the login route never captures the terminal's output; no new code reads `~/.claude`, `~/.codex` or `~/.gemini`.
+- [x] Ollama `pull_model` with a mocked HTTP stream: progress, error, Ollama not running.
 - [ ] `onboarding_completed` defaults and the upgrade rule (existing projects or a working engine → `true`).
 - [ ] Vitest: each assistant step and state; `EngineSetupActions` in the Engines panel; polling stops on `ok` and on cancel.
 - [ ] Playwright (`--engine-override fake`, plus a fake recipe that only exists in fake mode): first start shows the assistant; install log streams; sign-in waits then turns *Ready*; the updates answer is saved; the assistant does not reappear.
@@ -141,7 +149,7 @@ As a first-time user, I want the app to walk me through getting an engine ready,
 
 ## Definition of Done
 - [ ] Global [Definition of Done](README.md#definition-of-done)
-- [ ] Every install command in `recipes.py` checked against the vendor's documentation, with the date recorded.
+- [x] Every install command in `recipes.py` checked against the vendor's documentation, with the date recorded.
 - [ ] Demonstrated on clean machines: from a fresh install (E14), the assistant installs and signs in to Claude on Linux, macOS and Windows; Ollama with a pulled model on at least one OS; an app started from the menu icon finds a tool installed in a standard location.
 
 ## Kick-off prompt
@@ -149,6 +157,17 @@ As a first-time user, I want the app to walk me through getting an engine ready,
 
 ## Notes / follow-ups
 - E15-1 decisions: the setting is `engines.<id>.cli_path` in `settings.yaml` (only engines with a `cli_name` in the registry accept one; an absolute path, `~` expanded), exposed as `engines` in `GET/PUT /api/settings` and merged by engine id. It may name the executable or its folder; one that is neither is skipped and the lookup goes on (`obt doctor` reports it). The server's health checks and every job read it at use time, and a change drops the engine's cached health. Tests point the standard locations at an empty tree (`tests/conftest.py`), so the suite never finds the developer's own tools outside `PATH`.
+- E15-2 to E15-5 decisions (2026-12-05):
+  - **Corrections to the initial table** after checking the vendors' pages: Ollama documents neither Homebrew (the cask is now the community `ollama-app`) nor WinGet, so macOS uses Ollama's script (terminal mode: it may ask for a password for the `/usr/local/bin` link) and Windows its PowerShell script (`irm https://ollama.com/install.ps1 | iex`, a silent per-user install); OpenAI documents no WinGet package for Codex, so Windows uses its PowerShell installer, then npm. The Linux Node.js prerequisite is not automated: distributions often ship Node < 20 and a system npm needs `sudo` for `-g`, so the plan answers `manual` with https://nodejs.org/en/download.
+  - `winget` recipes are `terminal` mode: winget may ask to accept its source agreements, which would hang in the background. Background installers run with stdin closed, so any prompt fails fast instead.
+  - The plan's `which` is `locate.find_cli`, so a requirement installed in a standard folder (npm right after Node.js) counts; the runner resolves `argv[0]` the same way and runs with `child_env`.
+  - A normal installer exit does not kill its process group (installers may start services such as the Ollama server); cancel and the timeout do (`killpg`, `taskkill /F /T` on Windows, inside `runner.py`).
+  - The stricter `Origin` rule is a FastAPI dependency (`security.require_app_origin`) on the write routes only (install, cancel, login, pull, cancel pull); the plan, status and SSE reads keep the usual rules since a same-origin `EventSource` sends no `Origin`. The login route takes no body.
+  - Extra routes for the UI: `GET /api/engines/{id}/install` (latest install, to reattach), `GET /api/engines/ollama/models/recommended` and `GET`/`DELETE /api/engines/ollama/models/pull`. Progress of a model download is thinned to a status change or two events a second.
+  - Fake mode (`--engine-override fake`, `server/fake_setup.py`) gives the E15-6 Playwright specs a full flow: `fake.<engine>` recipes (the server's Python prints six lines), simulated health (`not_installed` → `auth_required`/Ollama `error` → `ok`), a sign-in that opens nothing (`terminal: "fake"`) and a simulated model download. It is built only for that override; the CLI never uses it.
+  - The test suite refuses to start any installer but its own `python -c` fakes, to open a real terminal, or to run `obt engines install`'s foreground installer (`tests/conftest.py`).
+  - Recommended Ollama model: `gemma3:4b` (about 3.4 GB, 128K context, 140+ languages); `gemma4:e4b` is newer but 6.6 GB or more. Revisit when a small translation-tuned model fits the JSON output contract.
+- Left for E15-6: the onboarding assistant, `EngineSetupActions`, the 5-second health polling while signing in, `onboarding_completed`, the Vitest and Playwright items, and replacing the registry's `setup_hint` texts with actions.
 - E15-1 leaves the setup hints of the registry (`setup_hint`) as text; E15-6 replaces them with actions.
 - The Gemini CLI's distribution is changing (Homebrew formula deprecated); revisit the `gemini-cli` engine and its recipe when Google settles on a successor.
 - A private Node.js runtime for npm-based CLIs was rejected (ADR 0012); revisit if installing Node through the OS package manager proves to be a common failure.

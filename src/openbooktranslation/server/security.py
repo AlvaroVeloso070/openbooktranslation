@@ -28,7 +28,10 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from fastapi import Depends, Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from openbooktranslation.server.errors import ApiError
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", ""})  # noqa: S104 - names, not a bind
@@ -155,8 +158,7 @@ class LocalSecurityMiddleware:
                 return True
             parts = urlsplit(referer)
             origin = f"{parts.scheme}://{parts.netloc}"
-        parts = urlsplit(origin)
-        return parts.scheme in ("http", "https") and parts.netloc.lower() == host.lower()
+        return same_origin(origin, host)
 
     def _limit(self) -> int | None:
         """The body size limit now (a callable limit follows settings changed at runtime)."""
@@ -225,6 +227,34 @@ class _RequestState:
 
 class BodyTooLarge(Exception):
     """Raised while reading a request body that exceeds the limit (mapped to 413)."""
+
+
+def same_origin(origin: str, host: str) -> bool:
+    """Whether ``origin`` (an ``Origin`` header) is the app's own origin for ``host``."""
+    parts = urlsplit(origin)
+    return parts.scheme in ("http", "https") and parts.netloc.lower() == host.lower()
+
+
+FORBIDDEN_ORIGIN_MESSAGE = (
+    "this action must come from the app itself (an Origin header equal to the app's origin)"
+)
+
+
+def require_app_origin(request: Request) -> None:
+    """FastAPI dependency for the routes that run installers or open terminals (ADR 0012
+    decision 2): the request must carry an ``Origin`` equal to the app's own origin.
+
+    Stricter than :class:`LocalSecurityMiddleware`, which lets requests without ``Origin``
+    (scripts, ``curl``) through: these routes refuse them with 403 ``forbidden_origin``.
+    """
+    origin = request.headers.get("origin")
+    host = request.headers.get("host", "")
+    if origin is None or not host or not same_origin(origin, host):
+        raise ApiError(403, "forbidden_origin", FORBIDDEN_ORIGIN_MESSAGE)
+
+
+AppOriginDep = Depends(require_app_origin)
+"""Use as ``dependencies=[AppOriginDep]`` on a route."""
 
 
 def _headers(scope: Scope) -> dict[str, str]:
