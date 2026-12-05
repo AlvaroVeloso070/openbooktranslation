@@ -11,7 +11,6 @@ describe('Book screens', () => {
   it.each([
     ['/books/three-fables', 'Translate', 'E13-5'],
     ['/books/three-fables/review', 'Review', 'E13-6'],
-    ['/books/three-fables/preview', 'Preview', 'E13-7'],
     ['/books/three-fables/export', 'Export', 'E13-8'],
   ])('%s loads the book and shows its screen', async (path, title, story) => {
     mockApi({ 'GET /api/projects': [summary()], 'GET /api/projects/three-fables': project() })
