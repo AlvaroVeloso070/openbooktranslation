@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { project } from '@/lib/testing/fixtures'
 import { MockXhr } from '@/lib/testing/mockXhr'
+import { settingsOut } from '@/lib/testing/settings'
 import { useLibrary } from '@/stores/library'
 import { useUi } from '@/stores/ui'
 
@@ -15,15 +16,21 @@ beforeEach(() => {
   vi.stubGlobal('XMLHttpRequest', MockXhr)
   vi.spyOn(toast, 'error').mockImplementation(() => 1)
   vi.stubGlobal('navigator', { ...navigator, language: 'de' })
-  mockApi({
+  serve()
+})
+
+function serve(routes: Record<string, unknown> = {}) {
+  return mockApi({
     'GET /api/projects': [],
     'GET /api/presets': [
       { name: 'fast', config: {} },
       { name: 'quality', config: {} },
     ],
     'GET /api/projects/three-fables': project(),
+    'GET /api/settings': settingsOut(),
+    ...routes,
   })
-})
+}
 afterEach(() => vi.unstubAllGlobals())
 
 async function openSheet(file = epub()) {
@@ -80,6 +87,26 @@ describe('Import sheet', () => {
     expect(useLibrary.getState().books.map((b) => b.slug)).toEqual(['three-fables'])
     expect(localStorage.getItem('obt.import.targetLanguage')).toBe('de')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a book' })).not.toBeInTheDocument())
+  })
+
+  it('starts from the default target language and preset of the settings', async () => {
+    localStorage.setItem('obt.import.targetLanguage', 'it')
+    serve({ 'GET /api/settings': settingsOut({ default_target_language: 'fr', default_preset: 'quality' }) })
+    const { dialog, user } = await openSheet()
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: 'Translate into' })).toHaveTextContent('French'))
+    expect(within(dialog).getByRole('radio', { name: /Careful/ })).toHaveAttribute('aria-checked', 'true')
+    await user.click(within(dialog).getByRole('radio', { name: /Quick/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Add to library' }))
+    const form = MockXhr.last.body as FormData
+    expect(form.get('target_language')).toBe('fr')
+    expect(form.get('preset')).toBe('fast')
+  })
+
+  it('falls back to the last target language used when the settings name none', async () => {
+    localStorage.setItem('obt.import.targetLanguage', 'it')
+    const { dialog } = await openSheet()
+    expect(within(dialog).getByRole('combobox', { name: 'Translate into' })).toHaveTextContent('Italian')
+    expect(within(dialog).getByRole('radio', { name: /Quick/ })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('sends the source language when one is chosen', async () => {

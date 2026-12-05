@@ -3,6 +3,9 @@
  * the target language, the source language and the preset, then uploads it
  * (`POST /api/projects`) with a progress bar. Errors stay in the sheet with the server's message
  * and hint (e.g. a PDF without the `pdf` extra).
+ *
+ * The target language starts from the settings' `default_target_language`, else the last one
+ * used, else the browser's; the preset from `default_preset`, else Quick.
  */
 import { AlertCircle, FileText } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -21,6 +24,7 @@ import { importBook } from '@/lib/api/upload'
 import { formatBytes } from '@/lib/format'
 import { defaultTargetLanguage, isLanguageTag } from '@/lib/languages'
 import { cn } from '@/lib/utils'
+import { FALLBACK_PRESET, useAppSettings } from '@/stores/appSettings'
 import { useLibrary } from '@/stores/library'
 import { useUi } from '@/stores/ui'
 
@@ -30,9 +34,8 @@ const PRESET_TEXT: Record<string, { name: string; text: string }> = {
   quality: { name: 'Careful', text: 'Reads the book first for names and style, then checks every chapter. Slower.' },
 }
 const DEFAULT_PRESETS = ['fast', 'quality']
-const DEFAULT_PRESET = 'fast'
 
-/** The last target language chosen, remembered for the next import. */
+/** The last target language chosen, remembered for the next import when the settings name none. */
 const TARGET_KEY = 'obt.import.targetLanguage'
 
 function savedTarget(): string {
@@ -57,10 +60,18 @@ export function ImportSheet() {
 
 function ImportForm({ file }: { file: File }) {
   const navigate = useNavigate()
-  const [target, setTarget] = useState(savedTarget)
+  // Until the user picks, the language and the preset follow the app settings
+  // (`default_target_language`, `default_preset`), which may arrive after the sheet opens.
+  const settings = useAppSettings((s) => s.settings)
+  const [lastTarget] = useState(savedTarget)
+  const [picked, setTarget] = useState<string | null>(null)
   const [source, setSource] = useState('auto')
   const [presets, setPresets] = useState<string[]>(DEFAULT_PRESETS)
-  const [preset, setPreset] = useState(DEFAULT_PRESET)
+  const [pickedPreset, setPreset] = useState<string | null>(null)
+  const settingsTarget = settings?.default_target_language
+  const target = picked ?? (settingsTarget && isLanguageTag(settingsTarget) ? settingsTarget : lastTarget)
+  const settingsPreset = settings?.default_preset
+  const preset = pickedPreset ?? (settingsPreset && presets.includes(settingsPreset) ? settingsPreset : FALLBACK_PRESET)
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const abort = useRef<AbortController | null>(null)
@@ -70,6 +81,7 @@ function ImportForm({ file }: { file: File }) {
 
   useEffect(() => {
     let live = true
+    void useAppSettings.getState().load()
     api.presets({ toast: false }).then(
       (list) => live && list.length > 0 && setPresets(list.map((p) => p.name)),
       () => undefined, // keep the built-in names
