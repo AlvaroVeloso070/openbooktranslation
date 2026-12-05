@@ -1,60 +1,87 @@
 import { readFileSync } from 'node:fs'
-import { expect, importBook, runToCompletion, test } from './helpers'
+import { expect, expectTranslated, importBook, paragraph, test, toasts } from './helpers'
 
 // The main server's fake engine answers the analysis with two names and the LLM review with
 // every block's translation plus " (revisto)" (playwright.config.ts).
-test('analyze, translate with the quality preset, see findings and corrections, export bilingual', async ({ page }) => {
-  const slug = await importBook(page, 'pt-BR')
+test('analyze, translate with the Careful preset, see findings and corrections, export bilingual', async ({ page }) => {
+  const slug = await importBook(page, { preset: 'Quick' })
 
-  // Configure: the quality preset turns the analysis and the review on.
-  await page.getByLabel('Preset', { exact: true }).selectOption('quality')
-  await page.getByRole('button', { name: 'Apply preset' }).click()
-  await expect(page.getByRole('checkbox', { name: /Analyze the book first/ })).toBeChecked()
-  await expect(page.getByRole('checkbox', { name: /Check the translation/ })).toBeChecked()
-  await expect(page.getByRole('checkbox', { name: /Let the engine correct/ })).toBeChecked()
-  await page.getByLabel('Blocks to send').selectOption('all')
-  await page.getByRole('button', { name: 'Save settings' }).click()
-  await expect(page.getByText('All changes saved.')).toBeVisible()
+  // Book settings: the Careful preset turns the analysis and the review on.
+  await page.getByRole('button', { name: 'Book settings' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Book settings' })
+  await sheet.getByRole('combobox', { name: 'Preset' }).click()
+  await page.getByRole('option', { name: 'Careful' }).click()
+  await sheet.getByRole('button', { name: 'Apply preset' }).click()
+  await expect(sheet.getByRole('switch', { name: 'Analyze the book first' })).toBeChecked()
+  await expect(sheet.getByRole('switch', { name: 'Check the translation' })).toBeChecked()
+  await expect(sheet.getByRole('switch', { name: 'Let the engine correct its translation' })).toBeChecked()
+  await sheet.getByRole('combobox', { name: 'Paragraphs to send' }).click()
+  await page.getByRole('option', { name: 'All of them (more requests)' }).click()
+  await expect(sheet.getByRole('button', { name: 'Run analysis now' })).toBeDisabled()
+  await sheet.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(sheet.getByText('All changes saved')).toBeVisible()
 
   // Run the analysis now: new glossary entries and style notes.
-  await page.getByRole('button', { name: 'Run analysis now' }).click()
-  await expect(page.getByText('Analysis done: 2 new glossary entries (2 proposed).')).toBeVisible()
-  await expect(page.getByLabel('Term 1')).toHaveValue('Fox')
-  await expect(page.getByLabel('Translation 1')).toHaveValue('Raposa')
-  await expect(page.getByText('From the analysis · name')).toHaveCount(2)
-  await expect(page.getByRole('textbox', { name: 'Style notes' })).toHaveValue('Plain, lively fable prose for young readers.')
-  await expect(page.getByText(/Last analyzed/)).toBeVisible()
+  await sheet.getByRole('button', { name: 'Run analysis now' }).click()
+  await expect(toasts(page).getByText('Analysis done: 2 new glossary entries')).toBeVisible()
+  await expect(sheet.getByRole('textbox', { name: 'Term 1' })).toHaveValue('Fox')
+  await expect(sheet.getByRole('textbox', { name: 'Translation 1' })).toHaveValue('Raposa')
+  await expect(sheet.getByText('From the analysis · name')).toHaveCount(2)
+  await expect(sheet.getByRole('textbox', { name: 'Style notes' })).toHaveValue('Plain, lively fable prose for young readers.')
+  await expect(sheet.getByText(/Last analyzed/)).toBeVisible()
+  await sheet.getByRole('button', { name: 'Close' }).first().click()
+  await expect(sheet).toBeHidden()
 
-  // Translate: the review runs after the translation and corrects every block.
-  await runToCompletion(page, slug)
-  await expect(page.getByText(/^Checks: \d+ findings? in \d+ blocks?; the engine corrected \d+ blocks?\.$/)).toBeVisible()
+  // Translate: the review runs after the translation and corrects every paragraph.
+  await page.getByRole('button', { name: 'Start translation' }).click()
+  await expectTranslated(page)
+  const quality = page.getByRole('region', { name: 'Quality' })
+  await expect(quality.getByRole('status')).toHaveText(/^Checks: \d+ findings? in \d+ blocks?; the engine corrected \d+ blocks?\.$/)
+  await expect(quality).toContainText(/Glossary \d+/)
 
-  // Review: the blocks the review corrected, with the change.
-  await page.goto(`/projects/${slug}/review`)
-  await page.getByRole('button', { name: /The Fox and the Grapes/ }).click()
-  await page.getByLabel('Quality', { exact: true }).selectOption('revised')
-  const row = page.locator('tr[data-block]').nth(1)
-  await expect(row.locator('td.target')).toContainText('(revisto)')
-  await row.getByText('Corrected by the review').click()
-  await expect(row.getByLabel('Changes made by the review').locator('ins')).toContainText('(revisto)')
+  // Review: the paragraphs the review corrected, with the change.
+  await quality.getByRole('link', { name: 'Review them' }).click()
+  await expect(page).toHaveURL(new RegExp(`/books/${slug}/review$`))
+  const show = page.getByRole('radiogroup', { name: 'Show' })
+  await show.getByRole('radio', { name: 'Corrected' }).click()
+  const corrected = paragraph(page, 'I. The Fox and the Grapes', 2)
+  await expect(corrected).toContainText('(revisto)')
+  await expect(corrected).toContainText('Corrected')
+  await corrected.click()
+  await expect(corrected.getByText('Corrected by the review')).toBeVisible()
+  await corrected.getByRole('button', { name: 'Show changes' }).click()
+  await expect(corrected.getByRole('insertion')).toContainText('(revisto)')
+  await expect(corrected.getByRole('button', { name: 'Hide changes' })).toHaveAttribute('aria-pressed', 'true')
 
-  // The fake translations keep the English "Fox": the glossary check flags them (and the
-  // findings show on the blocks).
-  await page.getByLabel('Quality', { exact: true }).selectOption('glossary')
-  const flagged = page.locator('tr[data-block]').first()
-  await expect(flagged.getByText(/^QA \d+$/)).toBeVisible()
-  await expect(flagged.getByRole('list', { name: 'Quality findings' })).toContainText("glossary: 'Fox' should be translated as 'Raposa'")
+  // The fake translations keep the English "Fox": the glossary check flags them, and the
+  // finding shows on the paragraph.
+  await show.getByRole('radio', { name: /^Needs attention/ }).click()
+  const flagged = paragraph(page, 'I. The Fox and the Grapes', 1)
+  await expect(flagged).toContainText('Glossary')
+  await flagged.click()
+  await expect(flagged).toContainText(/Fox.*Raposa/)
+  await expect(flagged.getByRole('button', { name: 'Mark as fine' })).toBeVisible()
 
   // Export: the bilingual EPUB keeps the original and adds the translation.
-  await page.goto(`/projects/${slug}/export`)
-  await page.getByLabel('Format').selectOption('bilingual-epub')
-  await expect(page.getByText(/Each paragraph of the original is followed by its translation/)).toBeVisible()
-  await page.getByRole('button', { name: 'Build export' }).click()
-  await expect(page.getByRole('heading', { name: /\.bilingual\.epub$/ })).toBeVisible()
-  const downloadPromise = page.waitForEvent('download')
-  await page.getByRole('link', { name: 'Download', exact: true }).click()
-  const download = await downloadPromise
+  await page.goto(`/books/${slug}/export`)
+  await page
+    .getByRole('radiogroup', { name: 'Format' })
+    .getByRole('radio', { name: /^Bilingual EPUB/ })
+    .click()
+  await page
+    .getByRole('radiogroup', { name: 'Reading on' })
+    .getByRole('radio', { name: /^Any reading app/ })
+    .click()
+  await page.getByRole('button', { name: 'Export Bilingual EPUB' }).click()
+  const report = page.getByRole('region', { name: 'Export report' })
+  await expect(report).toContainText(/\.pt-BR\.bilingual\.epub/)
+  const downloading = page.waitForEvent('download')
+  await report.getByRole('link', { name: 'Download' }).click()
+  const download = await downloading
   expect(download.suggestedFilename()).toMatch(/\.pt-BR\.bilingual\.epub$/)
-  const bytes = readFileSync(await download.path())
-  expect(bytes.subarray(0, 2).toString()).toBe('PK')
+  expect(
+    readFileSync(await download.path())
+      .subarray(0, 2)
+      .toString(),
+  ).toBe('PK')
 })

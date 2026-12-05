@@ -1,11 +1,15 @@
 import { defineConfig, devices } from '@playwright/test'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 
 // End-to-end specs (web/e2e/) run against the real server, `obt serve --engine-override fake`,
 // with a throwaway data directory: two servers, one whose fake engine answers the quality
 // stages and one whose fake engine is scripted to hit a rate limit (OBT_FAKE_ENGINE_SCRIPT). The UI must be built first (`pnpm build`).
+//
+// Neither server may touch the OS keychain: keyring loads the in-memory backend of
+// tests/helpers/e2e_keyring.py (PYTHON_KEYRING_BACKEND, with the repository root on PYTHONPATH),
+// so the settings spec saves and removes a fake API key in the server's memory only.
 //
 // The config is evaluated by the runner and by every worker; the temp directory is created once
 // and handed down through the environment.
@@ -49,6 +53,10 @@ if (!process.env.OBT_E2E_TMP) {
 }
 const TMP = process.env.OBT_E2E_TMP
 
+// The servers inherit this environment: an ANTHROPIC_API_KEY of the developer's would win over
+// the key the settings spec saves (and the spec expects none).
+delete process.env.ANTHROPIC_API_KEY
+
 function server(port: number, dataDir: string, env: Record<string, string> = {}) {
   return {
     command: `uv run obt --data-dir "${join(TMP, dataDir)}" serve --no-browser --port ${port} --engine-override fake`,
@@ -58,7 +66,12 @@ function server(port: number, dataDir: string, env: Record<string, string> = {})
     timeout: 120_000,
     stdout: 'ignore' as const,
     stderr: 'pipe' as const,
-    env: { ...env, OBT_LOG_LEVEL: 'WARNING' },
+    env: {
+      ...env,
+      OBT_LOG_LEVEL: 'WARNING',
+      PYTHON_KEYRING_BACKEND: 'tests.helpers.e2e_keyring.Keyring',
+      PYTHONPATH: [ROOT, process.env.PYTHONPATH].filter(Boolean).join(delimiter),
+    },
   }
 }
 
@@ -76,6 +89,7 @@ export default defineConfig({
   use: {
     ...devices['Desktop Chrome'],
     viewport: { width: 1280, height: 800 },
+    locale: 'en-US',
     trace: 'retain-on-failure',
     acceptDownloads: true,
   },
