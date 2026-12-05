@@ -39,6 +39,8 @@ ALLOWED = (
     "ISC",
     "ISC License",
     "ISC License (ISCL)",
+    # Pillow (cover images, E11): the permissive HPND/MIT-CMU license (ADR 0008).
+    "MIT-CMU",
 )
 
 COPYLEFT = re.compile(r"\b(A|L)?GPL|General Public License", re.IGNORECASE)

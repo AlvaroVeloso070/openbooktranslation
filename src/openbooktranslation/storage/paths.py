@@ -30,6 +30,9 @@ GLOSSARY_FILENAME = "glossary.yaml"
 OUTPUT_DIRNAME = "output"
 LOCK_FILENAME = ".lock"
 SOURCE_STEM = "source"
+COVER_STEM = "cover"
+COVER_SUFFIXES = (".jpg", ".png")
+"""Suffixes of the user's cover image (it is stored normalized, as JPEG or PNG)."""
 
 SLUG_MAX_LENGTH = 64
 FALLBACK_SLUG = "book"
@@ -169,6 +172,21 @@ class ProjectPaths:
             if path.is_file():
                 return path
         raise FileNotFoundError(f"no source file in {self.root}")
+
+    @property
+    def cover(self) -> Path | None:
+        """The cover image chosen by the user for exports (``cover.jpg`` or ``cover.png``)."""
+        for suffix in COVER_SUFFIXES:
+            path = self.root / f"{COVER_STEM}{suffix}"
+            if path.is_file():
+                return path
+        return None
+
+    def cover_for(self, suffix: str) -> Path:
+        """Where a cover image with this suffix (``.jpg`` or ``.png``) is stored."""
+        if suffix not in COVER_SUFFIXES:
+            raise ValueError(f"invalid cover suffix: {suffix!r}")
+        return self.root / f"{COVER_STEM}{suffix}"
 
     def source_for(self, suffix: str) -> Path:
         """The source file path for a format's file suffix, e.g. ``".epub"``."""

@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from .conftest import Api, wait_until_idle
 
@@ -103,3 +104,95 @@ async def test_a_symlink_out_of_the_output_folder_is_not_served(api: Api, tmp_pa
     response = await api.client.get(f"/api/projects/{project.slug}/exports/link.md")
 
     assert response.status_code == 404
+
+
+# ---------------------------------------------------------------- cover (E11)
+
+
+def png(size: tuple[int, int] = (400, 640), mode: str = "RGB") -> bytes:
+    out = BytesIO()
+    Image.new(mode, size, (10, 20, 30)).save(out, format="PNG")
+    return out.getvalue()
+
+
+async def test_epub_exports_report_the_e_reader_optimization(api: Api, tmp_path: Path) -> None:
+    project = await api.import_epub(tmp_path)
+
+    report = (await api.client.post(f"/api/projects/{project.slug}/exports")).json()
+
+    assert report["pages"] == 4
+    assert report["cover"] == "found"
+    assert "SVG" in report["warnings"][0]
+
+
+async def test_a_cover_is_uploaded_shown_used_and_removed(api: Api, tmp_path: Path) -> None:
+    project = await api.import_epub(tmp_path)
+    base = f"/api/projects/{project.slug}"
+    assert (await api.client.get(base)).json()["cover_url"] is None
+    assert (await api.client.get(f"{base}/cover")).status_code == 404
+
+    uploaded = await api.client.put(
+        f"{base}/cover", files={"file": ("cover.png", png(), "image/png")}
+    )
+
+    assert uploaded.status_code == 200
+    cover = uploaded.json()
+    assert (cover["media_type"], cover["width"], cover["height"]) == ("image/png", 400, 640)
+    assert cover["url"].startswith(f"{base}/cover?v=")
+    assert (await api.client.get(base)).json()["cover_url"] == cover["url"]
+    image = await api.client.get(cover["url"])
+    assert image.status_code == 200
+    assert image.headers["content-type"] == "image/png"
+    assert image.content == png()
+    report = (await api.client.post(f"{base}/exports")).json()
+    assert report["cover"] == "custom"
+    assert report["warnings"] == []
+
+    removed = await api.client.delete(f"{base}/cover")
+
+    assert removed.status_code == 204
+    assert (await api.client.get(base)).json()["cover_url"] is None
+    assert (await api.client.delete(f"{base}/cover")).status_code == 204
+    assert (await api.client.post(f"{base}/exports")).json()["cover"] == "found"
+
+
+async def test_an_uploaded_cover_is_normalized(api: Api, tmp_path: Path) -> None:
+    project = await api.import_epub(tmp_path)
+
+    uploaded = await api.client.put(
+        f"/api/projects/{project.slug}/cover",
+        files={"file": ("cover.png", png((3200, 5120), "RGBA"), "image/png")},
+    )
+
+    cover = uploaded.json()
+    assert (cover["media_type"], cover["width"], cover["height"]) == ("image/jpeg", 1600, 2560)
+    image = await api.client.get(cover["url"])
+    assert image.headers["content-type"] == "image/jpeg"
+
+
+async def test_an_unusable_cover_is_a_415(api: Api, tmp_path: Path) -> None:
+    project = await api.import_epub(tmp_path)
+
+    response = await api.client.put(
+        f"/api/projects/{project.slug}/cover",
+        files={"file": ("cover.jpg", b"<svg/>", "image/jpeg")},
+    )
+
+    assert response.status_code == 415
+    assert response.json()["error"]["code"] == "unsupported_media_type"
+    assert project.paths.cover is None
+
+
+async def test_a_too_large_cover_is_a_413(
+    api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("openbooktranslation.server.routers.exports.MAX_COVER_BYTES", 100)
+    project = await api.import_epub(tmp_path)
+
+    response = await api.client.put(
+        f"/api/projects/{project.slug}/cover",
+        files={"file": ("cover.png", png(), "image/png")},
+    )
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "too_large"

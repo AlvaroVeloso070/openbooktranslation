@@ -1,6 +1,8 @@
 <!--
 	Export: pick a format, build the translated book, download it, and read the report
-	(untranslated, failed and edited counts; blocks whose markup could not be kept).
+	(untranslated, failed and edited counts; blocks whose markup could not be kept). EPUB books
+	can get a cover of the user's choice; EPUB exports report their e-reader optimization
+	(pages, cover, warnings).
 -->
 <script lang="ts">
 	import { api } from '#lib/api/client.ts';
@@ -21,6 +23,16 @@
 	let building = $state(false);
 	let report = $state<ExportOut | null>(null);
 	let files = $state<ExportFileOut[]>([]);
+	let coverUrl = $state<string | null>(untrack(() => project.cover_url ?? null));
+	let coverBusy = $state(false);
+	let coverInput = $state<HTMLInputElement | null>(null);
+
+	const epubBook = $derived(project.output_formats.some((f) => f === 'epub' || f === 'bilingual-epub'));
+	const coverLabels: Record<string, string> = {
+		found: "the book's own",
+		custom: 'your image',
+		none: 'none'
+	};
 
 	const remaining = $derived(
 		project.progress.pending + project.progress.in_progress + project.progress.failed
@@ -36,6 +48,36 @@
 	}
 
 	onMount(() => void loadFiles());
+
+	async function chooseCover(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		coverBusy = true;
+		try {
+			const cover = await api.uploadCover(project.slug, file);
+			coverUrl = cover.url;
+			toasts.success('Cover saved. It is used by the next EPUB exports.');
+		} catch {
+			// toast shown
+		} finally {
+			coverBusy = false;
+		}
+	}
+
+	async function removeCover() {
+		coverBusy = true;
+		try {
+			await api.deleteCover(project.slug);
+			coverUrl = null;
+			toasts.success("Cover removed. Exports use the book's own cover.");
+		} catch {
+			// toast shown
+		} finally {
+			coverBusy = false;
+		}
+	}
 
 	async function build() {
 		building = true;
@@ -79,6 +121,47 @@
 		{/if}
 	</section>
 
+	{#if epubBook}
+		<section class="panel cover" aria-labelledby="export-cover">
+			<h2 id="export-cover">Cover</h2>
+			<div class="cover-row">
+				{#if coverUrl}
+					<img class="cover-image" src={coverUrl} alt="The chosen cover" />
+				{:else}
+					<div class="cover-image cover-empty" aria-hidden="true"></div>
+				{/if}
+				<div class="cover-text">
+					<p class="muted small">
+						{#if coverUrl}
+							EPUB exports use this cover.
+						{:else}
+							EPUB exports use the book's own cover. Choose an image to use your own (JPEG, PNG or WebP).
+						{/if}
+						Exports are prepared for Kindle and Kobo: the cover fills the screen and the book shows page numbers.
+					</p>
+					<div class="row">
+						<input
+							bind:this={coverInput}
+							id="export-cover-file"
+							class="visually-hidden"
+							type="file"
+							aria-label="Cover image"
+							tabindex="-1"
+							accept="image/jpeg,image/png,image/webp,image/gif"
+							onchange={chooseCover}
+						/>
+						<Button busy={coverBusy} onclick={() => coverInput?.click()}>
+							{coverUrl ? 'Change cover' : 'Choose cover'}
+						</Button>
+						{#if coverUrl}
+							<Button disabled={coverBusy} onclick={removeCover}>Remove cover</Button>
+						{/if}
+					</div>
+				</div>
+			</div>
+		</section>
+	{/if}
+
 	{#if report}
 		<section class="panel report" aria-labelledby="export-report" aria-live="polite">
 			<div class="report-head">
@@ -110,6 +193,16 @@
 			<p class="muted small">
 				{formatBytes(report.size)}. Untranslated and failed blocks keep the original text.
 			</p>
+			{#if report.cover != null}
+				<p class="small ereader">
+					Ready for Kindle and Kobo: {report.pages == null
+						? 'no page numbers'
+						: `${formatNumber(report.pages)} pages`}, cover: {coverLabels[report.cover] ?? report.cover}.
+				</p>
+			{/if}
+			{#each report.warnings ?? [] as warning (warning)}
+				<p class="field-error">{warning}</p>
+			{/each}
 			{#if report.invalid.length > 0}
 				<p class="field-error">
 					{report.invalid.length} blocks broke the formatting and kept the original text:
@@ -209,5 +302,35 @@
 
 	.small {
 		font-size: var(--step--1);
+	}
+
+	.cover {
+		display: grid;
+		gap: 1rem;
+	}
+
+	.cover-row {
+		display: flex;
+		gap: 1.25rem;
+		align-items: flex-start;
+	}
+
+	.cover-text {
+		display: grid;
+		gap: 0.75rem;
+	}
+
+	.cover-image {
+		width: 6rem;
+		aspect-ratio: 5 / 8;
+		object-fit: contain;
+		border: 1px solid var(--rule);
+		border-radius: var(--radius);
+		background: var(--leaf-sunk);
+		flex: none;
+	}
+
+	.cover-empty {
+		border-style: dashed;
 	}
 </style>

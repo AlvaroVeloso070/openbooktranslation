@@ -141,3 +141,16 @@ def test_project_paths_reject_traversal(data_dir: Path, slug: str) -> None:
 def test_source_for_rejects_odd_suffixes(data_dir: Path, suffix: str) -> None:
     with pytest.raises(ValueError, match="suffix"):
         ProjectPaths(data_dir, "my-book").source_for(suffix)
+
+
+def test_project_paths_cover(data_dir: Path) -> None:
+    paths = ProjectPaths(data_dir, "my-book")
+    assert paths.cover is None
+    assert paths.cover_for(".jpg") == paths.root / "cover.jpg"
+    paths.root.mkdir(parents=True)
+    paths.cover_for(".png").write_bytes(b"png")
+    assert paths.cover == paths.root / "cover.png"
+    paths.cover_for(".jpg").write_bytes(b"jpg")
+    assert paths.cover == paths.root / "cover.jpg"
+    with pytest.raises(ValueError, match="invalid cover suffix"):
+        paths.cover_for(".gif")

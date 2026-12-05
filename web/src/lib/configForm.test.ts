@@ -65,9 +65,17 @@ describe('presets', () => {
 	});
 
 	it('keep an output format the book can be written in', () => {
-		const md = config({ output: { format: 'md', bilingual: { headings: 'both', css: null } } });
+		const md = config({ output: { ...config().output, format: 'md' } });
 		const next = applyPreset(md, fast, ['md']);
 		expect(next.output.format).toBe('md');
+	});
+
+	it('keep the output sections the preset leaves out', () => {
+		const current = config();
+		current.output.ereader.chars_per_page = 2400;
+		const next = applyPreset(current, fast, ['epub']);
+		expect(next.output.ereader.chars_per_page).toBe(2400);
+		expect(next.output.bilingual).toEqual(current.output.bilingual);
 	});
 
 	it("keep the analysis's style notes", () => {

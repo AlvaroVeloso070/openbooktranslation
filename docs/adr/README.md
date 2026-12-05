@@ -9,6 +9,7 @@
 | [0005](0005-local-storage-project-folder-sqlite.md) | One folder + one SQLite DB per project | Accepted |
 | [0006](0006-license-apache-2.md) | Apache-2.0; no copyleft deps in core | Accepted |
 | [0007](0007-pdf-import-via-docling-converted-to-epub.md) | PDF import through docling (`pdf` extra), converted to EPUB at import | Accepted |
+| [0008](0008-ereader-optimization-pass.md) | EPUB exports optimized for e-readers in a separate pass (cover, page list, EPUB 2 upgrade; Pillow) | Accepted |
 
 ## Format
 

@@ -1,9 +1,10 @@
 <!--
 	The Configure form: languages, engine (with an on-demand health check and its setup hint),
 	model, effort, preset, chunking, style prompt, output format, the quality stages (analysis
-	with its style notes, QA checks, LLM review) and the glossary. Saves pipeline.yaml and the
-	glossary; server validation errors appear next to their fields. "Run analysis now" asks the
-	engine for names, terms and style notes and reloads the settings.
+	with its style notes, QA checks, LLM review), the e-reader settings of EPUB exports and the
+	glossary. Saves pipeline.yaml and the glossary; server validation errors appear next to their
+	fields. "Run analysis now" asks the engine for names, terms and style notes and reloads the
+	settings.
 -->
 <script lang="ts">
 	import { ApiError, api } from '#lib/api/client.ts';
@@ -74,6 +75,10 @@
 	const selectedEngine = $derived(engines.find((e) => e.id === config?.engine.id));
 	const supportsEffort = $derived(selectedEngine?.capabilities.supports_effort ?? true);
 	const modelSuggestions = $derived(MODEL_SUGGESTIONS[config?.engine.id ?? ''] ?? CLAUDE_MODELS);
+	/** The e-reader settings apply to EPUB exports only. */
+	const hasEpubOutput = $derived(
+		project.output_formats.some((format) => format === 'epub' || format === 'bilingual-epub')
+	);
 	const activePreset = $derived(config ? matchingPreset(config, presets, project.output_formats) : null);
 
 	$effect(() => {
@@ -570,6 +575,68 @@
 			</div>
 		</section>
 
+		{#if hasEpubOutput}
+			{@const ereader = config.output.ereader}
+			<section class="panel group" aria-labelledby="cfg-ereader">
+				<h2 id="cfg-ereader">E-readers</h2>
+				<div class="checks">
+					<label class="check">
+						<input
+							id={fieldId('output.ereader.enabled')}
+							type="checkbox"
+							bind:checked={config.output.ereader.enabled}
+						/>
+						<span>
+							<strong>Optimize EPUB exports for Kindle and Kobo</strong>
+							<span class="muted">
+								A cover that fills the screen, complete navigation and metadata, and EPUB 2 books upgraded to
+								EPUB 3.
+							</span>
+						</span>
+					</label>
+					<label class="check" class:disabled={!ereader.enabled}>
+						<input
+							id={fieldId('output.ereader.page_numbers')}
+							type="checkbox"
+							bind:checked={
+								() => config!.output.ereader.page_numbers === 'synthetic',
+								(on) => (config!.output.ereader.page_numbers = on ? 'synthetic' : 'off')
+							}
+							disabled={!ereader.enabled}
+						/>
+						<span>
+							<strong>Add page numbers</strong>
+							<span class="muted">
+								E-readers show “Page x of y” instead of locations. Pages are counted from the translated text.
+							</span>
+						</span>
+					</label>
+				</div>
+				{#if ereader.enabled && ereader.page_numbers === 'synthetic'}
+					<Field
+						id={fieldId('output.ereader.chars_per_page')}
+						label="Characters per page"
+						hint="1850 matches the page size Kindle uses."
+						error={err('output.ereader.chars_per_page')}
+					>
+						{#snippet children({ id, describedby, invalid })}
+							<input
+								{id}
+								class="input pages-input"
+								type="number"
+								min="500"
+								max="10000"
+								step="50"
+								bind:value={config!.output.ereader.chars_per_page}
+								aria-describedby={describedby}
+								aria-invalid={invalid}
+							/>
+						{/snippet}
+					</Field>
+				{/if}
+			</section>
+		{/if}
+
 		<section class="panel group" aria-labelledby="cfg-glossary">
 			<h2 id="cfg-glossary">Glossary</h2>
 			<p class="muted">Terms the engine must translate the same way throughout the book.</p>
@@ -735,6 +802,10 @@
 	.check .muted,
 	.small {
 		font-size: var(--step--1);
+	}
+
+	.pages-input {
+		max-width: 10rem;
 	}
 
 	.scope-select {

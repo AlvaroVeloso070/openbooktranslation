@@ -10,7 +10,7 @@ This is a personal open-source project that others may reuse or embed. Some conv
 ## Decision
 
 - License the project under **Apache-2.0**.
-- Core and default extras must use permissive dependencies (MIT, BSD, Apache-2.0, PSF, MPL-2.0).
+- Core and default extras must use permissive dependencies (MIT, BSD, Apache-2.0, PSF, MPL-2.0, ISC; MIT-CMU for Pillow since [ADR 0008](0008-ereader-optimization-pass.md)).
 - Adding a GPL or AGPL dependency requires a new ADR, and it must be an isolated optional extra.
 
 ## Consequences

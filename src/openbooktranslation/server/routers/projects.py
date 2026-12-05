@@ -16,6 +16,7 @@ from openbooktranslation.formats import pdf as pdf_format
 from openbooktranslation.pipeline.config import AUTO_LANGUAGE, is_language_tag, valid_output_formats
 from openbooktranslation.pipeline.jobs import JobManager
 from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorResponse, FieldError
+from openbooktranslation.server.routers.exports import cover_url
 from openbooktranslation.server.schemas import (
     DocumentOut,
     EngineRef,
@@ -108,6 +109,7 @@ async def project_details(project: Project) -> ProjectOut:
         usage=await repo.usage_summary(),
         analyzed_at=info.analyzed_at,
         findings=await repo.finding_summary(),
+        cover_url=await asyncio.to_thread(cover_url, project),
     )
 
 

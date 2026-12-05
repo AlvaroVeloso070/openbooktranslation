@@ -9,8 +9,10 @@ import pytest
 from pydantic import ValidationError
 
 from openbooktranslation.formats.base import FormatOptions
+from openbooktranslation.formats.epub.ereader import EreaderOptions
 from openbooktranslation.pipeline.config import (
     ConfigError,
+    EreaderConfig,
     PipelineConfig,
     SegmentationConfig,
     UnknownPresetError,
@@ -250,3 +252,23 @@ def test_glossary_errors(tmp_path: Path, text: str, match: str) -> None:
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ConfigError, match=match):
         load_glossary(path)
+
+
+def test_ereader_section_defaults_and_limits() -> None:
+    config = PipelineConfig(target_language="de")
+    ereader = config.output.ereader
+    assert ereader.enabled
+    assert ereader.page_numbers == "synthetic"
+    assert ereader.chars_per_page == 1850
+    assert ereader.options() == EreaderOptions()
+    custom = EreaderConfig(
+        page_numbers="off", chars_per_page=900, normalize_cover=False, upgrade_epub2=False
+    )
+    assert custom.options() == EreaderOptions(
+        page_numbers="off", chars_per_page=900, normalize_cover=False, upgrade_epub2=False
+    )
+    for value in (499, 10_001):
+        with pytest.raises(ValidationError):
+            EreaderConfig(chars_per_page=value)
+    with pytest.raises(ValidationError):
+        EreaderConfig.model_validate({"page_numbers": "print"})

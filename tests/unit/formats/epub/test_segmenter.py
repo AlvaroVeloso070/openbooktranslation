@@ -110,6 +110,16 @@ def test_skip_rules() -> None:
     assert summary(body) == [("paragraph", "Keep ⟦1/⟧ and ⟦2/⟧ and ⟦3/⟧.")]
 
 
+def test_page_lists_are_not_translated() -> None:
+    body = (
+        '<nav epub:type="toc"><ol><li><a href="c.xhtml">Chapter</a></li></ol></nav>'
+        '<nav epub:type="page-list" hidden="hidden"><ol><li><a href="c.xhtml#p1">1</a></li>'
+        '<li><a href="c.xhtml#p2">ii</a></li></ol></nav>'
+    )
+
+    assert summary(body) == [("toc_label", "Chapter")]
+
+
 def test_custom_skip_tags() -> None:
     options = SegmentOptions(skip_tags=("aside",))
 

@@ -18,7 +18,10 @@ export const FORM_FIELDS = [
 	'stages.review.llm_pass',
 	'stages.review.llm_scope',
 	'output.format',
-	'output.bilingual.headings'
+	'output.bilingual.headings',
+	'output.ereader.enabled',
+	'output.ereader.page_numbers',
+	'output.ereader.chars_per_page'
 ] as const;
 
 export type FormField = (typeof FORM_FIELDS)[number];
@@ -77,8 +80,8 @@ export function sameData(a: unknown, b: unknown): boolean {
 
 /**
  * `current` with a preset's settings applied. The languages stay the project's; an output
- * format the book cannot be written in falls back to the current one, and the analysis's style
- * notes stay.
+ * format the book cannot be written in falls back to the current one, output sections the
+ * preset leaves out stay, and the analysis's style notes stay.
  */
 export function applyPreset(
 	current: PipelineConfig,
@@ -93,7 +96,9 @@ export function applyPreset(
 		source_language: current.source_language,
 		target_language: current.target_language
 	} as PipelineConfig;
-	const format = next.output?.format;
+	// Output sections the preset leaves out keep their current values.
+	next.output = { ...clone(current.output), ...config.output };
+	const format = next.output.format;
 	if (!format || !outputFormats.includes(format)) {
 		next.output = { ...next.output, format: current.output.format };
 	}

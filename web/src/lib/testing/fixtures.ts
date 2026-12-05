@@ -93,7 +93,17 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
 				min_detect_chars: 40
 			}
 		},
-		output: { format: 'epub', bilingual: { headings: 'both', css: null } },
+		output: {
+			format: 'epub',
+			bilingual: { headings: 'both', css: null },
+			ereader: {
+				enabled: true,
+				page_numbers: 'synthetic',
+				chars_per_page: 1850,
+				normalize_cover: true,
+				upgrade_epub2: true
+			}
+		},
 		segmentation: { skip_selectors: [] },
 		...overrides
 	};

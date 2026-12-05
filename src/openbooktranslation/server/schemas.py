@@ -166,6 +166,8 @@ class ProjectOut(ProjectSummaryOut):
     ``stages.analyze.enabled``)."""
     findings: FindingSummary
     """QA findings over the whole book."""
+    cover_url: str | None = None
+    """The cover chosen for EPUB exports (``PUT .../cover``), or ``None``."""
 
 
 # ---------------------------------------------------------------- quality (E07)
@@ -333,6 +335,22 @@ class ExportOut(ExportFileOut):
     edited: int
     invalid: list[str]
     """Blocks whose translation broke the inline markup; they kept the source text."""
+    pages: int | None = None
+    """Page numbers in the e-reader optimized EPUB (``None``: not optimized, or no page
+    numbers)."""
+    cover: Literal["found", "custom", "none"] | None = None
+    """The optimized EPUB's cover: the book's own, the chosen one, or none (``None``: the
+    output was not optimized)."""
+    warnings: list[str] = []
+    """Problems found while optimizing the EPUB for e-readers."""
+
+
+class CoverOut(BaseModel):
+    url: str
+    """Where to get the image (it changes when the cover changes)."""
+    media_type: Literal["image/jpeg", "image/png"]
+    width: int
+    height: int
 
 
 # ---------------------------------------------------------------- SSE (documentation only)
