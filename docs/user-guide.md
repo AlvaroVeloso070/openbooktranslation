@@ -82,12 +82,25 @@ An *engine* is what does the translating. Choose the one new books use in **Sett
 
 Subscriptions and command-line tools sign in through their vendor's own official tool: OpenBookTranslation **never asks for, reads, stores or forwards those credentials**, and you never paste a password or a sign-in token into this app. The one exception is an [Anthropic API key](#anthropic-api-key), which you may save in your system's keychain.
 
+**Installing and signing in for you.** The app can install a missing tool with the vendor's official installer and open the vendor's sign-in in a terminal window:
+
+```bash
+obt engines install claude-subscription   # shows the exact command and its source, asks, then runs it
+obt engines login claude-subscription --open   # opens a terminal running `claude`; type /login there
+```
+
+- Before anything runs you see the exact command, who publishes it and the page that documents it; nothing runs without your "y" (or `--yes`).
+- Installers that need your password (`sudo`) or answers, such as Ollama's on Linux and macOS, run in this terminal where you answer them yourself; the app never runs anything as administrator.
+- When a prerequisite is missing (Node.js for the Gemini CLI), it is installed first; run the command again afterwards.
+- The sign-in happens in the vendor's own tool, in a terminal window: the app never reads that window or types into it. It only learns the result from the engine's health check (`obt doctor --engine <id>`, or **Check now**).
+- `obt doctor` shows the suggested install command for each engine that is not installed. The manual steps below always work too.
+
 ### Claude subscription
 
 Uses the Claude plan you already pay for, through the official Claude Agent SDK and your own `claude` CLI.
 
-1. Install Claude Code (the official `claude` CLI); see [the Claude Code setup guide](https://code.claude.com/docs/en/setup).
-2. In a terminal, run `claude`, then type `/login` and sign in with your Claude account **yourself**. Then leave Claude Code (`/exit`).
+1. Install Claude Code (the official `claude` CLI): `obt engines install claude-subscription`. By hand: `curl -fsSL https://claude.ai/install.sh | bash` on macOS and Linux, `irm https://claude.ai/install.ps1 | iex` in PowerShell on Windows (also `brew install --cask claude-code` or `winget install Anthropic.ClaudeCode`); see [the Claude Code setup guide](https://code.claude.com/docs/en/setup).
+2. Sign in with your Claude account **yourself**: `obt engines login claude-subscription --open` opens a terminal running `claude` (or run `claude` in any terminal); type `/login` and follow the browser prompts. Then leave Claude Code (`/exit`).
 3. In OpenBookTranslation, open **Settings → Engines → Claude (your subscription)**. **Check now** confirms that it works; it sends one tiny request with your plan.
 
 Things to know:
@@ -118,8 +131,8 @@ Then click **Use for new books** on the card, or pick **Anthropic API** in a boo
 
 Uses your ChatGPT plan (or an OpenAI API key you gave the Codex CLI) through OpenAI's official Codex CLI.
 
-1. Install the Codex CLI (`npm install -g @openai/codex`; see [the Codex docs](https://developers.openai.com/codex/cli)) and make sure `codex` is on your `PATH`.
-2. In a terminal, run `codex login` and sign in **yourself**.
+1. Install the Codex CLI: `obt engines install codex-cli`. By hand: `curl -fsSL https://chatgpt.com/codex/install.sh | sh` on macOS and Linux, `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"` on Windows, or `npm install -g @openai/codex` / `brew install --cask codex`; see [the Codex README](https://github.com/openai/codex).
+2. Sign in **yourself**: `obt engines login codex-cli --open` opens a terminal running `codex login` (or run it in any terminal).
 3. In **Settings → Engines**, open **OpenAI Codex CLI**. Set the model to `default` to use the model Codex picks, or to a model your sign-in can use. **Check now** runs `codex login status`; it spends nothing.
 
 Each chunk is one non-interactive `codex exec` run in an empty temporary folder, with a read-only sandbox, no web search and none of your Codex settings, rules or `AGENTS.md` files. Usage counts against your plan's Codex limits; when they are reached, the translation pauses like with Claude.
@@ -133,7 +146,7 @@ Since 18 June 2026 the Gemini CLI **no longer works with Google AI Pro/Ultra or 
 - a **paid Gemini API key**: set `GEMINI_API_KEY` in the terminal you start `obt serve` from, or
 - a **Gemini Code Assist Standard or Enterprise** license: sign in once by running `gemini` yourself.
 
-Install it with `npm install -g @google/gemini-cli` (see [geminicli.com](https://geminicli.com)). In **Settings → Engines**, open **Gemini CLI**; set the model to `auto` (the default), `pro`, `flash` or a full model name. **Check now** sends one tiny request.
+Install it with `obt engines install gemini-cli`, or by hand with `npm install -g @google/gemini-cli` (it needs Node.js 20 or later: `brew install node` on macOS, `winget install OpenJS.NodeJS.LTS` on Windows, [nodejs.org](https://nodejs.org/en/download) on Linux; see [geminicli.com](https://geminicli.com/docs/get-started/installation/)). Google's Homebrew `gemini-cli` formula is being removed, so the app uses npm. `obt engines login gemini-cli --open` opens a terminal running `gemini` to sign in. In **Settings → Engines**, open **Gemini CLI**; set the model to `auto` (the default), `pro`, `flash` or a full model name. **Check now** sends one tiny request.
 
 Each chunk is one headless `gemini` run in an empty temporary folder, with no tools, extensions, MCP servers or `GEMINI.md` memory, and OpenBookTranslation's own instructions as the system prompt.
 
@@ -141,8 +154,8 @@ Each chunk is one headless `gemini` run in an empty temporary folder, with no to
 
 Translates with a model running on your own computer, through [Ollama](https://ollama.com). Nothing leaves your machine, and there is nothing to pay; the quality depends on the model you pick and the speed on your hardware.
 
-1. Install Ollama and start it (the app, or `ollama serve`).
-2. Download a model, for example `ollama pull gemma3`. Larger models translate better but need more memory.
+1. Install Ollama and start it (the app, or `ollama serve`): `obt engines install ollama`, or by hand `curl -fsSL https://ollama.com/install.sh | sh` on macOS and Linux (it asks for your password) and `irm https://ollama.com/install.ps1 | iex` in PowerShell on Windows; see [ollama.com/download](https://ollama.com/download).
+2. Download a model, for example `ollama pull gemma3:4b` (about 3.4 GB; the app's suggested first model). Larger models translate better but need more memory.
 3. In **Settings → Engines**, open **Ollama (local models)** and choose one of the models you have installed (or type its name, `gemma3`, `qwen3:14b`…, when Ollama is not running). **Check now** checks that Ollama answers.
 
 OpenBookTranslation talks to `http://127.0.0.1:11434`; set `OLLAMA_HOST` (as for the `ollama` command) if your Ollama listens elsewhere. It asks for a 16k-token context window so that a chunk and its answer fit. Keep *Parallel requests* at 1 unless your Ollama is set up to serve several requests at once.
@@ -306,8 +319,10 @@ obt export my-book --cover ~/Pictures/cover.jpg   # use your own cover from now 
 obt analyze my-book
 obt qa my-book
 
-# Check the setup
+# Check the setup; install an engine's tool and open its sign-in
 obt doctor
+obt engines install codex-cli
+obt engines login codex-cli --open
 ```
 
 `obt translate` options: `--engine` (`claude-subscription`, `anthropic-api`, `codex-cli`, `gemini-cli`, `ollama` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format` (`bilingual-epub` for EPUB and PDF books, `epub` for Word books), `--out`. With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
@@ -331,13 +346,14 @@ Run `obt doctor`, or click **Check now** in **Settings → Engines** (the engine
 
 | Problem | What to do |
 |---|---|
-| `claude CLI: not found on PATH or in the standard install folders` | Install Claude Code. If it is installed but still not found, tell the app where it is (see below) |
+| `claude CLI: not found on PATH or in the standard install folders` | Install Claude Code (`obt engines install claude-subscription`; `obt doctor` prints the command). If it is installed but still not found, tell the app where it is (see below) |
 | Claude subscription: `auth_required` | Run `claude`, then `/login`, and sign in yourself. Then resume |
 | Anthropic API: `auth_required` | Run `ant auth login`, or set `ANTHROPIC_API_KEY`, in the terminal you start `obt serve` from; then restart it |
-| Codex CLI: `not_installed` / `auth_required` | Install the Codex CLI so `codex` is on your `PATH`; run `codex login` and sign in yourself |
+| Codex CLI: `not_installed` / `auth_required` | `obt engines install codex-cli`; then `obt engines login codex-cli --open` (or `codex login`) and sign in yourself |
 | Gemini CLI: `auth_required` | Set `GEMINI_API_KEY` (a paid key) before starting `obt serve`, or sign in with a Code Assist Standard/Enterprise license by running `gemini`. Google AI Pro/Ultra sign-ins no longer work with the Gemini CLI |
 | Ollama: `not_installed` | Start Ollama (the app, or `ollama serve`); set `OLLAMA_HOST` if it listens somewhere else |
-| Ollama: no model installed, or a model is missing | `ollama pull <model>`, then set that name as the engine's model |
+| Ollama: no model installed, or a model is missing | `ollama pull <model>` (for example `gemma3:4b`), then set that name as the engine's model |
+| `obt engines install` failed | Read its output; the vendor's own instructions (the `Source:` link) always work by hand. npm installs that fail with `EACCES` need a Node.js installed for your user (nvm, Homebrew) rather than the system's |
 | `error` with a message | Usually a network problem or a vendor outage. Try again later |
 
 **A tool that is installed but shows as *Not installed*.** The app looks for `claude`, `codex` and `gemini` on your `PATH` and then in the folders their installers normally use: `~/.local/bin`, npm's global folder (`~/.npm-global/bin`, `%APPDATA%\npm` on Windows), Homebrew (`/opt/homebrew/bin`, `/usr/local/bin`), nvm and Volta, `/snap/bin`, and on Windows `%USERPROFILE%\.local\bin` and the WinGet links folder. If yours is somewhere else:
