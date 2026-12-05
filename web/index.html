@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" class="dark" data-accent="violet">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>OpenBookTranslation</title>
+    <!--
+      Applies the saved appearance before the first paint (src/stores/appearance.ts keeps it in
+      localStorage), so a Paper user never sees a Graphite flash. The server allows this inline
+      script by its SHA-256 hash (server/security.py); src/lib/indexHtml.test.ts keeps it the only one.
+    -->
+    <script>
+      ;(function () {
+        try {
+          var s = (JSON.parse(localStorage.getItem('obt.appearance') || '{}') || {}).state || {}
+          var dark = s.theme === 'light' ? false : s.theme === 'system' ? window.matchMedia('(prefers-color-scheme: dark)').matches : true
+          var root = document.documentElement
+          root.classList.toggle('dark', dark)
+          root.style.colorScheme = dark ? 'dark' : 'light'
+          if (s.accent) root.dataset.accent = s.accent
+          if (s.scale) root.dataset.scale = s.scale
+        } catch (e) {}
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

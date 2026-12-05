@@ -69,6 +69,10 @@ async def test_full_book_with_prefix_engine(
     assert progress_done == sorted(progress_done)
     assert progress_done[-1] == 25
 
+    chunk_tokens = [e.data["tokens"] for e in events if e.type == "chunk.completed"]
+    assert all(tokens > 0 for tokens in chunk_tokens)
+    assert sum(chunk_tokens) == sum(block.tokens for block in original.iter_blocks())
+
     usage = await epub_project.repo.usage_summary(record.id)
     assert usage.calls == len(engine.log)
     assert usage.input_tokens > 0

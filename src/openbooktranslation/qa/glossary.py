@@ -12,6 +12,10 @@ from openbooktranslation.pipeline.prompts import filter_glossary
 from openbooktranslation.qa.base import Finding, QAContext, QAInput, plain_text
 
 
+def _quoted(text: str) -> str:
+    return f"\u201c{text}\u201d"
+
+
 def check_glossary(item: QAInput, context: QAContext) -> list[Finding]:
     if not context.glossary:
         return []
@@ -26,7 +30,8 @@ def check_glossary(item: QAInput, context: QAContext) -> list[Finding]:
                 block_id=item.block_id,
                 check="glossary",
                 severity="warning",
-                message=f"glossary: {entry.term!r} should be translated as {rendering!r}",
+                message=f"{_quoted(entry.term)} should be translated as {_quoted(rendering)}.",
+                data={"term": entry.term, "rendering": rendering},
             )
         )
     return findings

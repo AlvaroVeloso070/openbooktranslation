@@ -1,8 +1,14 @@
 """``anthropic-api``: the user's own API access, through the official ``anthropic`` SDK.
 
-The client is built with **no arguments**, so the SDK's standard credential resolution
-applies (``ANTHROPIC_API_KEY``, ``ANTHROPIC_AUTH_TOKEN``, an ``ant auth login`` profile, ...).
-OpenBookTranslation stores, reads and logs no key (ADR 0002).
+Credentials (ADR 0010, :mod:`.credentials`):
+
+1. ``ANTHROPIC_API_KEY`` set: the client is built with **no arguments** (only the variable's
+   presence is checked);
+2. else a key the user saved in the OS keychain: ``AsyncAnthropic(api_key=...)``;
+3. else no arguments again, so the SDK's own resolution applies (``ANTHROPIC_AUTH_TOKEN``, an
+   ``ant auth login`` profile, ...).
+
+The client is rebuilt when a key is saved or removed. The key is never logged.
 
 Requests (Messages API, via ``client.beta.messages.stream`` so the server-side refusal
 fallback can be enabled):
@@ -31,6 +37,7 @@ import anthropic
 from anthropic.types.beta import BetaMessage
 from pydantic import BaseModel
 
+from openbooktranslation.engines import credentials
 from openbooktranslation.engines.base import (
     DEFAULT_CLAUDE_MODEL,
     TRANSLATION_OUTPUT_SCHEMA,
@@ -54,7 +61,10 @@ from openbooktranslation.engines.errors import (
 )
 from openbooktranslation.engines.output import parse_json_output, parse_translation_output
 
-AUTH_HINT = "Run `ant auth login` (browser sign-in), or set ANTHROPIC_API_KEY in the environment."
+AUTH_HINT = (
+    "Save your Anthropic API key in the settings (it is kept in your OS keychain), set "
+    "ANTHROPIC_API_KEY in the environment, or run `ant auth login` (browser sign-in)."
+)
 DEFAULT_MAX_TOKENS = 64_000
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 FALLBACK_MODELS = frozenset(
@@ -68,16 +78,19 @@ FALLBACK_MODELS = frozenset(
 )
 """Models for which the server-side refusal fallback (``fallbacks="default"``) is enabled."""
 
-ClientFactory = Callable[[], anthropic.AsyncAnthropic]
+ClientFactory = Callable[..., anthropic.AsyncAnthropic]
+"""Called with no arguments, or with ``api_key=`` (a key from the keychain)."""
 
 
-def _default_client() -> anthropic.AsyncAnthropic:
-    # Zero arguments on purpose: the SDK resolves credentials on its own.
-    return anthropic.AsyncAnthropic()
+def _default_client(api_key: str | None = None) -> anthropic.AsyncAnthropic:
+    if api_key is None:
+        # Zero arguments on purpose: the SDK resolves credentials on its own.
+        return anthropic.AsyncAnthropic()
+    return anthropic.AsyncAnthropic(api_key=api_key)
 
 
 class AnthropicApiEngine:
-    """Translate with the Anthropic API using the SDK's own credential resolution."""
+    """Translate with the Anthropic API (credentials: environment, keychain, then the SDK)."""
 
     id: ClassVar[str] = "anthropic-api"
     capabilities: ClassVar[EngineCapabilities] = EngineCapabilities(
@@ -105,6 +118,7 @@ class AnthropicApiEngine:
         self.refusal_fallback = refusal_fallback
         self._client_factory: ClientFactory = client_factory or _default_client
         self._client: anthropic.AsyncAnthropic | None = None
+        self._client_generation = -1
         self._clock = clock
         self._semaphore = asyncio.Semaphore(concurrency)
 
@@ -162,13 +176,21 @@ class AnthropicApiEngine:
     # ---------------------------------------------------------------- internals
 
     def _get_client(self) -> anthropic.AsyncAnthropic:
-        if self._client is None:
+        current = credentials.generation()
+        if self._client is None or self._client_generation != current:
+            # A key saved or removed since the client was built: build it again.
+            self._client = None
+            api_key = credentials.resolve_api_key(self.id)
             try:
-                self._client = self._client_factory()
+                if api_key is None:
+                    self._client = self._client_factory()
+                else:
+                    self._client = self._client_factory(api_key=api_key)
             except anthropic.AnthropicError as exc:
                 raise AuthRequired(
                     f"No Anthropic API credentials found ({type(exc).__name__}).", hint=AUTH_HINT
-                ) from exc
+                ) from None
+            self._client_generation = current
         return self._client
 
     def build_params(

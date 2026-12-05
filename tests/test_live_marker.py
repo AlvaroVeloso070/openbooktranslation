@@ -28,7 +28,9 @@ def test_live_dummy_is_only_run_when_enabled() -> None:
 
 
 @pytest.fixture
-def live_suite(pytester: pytest.Pytester) -> pytest.Pytester:
+def live_suite(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> pytest.Pytester:
+    # The copied conftest imports test helpers (``tests.helpers.keychain``).
+    monkeypatch.setenv("PYTHONPATH", str(CONFTEST.parent.parent))
     pytester.makeconftest(CONFTEST.read_text(encoding="utf-8"))
     pytester.makeini(
         "[pytest]\nmarkers =\n    live: real engine\n    epubcheck: epubcheck\n    slow: slow\n"

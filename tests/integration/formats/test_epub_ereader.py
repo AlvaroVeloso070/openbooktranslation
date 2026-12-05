@@ -16,11 +16,12 @@ from PIL import Image
 from openbooktranslation.formats.epub.ereader import (
     EreaderOptions,
     EreaderReport,
+    inspect_epub,
     optimize_epub,
 )
 from openbooktranslation.formats.epub.reader import read_epub
 from openbooktranslation.xmlutil import EPUB_NS, XHTML_NS, XML_NS, parse_document
-from tests.helpers.books import BOOKS, EPUB_TREES, build_epub, read_entry
+from tests.helpers.books import BOOKS, EPUB_TREES, build_epub, fables_with_cover, read_entry
 from tests.helpers.epubcheck import assert_valid_epub
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
@@ -847,3 +848,50 @@ def test_epubcheck_accepts_the_optimized_books(
     cover = image(fmt="PNG") if variant == "chosen" else None
     out, _ = optimize(epub, cover=cover, chars_per_page=500, **options)
     assert_valid_epub(out, allowed=("PKG-010",))  # minimal-epub3 has a space in a file name
+
+
+# ---------------------------------------------------------------- inspection (E12)
+
+
+def test_inspect_finds_the_cover_and_the_linear_spine(tmp_path: Path) -> None:
+    cover = image((400, 640), fmt="PNG")
+    epub = build_epub(FABLES, tmp_path / "c.epub", fables_with_cover(cover))
+
+    found = inspect_epub(epub)
+
+    assert found.cover is not None
+    assert (found.cover.media_type, found.cover.width, found.cover.height) == (
+        "image/png",
+        400,
+        640,
+    )
+    assert found.cover.data == cover  # a clean PNG is kept as it is
+    assert found.linear == [  # nav.xhtml is linear="no"
+        "OEBPS/title.xhtml",
+        "OEBPS/fable1.xhtml",
+        "OEBPS/fable2.xhtml",
+        "OEBPS/fable3.xhtml",
+    ]
+
+
+def test_inspect_normalizes_the_cover_like_an_export(tmp_path: Path) -> None:
+    cover = image((600, 960), mode="CMYK", progressive=True)
+    epub = build_epub(FABLES, tmp_path / "c.epub", with_cover_page(cover))
+
+    found = inspect_epub(epub)
+
+    assert found.cover is not None
+    assert found.cover.reencoded
+    assert Image.open(io.BytesIO(found.cover.data)).mode == "RGB"
+    assert found.linear[0] == "OEBPS/cover.xhtml"
+
+
+def test_inspect_ignores_svg_and_unreadable_covers(tmp_path: Path) -> None:
+    svg = build_epub(FABLES, tmp_path / "svg.epub")
+    broken = build_epub(FABLES, tmp_path / "b.epub", fables_with_cover(b"not an image"))
+    none = build_epub(MIN3, tmp_path / "none.epub")
+
+    assert inspect_epub(svg).cover is None
+    assert inspect_epub(broken).cover is None
+    assert inspect_epub(none).cover is None
+    assert inspect_epub(none).linear

@@ -60,6 +60,39 @@ def test_render_user_message_with_context() -> None:
     assert payload["context"] == [{"source": "Hi", "translation": "Oi"}]
 
 
+def test_a_reviewer_note_follows_the_blocks_for_that_block_only() -> None:
+    req = TranslationRequest(
+        system="s",
+        model="m",
+        context=[("Hi", "Oi")],
+        blocks=[
+            BlockIn(id="a", text="x", note="  Keep the pun on 'bark'.  "),
+            BlockIn(id="b", text="y"),
+            BlockIn(id="c", text="z", note="   "),
+        ],
+    )
+
+    message = render_user_message(req)
+
+    instructions, payload, guidance = message.split("\n\n")
+    assert instructions == OUTPUT_INSTRUCTIONS
+    assert json.loads(payload)["blocks"] == [
+        {"id": "a", "text": "x"},
+        {"id": "b", "text": "y"},
+        {"id": "c", "text": "z"},
+    ]
+    assert guidance.startswith("Reviewer guidance for block a ")
+    assert guidance.endswith("\nKeep the pun on 'bark'.")
+    assert "block b" not in message
+    assert "block c" not in message
+
+
+def test_a_reviewer_note_is_limited_to_2000_characters() -> None:
+    BlockIn(id="a", text="x", note="n" * 2000)
+    with pytest.raises(ValidationError):
+        BlockIn(id="a", text="x", note="n" * 2001)
+
+
 @pytest.mark.parametrize(
     "engine",
     [

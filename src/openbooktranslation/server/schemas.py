@@ -6,14 +6,16 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr
 
-from openbooktranslation.engines.base import EngineCapabilities, HealthStatus
+from openbooktranslation.engines.base import MAX_NOTE_CHARS, EngineCapabilities, HealthStatus
 from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
 from openbooktranslation.pipeline.config import OutputFormat
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.qa import CheckName, Severity
+from openbooktranslation.settings import LogLevel, SettingSource
+from openbooktranslation.storage.bookinfo import CoverSource
 from openbooktranslation.storage.repository import (
     BlockRecord,
     FindingRecord,
@@ -60,10 +62,79 @@ class EngineHealthOut(BaseModel):
     """``True`` when this is a cached result (health is checked at most every 30 s)."""
 
 
+class ApiKeyIn(_In):
+    """An API key to save in the OS keychain (ADR 0010). It is never echoed back."""
+
+    key: SecretStr
+    """20 to 400 printable ASCII characters, without spaces."""
+
+
 class PresetOut(BaseModel):
     name: str
     config: dict[str, Any]
     """The preset's pipeline configuration without the languages (they stay the project's)."""
+
+
+# ---------------------------------------------------------------- settings (E12)
+
+
+class TextSetting(BaseModel):
+    """A read-only setting and where its value came from."""
+
+    value: str
+    source: SettingSource
+    """``flag`` (command line), ``env`` (``OBT_*`` variable), ``file`` (``settings.yaml``) or
+    ``default``."""
+
+
+class NumberSetting(BaseModel):
+    """A read-only numeric setting and where its value came from."""
+
+    value: int
+    source: SettingSource
+
+
+class SettingsOut(BaseModel):
+    """The app's resolved settings. The first group is editable with ``PUT /api/settings``."""
+
+    default_engine: str | None
+    """Engine of new projects (``None``: the preset's)."""
+    default_model: str | None
+    """Model of new projects (``None``: the preset's)."""
+    default_target_language: str | None
+    """Target language used when an import names none."""
+    default_preset: str | None
+    """Preset used when an import names none (``None``: ``fast``)."""
+    max_upload_mb: int
+    log_level: LogLevel
+    pipeline_defaults: dict[str, Any]
+    """A partial pipeline config applied over the preset of new projects (existing projects
+    keep their ``pipeline.yaml``)."""
+    overridden: list[str]
+    """Editable settings whose value comes from a flag or an environment variable, so an edit
+    is saved but has no effect until it is removed there."""
+    data_dir: TextSetting
+    host: TextSetting
+    port: NumberSetting
+    """The configured port (``0``: a free port was picked at start)."""
+    restart_required: bool = False
+    """Whether the last change only takes effect after a restart (none of the editable
+    settings needs one today)."""
+
+
+class SettingsIn(BaseModel):
+    """New values of the editable settings. Keys left out keep their value, ``null`` resets
+    one to its default, and unknown keys are ignored (never written)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    default_engine: str | None = None
+    default_model: str | None = None
+    default_target_language: str | None = None
+    default_preset: str | None = None
+    max_upload_mb: int | None = None
+    log_level: LogLevel | None = None
+    pipeline_defaults: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------- projects
@@ -138,6 +209,15 @@ class ProjectSummaryOut(BaseModel):
     updated_at: datetime
     progress: StatusCounts
     latest_job: JobOut | None
+    cover_url: str | None = None
+    """The cover to show (``GET .../cover``, with a ``?v=`` version that changes with the
+    image): the one chosen for exports, else the book's own, else ``None``."""
+    cover: CoverSource | None = None
+    """Where the cover comes from: ``custom`` (chosen with ``PUT .../cover``) or ``found``
+    (the book's own)."""
+    chapters: int = 0
+    """Documents with text to translate (for an EPUB, in the linear spine: the table of
+    contents and non-linear documents such as footnotes do not count)."""
 
 
 class DocumentOut(BaseModel):
@@ -146,6 +226,11 @@ class DocumentOut(BaseModel):
     title: str | None
     blocks: int
     progress: StatusCounts
+    tokens: int
+    """Estimated source tokens of the document (the chunker's estimate), to weigh chapters
+    in a time-left estimate."""
+    tokens_done: int
+    """The same, over blocks that are ``done`` or ``edited``."""
 
 
 class EngineRef(BaseModel):
@@ -160,14 +245,16 @@ class ProjectOut(ProjectSummaryOut):
     output_formats: list[OutputFormat]
     """The export formats valid for this book."""
     documents: list[DocumentOut]
+    tokens: int
+    """Estimated source tokens of the whole book."""
+    tokens_done: int
+    """The same, over blocks that are ``done`` or ``edited``."""
     usage: UsageSummary
     analyzed_at: datetime | None
     """When the analyze stage last ran (``None``: never; a job then runs it first when
     ``stages.analyze.enabled``)."""
     findings: FindingSummary
     """QA findings over the whole book."""
-    cover_url: str | None = None
-    """The cover chosen for EPUB exports (``PUT .../cover``), or ``None``."""
 
 
 # ---------------------------------------------------------------- quality (E07)
@@ -180,6 +267,14 @@ class FindingOut(BaseModel):
     check: CheckName
     severity: Severity
     message: str
+    """One or two sentences for a reader."""
+    data: dict[str, JsonValue] = {}
+    """The facts behind the message, per check: ``glossary`` {term, rendering};
+    ``length_ratio`` {ratio, min, max}; ``placeholders`` {missing, extra} (lists of
+    placeholders); ``untranslated`` {detected_language} (``null``: the text is identical to
+    the original); ``artifacts`` {match}. Empty for findings stored before E12."""
+    dismissed: bool = False
+    """The user marked it as fine for the current translation (``PUT .../dismissals/{check}``)."""
     created_at: datetime
 
     @classmethod
@@ -227,8 +322,9 @@ class QAOut(BaseModel):
     checked: int
     """Translated blocks checked."""
     findings: int
+    """Findings, without the ones the user dismissed."""
     flagged: int
-    """Blocks with at least one finding."""
+    """Blocks with at least one (not dismissed) finding."""
     summary: FindingSummary
 
 
@@ -297,6 +393,12 @@ class BlockEditIn(_In):
 class RetranslateIn(_In):
     force: bool = False
     """Replace a manual edit. Without it, retranslating an ``edited`` block is a 409."""
+    note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS)
+    """What was wrong, for the engine: sent with this block only, as reviewer guidance after
+    the glossary and the context. Never stored."""
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    """Another model of the project's engine, for this retranslation only (``pipeline.yaml``
+    is unchanged)."""
 
 
 class RetranslateOut(BaseModel):

@@ -40,12 +40,12 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter, computed_field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, computed_field
 
 from openbooktranslation.engines.base import Usage
 from openbooktranslation.formats.base import FormatOptions
 from openbooktranslation.model import Block, BlockKind, Book, BookFormat, Document, InlineSpan
-from openbooktranslation.storage.db import connect
+from openbooktranslation.storage.db import connect, text_hash
 from openbooktranslation.storage.errors import (
     InvalidTransition,
     StorageError,
@@ -125,6 +125,10 @@ class DocumentInfo(BaseModel):
     title: str | None
     blocks: int
     """Number of blocks in the document."""
+    tokens: int = 0
+    """Estimated source tokens of its blocks (the chunker's estimate)."""
+    tokens_done: int = 0
+    """The same, over blocks that are ``done`` or ``edited``."""
 
 
 class TranslationRecord(BaseModel):
@@ -219,6 +223,10 @@ class FindingRecord(BaseModel):
     severity: str
     message: str
     created_at: datetime
+    data: dict[str, Any] = Field(default_factory=dict[str, Any])
+    """The facts behind the message (E12), e.g. ``{"term": ..., "rendering": ...}``."""
+    dismissed: bool = False
+    """The user marked it as fine for the block's current translation (E12)."""
 
 
 class FindingSummary(BaseModel):
@@ -259,6 +267,8 @@ class FindingLike(Protocol):
     def severity(self) -> str: ...
     @property
     def message(self) -> str: ...
+    @property
+    def data(self) -> Mapping[str, Any]: ...
 
 
 class UsageSummary(BaseModel):
@@ -276,6 +286,7 @@ class UsageSummary(BaseModel):
 _SPANS = TypeAdapter(list[InlineSpan])
 _STRINGS = TypeAdapter(list[str])
 _CONFIG = TypeAdapter(dict[str, Any])
+_DATA = TypeAdapter(dict[str, Any])
 
 
 # ---------------------------------------------------------------- helpers
@@ -343,8 +354,15 @@ def _translation_record(row: Sequence[Any]) -> TranslationRecord:
     )
 
 
+_DISMISSED = (
+    "EXISTS (SELECT 1 FROM qa_dismissals x JOIN translations xt ON xt.block_id = x.block_id"
+    ' WHERE x.block_id = f.block_id AND x."check" = f."check"'
+    " AND x.text_hash = obt_text_hash(xt.text))"
+)
+"""SQL: whether finding ``f`` is dismissed for its block's current translation."""
 _FINDING_COLUMNS = (
-    'f.id, f.block_id, b.document_idx, f."check", f.severity, f.message, f.created_at'
+    'f.id, f.block_id, b.document_idx, f."check", f.severity, f.message, f.created_at,'
+    f" f.data, {_DISMISSED}"
 )
 _FINDING_FROM = " FROM qa_findings f JOIN blocks b ON b.id = f.block_id"
 _REVISION_COLUMNS = "id, block_id, job_id, old_text, new_text, engine, model, created_at"
@@ -359,6 +377,8 @@ def _finding_record(row: Sequence[Any]) -> FindingRecord:
         severity=row[4],
         message=row[5],
         created_at=datetime.fromisoformat(row[6]),
+        data=_DATA.validate_json(row[7]),
+        dismissed=bool(row[8]),
     )
 
 
@@ -389,11 +409,23 @@ def _delete_findings(conn: sqlite3.Connection, ids: Sequence[str]) -> None:
         )
 
 
+def _text_changed(conn: sqlite3.Connection, ids: Sequence[str]) -> None:
+    """The translations of ``ids`` changed: their findings and dismissals describe the old
+    text, so both go (re-running QA alone keeps dismissals)."""
+    _delete_findings(conn, ids)
+    for part in _in_batches(ids):
+        conn.execute(
+            f"DELETE FROM qa_dismissals WHERE block_id IN ({_placeholders(len(part))})",  # noqa: S608
+            part,
+        )
+
+
 def _block_filters(
     document_idx: int,
     status: TranslationStatus | None,
     check: str | None,
     revised: bool | None,
+    include_dismissed: bool = False,
 ) -> tuple[str, list[Any]]:
     """The ``WHERE`` clause (and its parameters) of a filtered block listing."""
     where = " WHERE b.document_idx = ?"
@@ -406,6 +438,8 @@ def _block_filters(
         if check != ANY_CHECK:
             where += ' AND f."check" = ?'
             params.append(check)
+        if not include_dismissed:
+            where += f" AND NOT {_DISMISSED}"
         where += ")"
     if revised is not None:
         exists = "EXISTS (SELECT 1 FROM revisions r WHERE r.block_id = b.id)"
@@ -663,10 +697,17 @@ class Repository:
     async def documents(self) -> list[DocumentInfo]:
         def query(conn: sqlite3.Connection) -> list[DocumentInfo]:
             rows = conn.execute(
-                "SELECT d.idx, d.href, d.title, count(b.id) FROM documents d"
-                " LEFT JOIN blocks b ON b.document_idx = d.idx GROUP BY d.idx ORDER BY d.idx"
+                "SELECT d.idx, d.href, d.title, count(b.id), coalesce(sum(b.tokens), 0),"
+                " coalesce(sum(CASE WHEN t.status IN ('done', 'edited') THEN b.tokens END), 0)"
+                " FROM documents d LEFT JOIN blocks b ON b.document_idx = d.idx"
+                " LEFT JOIN translations t ON t.block_id = b.id GROUP BY d.idx ORDER BY d.idx"
             ).fetchall()
-            return [DocumentInfo(idx=r[0], href=r[1], title=r[2], blocks=r[3]) for r in rows]
+            return [
+                DocumentInfo(
+                    idx=r[0], href=r[1], title=r[2], blocks=r[3], tokens=r[4], tokens_done=r[5]
+                )
+                for r in rows
+            ]
 
         return await self._read(query)
 
@@ -679,18 +720,19 @@ class Repository:
         *,
         check: str | None = None,
         revised: bool | None = None,
+        include_dismissed: bool = False,
     ) -> list[BlockRecord]:
         """The blocks of one document in reading order, optionally filtered and paginated.
 
         ``check`` keeps the blocks with a QA finding of that check (:data:`ANY_CHECK`: any
-        finding); ``revised`` keeps the blocks with (``True``) or without (``False``) an LLM
-        revision.
+        finding), dismissed findings left out unless ``include_dismissed``; ``revised`` keeps
+        the blocks with (``True``) or without (``False``) an LLM revision.
         """
         if offset < 0:
             raise ValueError(f"offset must be >= 0, got {offset}")
         if limit is not None and limit < 0:
             raise ValueError(f"limit must be >= 0, got {limit}")
-        where, params = _block_filters(document_idx, status, check, revised)
+        where, params = _block_filters(document_idx, status, check, revised, include_dismissed)
         sql = f"SELECT {_BLOCK_COLUMNS}{_BLOCK_FROM}{where} ORDER BY b.seq LIMIT ? OFFSET ?"
         params += [-1 if limit is None else limit, offset]
 
@@ -706,9 +748,10 @@ class Repository:
         *,
         check: str | None = None,
         revised: bool | None = None,
+        include_dismissed: bool = False,
     ) -> int:
         """How many blocks :meth:`blocks` returns with these filters (without pagination)."""
-        where, params = _block_filters(document_idx, status, check, revised)
+        where, params = _block_filters(document_idx, status, check, revised, include_dismissed)
         sql = f"SELECT count(*){_BLOCK_FROM}{where}"
 
         def query(conn: sqlite3.Connection) -> int:
@@ -867,8 +910,8 @@ class Repository:
         """``in_progress`` → ``done`` with the given texts; returns the ids that were saved.
 
         ``edited`` blocks are skipped (a user edit always wins); any other status raises
-        :class:`InvalidTransition` and nothing is written. The QA findings of the saved blocks
-        are deleted (they describe the old text).
+        :class:`InvalidTransition` and nothing is written. The QA findings (and dismissals) of
+        the saved blocks are deleted (they describe the old text).
         """
         ids = list(translations)
         stamp = _ts(self.clock())
@@ -889,7 +932,7 @@ class Repository:
                 ],
             )
             if saving:
-                _delete_findings(conn, saving)
+                _text_changed(conn, saving)
                 self._touch(conn, stamp)
             return saving
 
@@ -924,7 +967,7 @@ class Repository:
     async def edit_translation(self, block_id: str, text: str) -> None:
         """A manual edit: any status → ``edited`` with ``text``. The pipeline never overwrites
         an edited block. Placeholder validation is the caller's job (E05). The block's QA
-        findings are deleted (they describe the old text)."""
+        findings and dismissals are deleted (they describe the old text)."""
         stamp = _ts(self.clock())
 
         def update(conn: sqlite3.Connection) -> None:
@@ -934,7 +977,7 @@ class Repository:
                 " updated_at = ? WHERE block_id = ?",
                 (text, stamp, block_id),
             )
-            _delete_findings(conn, [block_id])
+            _text_changed(conn, [block_id])
             self._touch(conn, stamp)
 
         await self._write(update)
@@ -1078,7 +1121,8 @@ class Repository:
         self, block_ids: Iterable[str], findings: Sequence[FindingLike]
     ) -> None:
         """Replace the findings of ``block_ids`` (the blocks that were checked) with
-        ``findings``, in one transaction. Every finding must belong to one of those blocks."""
+        ``findings``, in one transaction. Every finding must belong to one of those blocks.
+        Dismissals are kept: they hold while the translation is unchanged."""
         ids = list(dict.fromkeys(block_ids))
         stray = {f.block_id for f in findings} - set(ids)
         if stray:
@@ -1089,9 +1133,19 @@ class Repository:
             _statuses(conn, ids)
             _delete_findings(conn, ids)
             conn.executemany(
-                'INSERT INTO qa_findings (block_id, "check", severity, message, created_at)'
-                " VALUES (?, ?, ?, ?, ?)",
-                [(f.block_id, f.check, f.severity, f.message, stamp) for f in findings],
+                'INSERT INTO qa_findings (block_id, "check", severity, message, data, created_at)'
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        f.block_id,
+                        f.check,
+                        f.severity,
+                        f.message,
+                        json.dumps(dict(f.data), ensure_ascii=False),
+                        stamp,
+                    )
+                    for f in findings
+                ],
             )
 
         await self._write(update)
@@ -1104,10 +1158,12 @@ class Repository:
         severity: str | None = None,
         offset: int = 0,
         limit: int | None = None,
+        include_dismissed: bool = False,
     ) -> tuple[list[FindingRecord], int]:
         """Findings in reading order (then check order), filtered and paginated, with the
-        total number that match the filters."""
-        where: list[str] = []
+        total number that match the filters. Dismissed findings are left out unless
+        ``include_dismissed``."""
+        where: list[str] = [] if include_dismissed else [f"NOT {_DISMISSED}"]
         params: list[Any] = []
         if document_idx is not None:
             where.append("b.document_idx = ?")
@@ -1134,7 +1190,8 @@ class Repository:
         return await self._read(query)
 
     async def findings_for(self, block_ids: Sequence[str]) -> dict[str, list[FindingRecord]]:
-        """The findings of each block (blocks without findings are left out)."""
+        """The findings of each block, dismissed ones included (blocks without findings are
+        left out)."""
         ids = list(dict.fromkeys(block_ids))
 
         def query(conn: sqlite3.Connection) -> dict[str, list[FindingRecord]]:
@@ -1152,9 +1209,15 @@ class Repository:
 
         return await self._read(query)
 
-    async def finding_summary(self, document_idx: int | None = None) -> FindingSummary:
-        """Finding counts per check and per severity, for one document or the whole book."""
-        clause = "" if document_idx is None else " WHERE b.document_idx = ?"
+    async def finding_summary(
+        self, document_idx: int | None = None, *, include_dismissed: bool = False
+    ) -> FindingSummary:
+        """Finding counts per check and per severity, for one document or the whole book
+        (dismissed findings left out unless ``include_dismissed``)."""
+        conditions: list[str] = [] if include_dismissed else [f"NOT {_DISMISSED}"]
+        if document_idx is not None:
+            conditions.append("b.document_idx = ?")
+        clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
         params: tuple[Any, ...] = () if document_idx is None else (document_idx,)
         sql = f'SELECT f.block_id, f."check", f.severity{_FINDING_FROM}{clause}'
 
@@ -1173,6 +1236,46 @@ class Repository:
             )
 
         return await self._read(query)
+
+    async def dismiss_finding(self, block_id: str, check: str) -> bool:
+        """Mark the block's ``check`` finding as fine for its current translation. ``False``
+        (nothing written) when the block has no such finding. Raises
+        :class:`UnknownBlockError`."""
+        stamp = _ts(self.clock())
+
+        def update(conn: sqlite3.Connection) -> bool:
+            _statuses(conn, [block_id])
+            found = conn.execute(
+                'SELECT 1 FROM qa_findings WHERE block_id = ? AND "check" = ? LIMIT 1',
+                (block_id, check),
+            ).fetchone()
+            row: tuple[str | None] = conn.execute(
+                "SELECT text FROM translations WHERE block_id = ?", (block_id,)
+            ).fetchone()
+            digest = text_hash(row[0])
+            if found is None or digest is None:
+                return False
+            conn.execute(
+                'INSERT INTO qa_dismissals (block_id, "check", text_hash, created_at)'
+                ' VALUES (?, ?, ?, ?) ON CONFLICT (block_id, "check")'
+                " DO UPDATE SET text_hash = excluded.text_hash, created_at = excluded.created_at",
+                (block_id, check, digest, stamp),
+            )
+            return True
+
+        return await self._write(update)
+
+    async def undismiss_finding(self, block_id: str, check: str) -> bool:
+        """Undo a dismissal; ``False`` when there was none. Raises :class:`UnknownBlockError`."""
+
+        def update(conn: sqlite3.Connection) -> bool:
+            _statuses(conn, [block_id])
+            cursor = conn.execute(
+                'DELETE FROM qa_dismissals WHERE block_id = ? AND "check" = ?', (block_id, check)
+            )
+            return cursor.rowcount > 0
+
+        return await self._write(update)
 
     # ------------------------------------------------------------ revisions
 
@@ -1211,7 +1314,7 @@ class Repository:
                 )
                 revised.append(block_id)
             if revised:
-                _delete_findings(conn, revised)
+                _text_changed(conn, revised)
                 self._touch(conn, stamp)
             return revised
 

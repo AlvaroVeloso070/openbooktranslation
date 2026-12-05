@@ -237,6 +237,25 @@ def optimize_epub(
     return report
 
 
+@dataclass(frozen=True)
+class EpubInspection:
+    """What the library shows of an EPUB (E12): its cover and its reading-order documents."""
+
+    cover: PreparedCover | None
+    """The book's own cover, normalized like an export's (``None``: no cover found, or an
+    image e-readers cannot use, such as SVG)."""
+    linear: list[str]
+    """Archive paths of the linear spine documents, in reading order."""
+
+
+def inspect_epub(source: Path) -> EpubInspection:
+    """Find the cover (with the same detection as :func:`optimize_epub`) and the linear spine
+    of the EPUB ``source``, without writing anything."""
+    with open_archive(source) as archive:
+        pass_ = _Optimizer(archive, EreaderOptions(), "und", False, datetime.now(UTC))
+        return pass_.inspect()
+
+
 def _xhtml(tag: str) -> str:
     return f"{{{XHTML_NS}}}{tag}"
 
@@ -468,6 +487,18 @@ class _Optimizer:
         if self.epub3:
             self._content_properties()
         return self.report
+
+    def inspect(self) -> EpubInspection:
+        self._load_documents()
+        found = self._find_cover()
+        data = self._read(found.path) if found is not None else None
+        cover: PreparedCover | None = None
+        if data is not None:
+            try:
+                cover = prepare_cover(data, normalize=self.options.normalize_cover)
+            except CoverError as exc:
+                logger.info("the book's cover cannot be shown: %s", exc)
+        return EpubInspection(cover=cover, linear=self._linear())
 
     def _load_documents(self) -> None:
         for item in self._items():
@@ -1420,8 +1451,10 @@ class _Optimizer:
 __all__ = [
     "DEFAULT_CHARS_PER_PAGE",
     "CoverStatus",
+    "EpubInspection",
     "EreaderOptions",
     "EreaderReport",
     "PageNumbers",
+    "inspect_epub",
     "optimize_epub",
 ]

@@ -45,7 +45,8 @@ def test_identical_translation_is_flagged() -> None:
 
     assert finding.check == "untranslated"
     assert finding.severity == "warning"
-    assert finding.message == "the translation is identical to the original"
+    assert finding.message == "The translation is the same as the original."
+    assert finding.data == {"detected_language": None}
 
 
 def test_identical_ignores_case_whitespace_and_placeholders() -> None:
@@ -77,8 +78,9 @@ def test_empty_translation_is_left_to_other_checks() -> None:
 def test_real_detector_flags_text_left_in_the_source_language() -> None:
     [finding] = check_untranslated(item("[pt-BR] " + ENGLISH), CONTEXT)
 
-    assert "looks like English (the source language" in finding.message
-    assert "not pt-BR" in finding.message
+    assert finding.message == "The translation still reads as English, the original language."
+    assert finding.data["detected_language"] == "en"
+    assert 0.75 <= float(str(finding.data["confidence"])) <= 1
 
 
 def test_real_detector_accepts_a_translation() -> None:

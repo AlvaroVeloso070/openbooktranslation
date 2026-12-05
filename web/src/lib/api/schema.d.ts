@@ -66,6 +66,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/engines/{engine_id}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Engine Models
+         * @description The models an engine offers (suggestions: ``engine.model`` stays free text).
+         *
+         *     Static lists for the Claude, Codex and Gemini engines; the installed models for Ollama
+         *     (an empty list plus ``unavailable_reason`` when Ollama cannot be reached).
+         */
+        get: operations["list_engine_models"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/presets": {
         parameters: {
             query?: never;
@@ -106,6 +129,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/engines/{engine_id}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Credential
+         * @description Where the engine's credentials come from: ``environment`` (``ANTHROPIC_API_KEY``,
+         *     which wins), ``keychain`` (the saved key), or ``sdk`` (neither: the SDK resolves its own,
+         *     e.g. an ``ant auth login`` profile). Only ``anthropic-api`` supports this.
+         */
+        get: operations["get_credential"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/engines/{engine_id}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Api Key
+         * @description Save the API key in the OS keychain. It is used from the next request on, unless
+         *     ``ANTHROPIC_API_KEY`` is set (the environment wins). 409 ``keychain_unavailable`` when
+         *     there is no secure keychain.
+         */
+        put: operations["put_api_key"];
+        post?: never;
+        /**
+         * Delete Api Key
+         * @description Remove the saved key (nothing happens when there is none).
+         */
+        delete: operations["delete_api_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Settings
+         * @description The resolved settings, with where the read-only ones came from.
+         */
+        get: operations["get_settings"];
+        /**
+         * Put Settings
+         * @description Change the editable settings and write ``settings.yaml`` atomically.
+         *
+         *     Keys left out keep their value; ``null`` resets one; unknown keys are dropped. Invalid
+         *     values are a 422 with field paths. ``pipeline_defaults`` applies to projects created from
+         *     now on.
+         */
+        put: operations["put_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -122,6 +221,10 @@ export interface paths {
         /**
          * Import Project
          * @description Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.
+         *
+         *     ``target_language`` and ``preset`` default to the settings' ``default_target_language``
+         *     and ``default_preset`` (then ``fast``); the settings' ``default_engine``,
+         *     ``default_model`` and ``pipeline_defaults`` are applied over the preset.
          *
          *     PDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are
          *     converted to EPUB during the request, which can take minutes for a long book.
@@ -207,7 +310,8 @@ export interface paths {
         /**
          * List Blocks
          * @description The blocks of one document in reading order, optionally filtered by status, by QA
-         *     finding (``check``: one check, or ``any``) and by whether the LLM review revised them.
+         *     finding (``check``: one check, or ``any``; findings the user dismissed do not count
+         *     unless ``include_dismissed``) and by whether the LLM review revised them.
          */
         get: operations["list_blocks"];
         put?: never;
@@ -258,7 +362,9 @@ export interface paths {
          * Retranslate Block
          * @description Translate one block again, now, and return the result (one-chunk job, with a timeout).
          *
-         *     409 while a job runs, and for an ``edited`` block unless ``force`` is true.
+         *     409 while a job runs, and for an ``edited`` block unless ``force`` is true. ``note``
+         *     tells the engine what was wrong (it is not stored); ``model`` picks another model of the
+         *     project's engine for this retranslation only.
          */
         post: operations["retranslate_block"];
         delete?: never;
@@ -496,7 +602,9 @@ export interface paths {
         };
         /**
          * Get Cover
-         * @description The cover chosen for the EPUB exports.
+         * @description The project's cover: the one chosen for the EPUB exports, else the book's own (found
+         *     in the EPUB, or in the EPUB made from a PDF). 404 ``cover_not_found`` when there is
+         *     none. Served with an ``ETag`` and ``Cache-Control: no-cache`` (revalidate each time).
          */
         get: operations["get_cover"];
         /**
@@ -572,11 +680,40 @@ export interface paths {
         /**
          * List Findings
          * @description QA findings in reading order, optionally for one document, check or severity.
+         *     Findings the user dismissed are left out (items and summary) unless
+         *     ``include_dismissed``.
          */
         get: operations["list_findings"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/blocks/{block_id}/dismissals/{check}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Dismiss Finding
+         * @description Mark the block's ``check`` finding as fine. It stays dismissed while the translation
+         *     is unchanged (re-running QA keeps it); editing or retranslating the block makes it lapse.
+         *     Dismissed findings keep ``dismissed: true`` on the block and are left out of finding
+         *     counts and filters. 404 ``finding_not_found`` when the block has no such finding.
+         */
+        put: operations["dismiss_finding"];
+        post?: never;
+        /**
+         * Undismiss Finding
+         * @description Undo a dismissal (nothing happens when there is none).
+         */
+        delete: operations["undismiss_finding"];
         options?: never;
         head?: never;
         patch?: never;
@@ -624,6 +761,17 @@ export interface components {
              * @default
              */
             style_notes: string;
+        };
+        /**
+         * ApiKeyIn
+         * @description An API key to save in the OS keychain (ADR 0010). It is never echoed back.
+         */
+        ApiKeyIn: {
+            /**
+             * Key
+             * Format: password
+             */
+            key: string;
         };
         /**
          * BilingualConfig
@@ -699,12 +847,9 @@ export interface components {
              */
             file: string;
             /** Target Language */
-            target_language: string;
-            /**
-             * Preset
-             * @default fast
-             */
-            preset: string;
+            target_language?: string | null;
+            /** Preset */
+            preset?: string | null;
             /** Source Language */
             source_language?: string | null;
             /** Title */
@@ -740,6 +885,25 @@ export interface components {
             /** Height */
             height: number;
         };
+        /**
+         * CredentialStatus
+         * @description What may be said about an engine's credentials (never the key itself).
+         */
+        CredentialStatus: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "environment" | "keychain" | "sdk" | "none";
+            /** Stored */
+            stored: boolean;
+            /** Last4 */
+            last4: string | null;
+            /** Keychain Available */
+            keychain_available: boolean;
+            /** Backend */
+            backend: string | null;
+        };
         /** DocumentOut */
         DocumentOut: {
             /** Idx */
@@ -751,6 +915,10 @@ export interface components {
             /** Blocks */
             blocks: number;
             progress: components["schemas"]["StatusCounts"];
+            /** Tokens */
+            tokens: number;
+            /** Tokens Done */
+            tokens_done: number;
         };
         /**
          * EngineCapabilities
@@ -972,6 +1140,18 @@ export interface components {
             /** Message */
             message: string;
             /**
+             * Data
+             * @default {}
+             */
+            data: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /**
+             * Dismissed
+             * @default false
+             */
+            dismissed: boolean;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1107,6 +1287,7 @@ export interface components {
          * @enum {string}
          */
         JobStatus: "running" | "paused" | "completed" | "failed" | "cancelled" | "interrupted";
+        JsonValue: unknown;
         /**
          * LengthRatioConfig
          * @description Length-ratio check bounds: a default range plus overrides per language pair.
@@ -1130,6 +1311,46 @@ export interface components {
             pairs?: {
                 [key: string]: components["schemas"]["RatioBounds"];
             };
+        };
+        /**
+         * ModelInfo
+         * @description One model an engine can use.
+         */
+        ModelInfo: {
+            /** Id */
+            id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Default
+             * @default false
+             */
+            default: boolean;
+        };
+        /**
+         * ModelList
+         * @description The models of one engine.
+         */
+        ModelList: {
+            /** Engine */
+            engine: string;
+            /** Models */
+            models: components["schemas"]["ModelInfo"][];
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
+        };
+        /**
+         * NumberSetting
+         * @description A read-only numeric setting and where its value came from.
+         */
+        NumberSetting: {
+            /** Value */
+            value: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "flag" | "env" | "file" | "default";
         };
         /** OutputConfig */
         OutputConfig: {
@@ -1291,6 +1512,15 @@ export interface components {
             updated_at: string;
             progress: components["schemas"]["StatusCounts"];
             latest_job: components["schemas"]["JobOut"] | null;
+            /** Cover Url */
+            cover_url?: string | null;
+            /** Cover */
+            cover?: ("custom" | "found") | null;
+            /**
+             * Chapters
+             * @default 0
+             */
+            chapters: number;
             /** Book Language */
             book_language: string | null;
             engine: components["schemas"]["EngineRef"];
@@ -1298,12 +1528,14 @@ export interface components {
             output_formats: ("epub" | "bilingual-epub" | "md" | "txt" | "docx")[];
             /** Documents */
             documents: components["schemas"]["DocumentOut"][];
+            /** Tokens */
+            tokens: number;
+            /** Tokens Done */
+            tokens_done: number;
             usage: components["schemas"]["UsageSummary"];
             /** Analyzed At */
             analyzed_at: string | null;
             findings: components["schemas"]["FindingSummary"];
-            /** Cover Url */
-            cover_url?: string | null;
         };
         /** ProjectSummaryOut */
         ProjectSummaryOut: {
@@ -1336,6 +1568,15 @@ export interface components {
             updated_at: string;
             progress: components["schemas"]["StatusCounts"];
             latest_job: components["schemas"]["JobOut"] | null;
+            /** Cover Url */
+            cover_url?: string | null;
+            /** Cover */
+            cover?: ("custom" | "found") | null;
+            /**
+             * Chapters
+             * @default 0
+             */
+            chapters: number;
         };
         /** QAOut */
         QAOut: {
@@ -1370,6 +1611,10 @@ export interface components {
              * @default false
              */
             force: boolean;
+            /** Note */
+            note?: string | null;
+            /** Model */
+            model?: string | null;
         };
         /** RetranslateOut */
         RetranslateOut: {
@@ -1436,6 +1681,64 @@ export interface components {
         SegmentationConfig: {
             /** Skip Selectors */
             skip_selectors?: string[];
+        };
+        /**
+         * SettingsIn
+         * @description New values of the editable settings. Keys left out keep their value, ``null`` resets
+         *     one to its default, and unknown keys are ignored (never written).
+         */
+        SettingsIn: {
+            /** Default Engine */
+            default_engine?: string | null;
+            /** Default Model */
+            default_model?: string | null;
+            /** Default Target Language */
+            default_target_language?: string | null;
+            /** Default Preset */
+            default_preset?: string | null;
+            /** Max Upload Mb */
+            max_upload_mb?: number | null;
+            /** Log Level */
+            log_level?: ("DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL") | null;
+            /** Pipeline Defaults */
+            pipeline_defaults?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * SettingsOut
+         * @description The app's resolved settings. The first group is editable with ``PUT /api/settings``.
+         */
+        SettingsOut: {
+            /** Default Engine */
+            default_engine: string | null;
+            /** Default Model */
+            default_model: string | null;
+            /** Default Target Language */
+            default_target_language: string | null;
+            /** Default Preset */
+            default_preset: string | null;
+            /** Max Upload Mb */
+            max_upload_mb: number;
+            /**
+             * Log Level
+             * @enum {string}
+             */
+            log_level: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
+            /** Pipeline Defaults */
+            pipeline_defaults: {
+                [key: string]: unknown;
+            };
+            /** Overridden */
+            overridden: string[];
+            data_dir: components["schemas"]["TextSetting"];
+            host: components["schemas"]["TextSetting"];
+            port: components["schemas"]["NumberSetting"];
+            /**
+             * Restart Required
+             * @default false
+             */
+            restart_required: boolean;
         };
         /** StagesConfig */
         StagesConfig: {
@@ -1511,6 +1814,19 @@ export interface components {
             edited: number;
             /** Total */
             readonly total: number;
+        };
+        /**
+         * TextSetting
+         * @description A read-only setting and where its value came from.
+         */
+        TextSetting: {
+            /** Value */
+            value: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "flag" | "env" | "file" | "default";
         };
         /** TranslateStage */
         TranslateStage: {
@@ -1800,6 +2116,64 @@ export interface operations {
             };
         };
     };
+    list_engine_models: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelList"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     presets: {
         parameters: {
             query?: never;
@@ -1874,6 +2248,314 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_credential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialStatus"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    put_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiKeyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No secure keychain is available */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The keychain failed (locked, refused) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_api_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No secure keychain is available */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The keychain failed (locked, refused) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    put_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
                 };
             };
             /** @description Bad request */
@@ -2289,6 +2971,7 @@ export interface operations {
                 revised?: boolean | null;
                 offset?: number;
                 limit?: number;
+                include_dismissed?: boolean;
             };
             header?: never;
             path: {
@@ -3415,7 +4098,9 @@ export interface operations {
     get_cover: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "if-none-match"?: string | null;
+            };
             path: {
                 slug: string;
             };
@@ -3432,6 +4117,13 @@ export interface operations {
                     "image/jpeg": unknown;
                     "image/png": unknown;
                 };
+            };
+            /** @description The cover matches ``If-None-Match`` */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Bad request */
             400: {
@@ -3758,6 +4450,7 @@ export interface operations {
                 severity?: ("info" | "warning" | "error") | null;
                 offset?: number;
                 limit?: number;
+                include_dismissed?: boolean;
             };
             header?: never;
             path: {
@@ -3774,6 +4467,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FindingPage"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dismiss_finding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                block_id: string;
+                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts";
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undismiss_finding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                block_id: string;
+                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts";
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockOut"];
                 };
             };
             /** @description Bad request */

@@ -1,7 +1,7 @@
 {
-	"extends": "$app/tsconfig",
-	"compilerOptions": {
-		"strict": true
-	},
-	"include": ["src", "e2e", "vite.config.ts", "vitest-setup.ts", "playwright.config.ts"]
+  "files": [],
+  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }],
+  "compilerOptions": {
+    "paths": { "@/*": ["./src/*"] }
+  }
 }

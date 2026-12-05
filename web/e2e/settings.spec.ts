@@ -1,0 +1,93 @@
+import { expect, test, toasts } from './helpers'
+
+// The e2e servers keep API keys in an in-memory keychain (tests/helpers/e2e_keyring.py, set up
+// in playwright.config.ts), never in the OS keychain.
+const KEYCHAIN = 'In-memory keychain (e2e)'
+const FAKE_KEY = 'sk-ant-api03-e2e-not-a-real-key-0000000000wxyz'
+
+test('the theme is switched in Settings and kept across a reload', async ({ page }) => {
+  await page.goto('/')
+  const html = page.locator('html')
+  // Graphite (dark) is the default.
+  await expect(html).toHaveClass(/\bdark\b/)
+
+  // ⌘/Ctrl+, opens the settings window on Appearance.
+  await page.keyboard.press('ControlOrMeta+Comma')
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings.getByRole('heading', { name: 'Appearance' })).toBeVisible()
+  const themes = settings.getByRole('radiogroup', { name: 'Theme' })
+  await expect(themes.getByRole('radio', { name: 'Graphite' })).toHaveAttribute('aria-checked', 'true')
+  await themes.getByRole('radio', { name: 'Paper' }).click()
+  await expect(themes.getByRole('radio', { name: 'Paper' })).toHaveAttribute('aria-checked', 'true')
+  await expect(html).not.toHaveClass(/\bdark\b/)
+  await settings.getByRole('radio', { name: 'Teal' }).click()
+  await expect(html).toHaveAttribute('data-accent', 'teal')
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+
+  // The choice survives a reload (index.html applies it before the first paint).
+  await page.reload()
+  await expect(html).not.toHaveClass(/\bdark\b/)
+  await expect(html).toHaveAttribute('data-accent', 'teal')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await expect(themes.getByRole('radio', { name: 'Paper' })).toHaveAttribute('aria-checked', 'true')
+
+  // Back to Graphite, with the keyboard.
+  await themes.getByRole('radio', { name: 'Graphite' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(html).toHaveClass(/\bdark\b/)
+})
+
+test('save an API key to the keychain, see its last four characters, and remove it', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Engines' }).click()
+  await settings.getByRole('button', { name: /^Anthropic API/ }).click()
+
+  const source = settings.getByTestId('api-key-source')
+  await expect(source).toContainText('No key is saved.')
+  const field = settings.getByRole('textbox', { name: 'Anthropic API key' })
+  // Something that does not look like a key is refused before it is sent, and not kept.
+  let sent = false
+  page.on('request', (r) => {
+    if (r.method() === 'PUT' && r.url().endsWith('/api/engines/anthropic-api/key')) sent = true
+  })
+  await field.fill('too short')
+  await page.keyboard.press('Enter')
+  await expect(settings.getByText(/This does not look like an API key/)).toBeVisible()
+  await expect(field).toHaveValue('')
+  expect(sent).toBe(false)
+
+  // Masked, with a toggle to show it.
+  await expect(field).toHaveAttribute('type', 'password')
+  await field.fill(FAKE_KEY)
+  await settings.getByRole('button', { name: 'Show key' }).click()
+  await expect(field).toHaveAttribute('type', 'text')
+  await settings.getByRole('button', { name: 'Save to keychain' }).click()
+
+  await expect(toasts(page).getByText('API key saved')).toBeVisible()
+  await expect(source).toHaveText(`Using the key saved in ${KEYCHAIN}.`)
+  await expect(settings.getByLabel('Saved key ending in wxyz')).toBeVisible()
+  await expect(settings.getByText(`Saved in ${KEYCHAIN}`, { exact: true })).toBeVisible()
+  await expect(field).toBeHidden()
+  // The key itself is nowhere in the page or the browser's storage.
+  expect(await page.content()).not.toContain(FAKE_KEY)
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }))).not.toContain(FAKE_KEY)
+  const status = await (await page.request.get('/api/engines/anthropic-api/credential')).json()
+  expect(status).toMatchObject({ source: 'keychain', stored: true, last4: 'wxyz', backend: KEYCHAIN })
+  expect(JSON.stringify(status)).not.toContain(FAKE_KEY)
+
+  // A reopened window reads the status from the server again.
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Engines' }).click()
+  await settings.getByRole('button', { name: /^Anthropic API/ }).click()
+  await expect(settings.getByLabel('Saved key ending in wxyz')).toBeVisible()
+
+  await settings.getByRole('button', { name: 'Remove' }).click()
+  await expect(toasts(page).getByText('API key removed from the keychain')).toBeVisible()
+  await expect(source).toContainText('No key is saved.')
+  await expect(settings.getByRole('textbox', { name: 'Anthropic API key' })).toHaveValue('')
+  expect(await (await page.request.get('/api/engines/anthropic-api/credential')).json()).toMatchObject({ stored: false, last4: null })
+})

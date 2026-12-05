@@ -12,7 +12,7 @@ from openbooktranslation.engines.fake import FakeEngine
 
 runner = CliRunner()
 
-COMMANDS = ("version", "doctor", "translate", "projects", "export", "serve")
+COMMANDS = ("version", "doctor", "translate", "projects", "export", "serve", "engines")
 
 HEALTH = {
     "claude-subscription": EngineHealth(
@@ -124,7 +124,8 @@ def test_doctor_shows_the_health_of_every_engine(
     assert "claude-subscription (Claude (your subscription)): auth_required: not logged in" in out
     assert "hint: run `claude`, then /login" in out
     assert "anthropic-api (Anthropic API): error: no credentials" in out
-    assert "hint: Run `ant auth login`" in out  # the registry's setup hint
+    assert "hint: Save your Anthropic API key in the settings" in out  # the registry's hint
+    assert "credentials: " in out
     assert "fake (Fake (testing)): ok" in out
     assert fake_engines == [
         "claude-subscription",

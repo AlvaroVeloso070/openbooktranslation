@@ -35,6 +35,8 @@ from openbooktranslation.server.routers import (
     quality,
     system,
 )
+from openbooktranslation.server.routers import credentials as credentials_router
+from openbooktranslation.server.routers import settings as settings_router
 from openbooktranslation.server.security import (
     LocalSecurityMiddleware,
     content_security_policy,
@@ -124,16 +126,31 @@ def create_app(
     )
     app.state.obt = state
     install_error_handlers(app)
-    for module in (system, projects, blocks, config, jobs, exports, quality):
+    for module in (
+        system,
+        credentials_router,
+        settings_router,
+        projects,
+        blocks,
+        config,
+        jobs,
+        exports,
+        quality,
+    ):
         app.include_router(module.router, prefix=API_PREFIX)
 
     index = None if opts.static_dir is None else opts.static_dir / "index.html"
     _mount_ui(app, opts.static_dir)
-    max_upload = opts.max_upload_bytes or settings.max_upload_mb * 1024 * 1024
+
+    def max_body_bytes() -> int:
+        # Read on every request: max_upload_mb can change through PUT /api/settings.
+        limit = opts.max_upload_bytes or state.settings.max_upload_mb * 1024 * 1024
+        return limit + UPLOAD_SLACK_BYTES
+
     app.add_middleware(
         LocalSecurityMiddleware,
         bind_host=settings.host,
-        max_body_bytes=max_upload + UPLOAD_SLACK_BYTES,
+        max_body_bytes=max_body_bytes,
         csp=content_security_policy(inline_script_hashes(index)),
     )
     app.openapi = lambda: _openapi(app)

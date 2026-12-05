@@ -24,12 +24,12 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
   - a fake engine for development and tests
 - **Resumable jobs.** Every segment is tracked in SQLite. When you hit a usage limit, the job pauses; resume it later without losing work.
 - **Web UI on localhost:**
-  - library
-  - pipeline configuration (languages, model, glossary, style prompt)
-  - live progress
-  - side-by-side review and editor
-  - in-browser book preview
-  - export
+  - a library of covers; drop a book anywhere to add it
+  - live progress with the time left, the engine and model, and the book's settings (languages, glossary, style prompt, quality stages)
+  - side-by-side review and editor, with the quality findings ("mark as fine") and the review's corrections
+  - a reader: one page, two pages, or the original next to the translation
+  - export for any reading app, Kindle or Kobo, with your own cover
+  - one settings window: themes, engines (and the Anthropic API key, kept in your OS keychain), defaults for new books
 
 ### Later
 - A translated user interface (i18n)
@@ -41,7 +41,7 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
 ```
  Browser (localhost)                       Your machine
 ┌─────────────────────────────┐   ┌─────────────────────────────────────────────┐
-│ Library · Configure · Run   │   │ FastAPI ──► Job runner ──► Pipeline stages  │
+│ Library · Translate         │   │ FastAPI ──► Job runner ──► Pipeline stages  │
 │ Review · Preview · Export   │◄─►│                            │                │
 └─────────────────────────────┘   │                            ▼                │
                                   │                         Engine adapter      │
@@ -55,6 +55,14 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
 ```
 
 Pipeline: **ingest → normalize → (analyze) → chunk → translate → (review) → rebuild**. Details are in [docs/architecture.md](docs/architecture.md).
+
+**Stack:** Python 3.12+ with FastAPI, SQLite and lxml on the server; a React + TypeScript single-page app (Vite, Tailwind CSS, shadcn/ui) built into the package, so running it needs no Node.js; [foliate-js](https://github.com/johnfactotum/foliate-js) for the reader.
+
+| Translate | Review |
+|---|---|
+| ![The Translate screen: progress, time left, chapters and the quality stages](docs/images/translate.png) | ![The Review screen: the original and the translation side by side, with findings](docs/images/review.png) |
+| **Preview** | **Library** |
+| ![The reader: the original and the translation side by side](docs/images/preview-side-by-side.png) | ![The library of covers](docs/images/library.png) |
 
 ---
 

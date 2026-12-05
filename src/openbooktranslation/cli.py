@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import getpass
 import platform
 import shutil
 import sys
@@ -25,7 +26,14 @@ from rich.progress import (
 )
 
 from openbooktranslation import __version__
+from openbooktranslation.engines import credentials
 from openbooktranslation.engines.base import EngineHealth, HealthStatus
+from openbooktranslation.engines.credentials import (
+    CredentialNotSupported,
+    InvalidApiKey,
+    KeychainError,
+    KeychainUnavailable,
+)
 from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
 from openbooktranslation.engines.registry import create_engine, list_engines
 from openbooktranslation.formats.base import detect_format
@@ -87,15 +95,27 @@ projects_app = typer.Typer(
     help="List, show and delete projects.", no_args_is_help=True, add_completion=False
 )
 app.add_typer(projects_app, name="projects")
+engines_app = typer.Typer(
+    help="Engine credentials: the Anthropic API key in the OS keychain.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+key_app = typer.Typer(
+    help="Save, remove or check an API key kept in the OS keychain.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+engines_app.add_typer(key_app, name="key")
+app.add_typer(engines_app, name="engines")
 
 
 @dataclass(frozen=True)
 class CliState:
     data_dir: Path | None = None
 
-    def settings(self) -> Settings:
+    def settings(self, *, host: str | None = None, port: int | None = None) -> Settings:
         try:
-            return load_settings(self.data_dir)
+            return load_settings(self.data_dir, host=host, port=port)
         except SettingsError as exc:
             typer.echo(f"Error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
@@ -216,6 +236,106 @@ def doctor(
         typer.echo(line)
         if health.status is not HealthStatus.OK:
             typer.echo(f"    hint: {health.hint or info.setup_hint}")
+        if credentials.supports_keychain(info.id):
+            typer.echo(f"    credentials: {_credential_source(info.id)}")
+
+
+# ---------------------------------------------------------------- engines key (E12, ADR 0010)
+
+
+def _credential_source(engine_id: str) -> str:
+    """Where the engine's credentials come from, in words (never the key)."""
+    status = credentials.credential_status(engine_id)
+    variable = credentials.ENVIRONMENT_VARIABLES[engine_id]
+    if status.source == "environment":
+        text = f"{variable} in the environment"
+        if status.stored:
+            text += " (it wins over the key saved in the keychain)"
+        return text
+    if status.source == "keychain":
+        return f"the key saved in the keychain ({status.backend})"
+    keychain = (
+        f"keychain: {status.backend}" if status.keychain_available else "no keychain available"
+    )
+    return f"none saved; the SDK resolves its own (e.g. `ant auth login`) [{keychain}]"
+
+
+def _key_engine(engine_id: str) -> None:
+    known = [info.id for info in list_engines()]
+    if engine_id not in known:
+        _fail(f"unknown engine {engine_id!r}; known engines: {', '.join(known)}", EXIT_USAGE)
+    if not credentials.supports_keychain(engine_id):
+        _fail(str(CredentialNotSupported(engine_id)), EXIT_USAGE)
+
+
+KeyEngine = Annotated[
+    str, typer.Argument(help="The engine (only anthropic-api keeps a key in the keychain).")
+]
+
+
+@key_app.command("set")
+def key_set(
+    ctx: typer.Context,
+    engine: KeyEngine = "anthropic-api",
+    stdin: Annotated[
+        bool,
+        typer.Option("--stdin", help="Read the key from standard input instead of a prompt."),
+    ] = False,
+) -> None:
+    """Save an API key in the OS keychain.
+
+    The key is typed at a hidden prompt (or piped with --stdin), never given as an argument,
+    so it stays out of the shell history. ANTHROPIC_API_KEY, when set, still wins.
+    """
+    _key_engine(engine)
+    settings = _state(ctx).settings()
+    configure_logging(settings.log_level, settings.data_dir)
+    key = sys.stdin.readline() if stdin else getpass.getpass(f"{engine} API key (hidden): ")
+    try:
+        credentials.save_api_key(engine, key)
+    except InvalidApiKey as exc:
+        _fail(str(exc), EXIT_USAGE)
+    except KeychainUnavailable as exc:
+        _fail(f"{exc}. {exc.hint}")
+    except KeychainError as exc:
+        _fail(str(exc))
+    status = credentials.credential_status(engine)
+    typer.echo(f"Saved the {engine} API key in the keychain ({status.backend}).")
+    if status.source == "environment":
+        variable = credentials.ENVIRONMENT_VARIABLES[engine]
+        typer.echo(f"Note: {variable} is set in the environment and wins over the saved key.")
+
+
+@key_app.command("remove")
+def key_remove(ctx: typer.Context, engine: KeyEngine = "anthropic-api") -> None:
+    """Remove the API key saved in the OS keychain."""
+    _key_engine(engine)
+    settings = _state(ctx).settings()
+    configure_logging(settings.log_level, settings.data_dir)
+    try:
+        removed = credentials.delete_api_key(engine)
+    except KeychainError as exc:
+        _fail(str(exc))
+    if removed:
+        typer.echo(f"Removed the {engine} API key from the keychain.")
+    else:
+        typer.echo(f"No {engine} API key was saved in the keychain.")
+
+
+@key_app.command("status")
+def key_status(engine: KeyEngine = "anthropic-api") -> None:
+    """Show where the engine's credentials come from (never the key)."""
+    _key_engine(engine)
+    status = credentials.credential_status(engine)
+    typer.echo(f"Credentials: {_credential_source(engine)}")
+    if status.stored:
+        typer.echo(f"Saved key: ends in {status.last4}")
+    else:
+        typer.echo("Saved key: none")
+    if status.keychain_available:
+        typer.echo(f"Keychain: {status.backend}")
+    else:
+        typer.echo(f"Keychain: none available. {credentials.NO_KEYCHAIN_HINT}")
 
 
 # ---------------------------------------------------------------- translate
@@ -275,12 +395,16 @@ async def _open_for_translate(
 
     try:
         project = await store.create_project(
-            file, to, preset or DEFAULT_PRESET, progress=on_progress if converting else None
+            file,
+            to,
+            preset or settings.default_preset or DEFAULT_PRESET,
+            progress=on_progress if converting else None,
+            defaults=settings.project_defaults(),
         )
     except UnknownPresetError as exc:
         _fail(str(exc), EXIT_USAGE)
     err.print(f"Created project [bold]{project.slug}[/] in {project.paths.root}")
-    return project, engine or settings.default_engine
+    return project, engine
 
 
 async def _follow(
@@ -438,7 +562,11 @@ def translate(
     ] = None,
     to: Annotated[
         str | None,
-        typer.Option("--to", help="Target language (BCP 47, e.g. pt-BR).", show_default=False),
+        typer.Option(
+            "--to",
+            help="Target language (BCP 47, e.g. pt-BR; default: default_target_language).",
+            show_default=False,
+        ),
     ] = None,
     engine: Annotated[
         str | None,
@@ -453,7 +581,11 @@ def translate(
     ] = None,
     preset: Annotated[
         str | None,
-        typer.Option("--preset", help="fast or quality (new projects only).", show_default=False),
+        typer.Option(
+            "--preset",
+            help="fast or quality (new projects only; default: default_preset, else fast).",
+            show_default=False,
+        ),
     ] = None,
     format: Annotated[
         str | None,
@@ -482,13 +614,14 @@ def translate(
     """
     if (file is None) == (resume is None):
         _fail("give either FILE (with --to) or --resume SLUG", EXIT_USAGE)
-    if file is not None:
-        if to is None:
-            _fail("--to LANG is required with FILE", EXIT_USAGE)
-        if not is_language_tag(to):
-            _fail(f"--to: not a language tag: {to!r}", EXIT_USAGE)
     output_format = _output_format(format)
     settings = _state(ctx).settings()
+    if file is not None:
+        to = to or settings.default_target_language
+        if to is None:
+            _fail("--to LANG is required with FILE (or set default_target_language)", EXIT_USAGE)
+        if not is_language_tag(to):
+            _fail(f"--to: not a language tag: {to!r}", EXIT_USAGE)
     configure_logging(settings.log_level, settings.data_dir)
 
     run = _TranslateRun()
@@ -799,11 +932,11 @@ def serve(
     from openbooktranslation.server.serve import serve as run_server
     from openbooktranslation.server.state import ServerOptions
 
-    settings = _state(ctx).settings()
+    settings = _state(ctx).settings(host=host, port=port)
     configure_logging(settings.log_level, settings.data_dir)
     config = ServeConfig(
-        host=host or settings.host,
-        port=settings.port if port is None else port,
+        host=settings.host,
+        port=settings.port,
         open_browser=not no_browser,
         allow_remote=remote,
         options=ServerOptions(engine_override=engine_override, auto_resume=auto_resume),

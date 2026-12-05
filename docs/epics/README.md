@@ -18,6 +18,8 @@ The implementation is split into epics. Each one is sized for one or a few focus
 | [E09](E09-more-engines.md) | More engines: Codex CLI, Gemini CLI, Ollama | E03 | | Done |
 | [E10](E10-packaging-and-release.md) | Packaging, release, user guide | E06 | ✅ (last) | Done |
 | [E11](E11-ereader-optimized-export.md) | E-reader optimized EPUB export (Kindle, Kobo) | E04, E06, E08 | | Done |
+| [E12](E12-api-for-ui-v2.md) | API for the v2 web UI: models, settings, API key in the keychain, covers, dismissals | E05, E07, E09, E11 | | Done |
+| [E13](E13-web-ui-v2.md) | Web UI v2 (React + shadcn/ui), replacing SvelteKit | E06, E07, E11, E12 | | Done |
 
 Status values: `Not started`, `In progress`, `Done`. Update this table when an epic changes status.
 
@@ -33,6 +35,7 @@ E00 ──┬──► E01 ──► E02 ──┐
 
 - **MVP:** E00 → E01 → E02 → E03 → E04 → E05 → E06 → E10. E03 can run in parallel with E01 and E02.
 - **After the MVP:** E07, E08 and E09 are independent of each other. E11 builds on the export stage (E04), the web UI (E06) and the EPUB builder (E08).
+- **UI v2:** E12 (backend) and E13 (React UI, [ADR 0009](../adr/0009-frontend-react-shadcn.md)) replace the MVP UI with the design of `prototype/web-v2`. E13's foundation (scaffold, shell, client, library) can start alongside E12; its screens need E12's endpoints.
 
 ## Definition of Done
 
@@ -42,7 +45,7 @@ This applies to every epic and every story:
 - [ ] **Every item in the epic's *Required tests* section exists and passes.** New behaviour without tests is not done.
 - [ ] `uv run pytest` is green and offline; branch coverage on `src/` is ≥ 85%.
 - [ ] `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` are clean (and `pnpm -C web check` / `test` for web epics).
-- [ ] No code reads, stores, logs or forwards LLM credentials ([ADR 0002](../adr/0002-llm-engines-via-user-owned-cli-no-credentials.md)).
+- [ ] No code reads, stores, logs or forwards LLM credentials ([ADR 0002](../adr/0002-llm-engines-via-user-owned-cli-no-credentials.md)), except the Anthropic API key the user saves in the OS keychain, handled only as [ADR 0010](../adr/0010-api-key-in-os-keychain.md) allows.
 - [ ] No new GPL or AGPL dependency ([ADR 0006](../adr/0006-license-apache-2.md)).
 - [ ] [architecture.md](../architecture.md), [testing.md](../testing.md) and the ADRs are updated wherever reality diverged from the plan.
 - [ ] The epic file's checklist is ticked and its status updated in the index above.

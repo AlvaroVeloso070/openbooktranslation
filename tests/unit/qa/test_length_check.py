@@ -40,21 +40,21 @@ def test_too_short_translation_is_flagged() -> None:
 
     assert finding.check == "length_ratio"
     assert finding.severity == "warning"
-    assert "much shorter" in finding.message
-    assert "ratio 0.30" in finding.message
-    assert "expected 0.5 to 2 for en → pt-BR" in finding.message
+    assert finding.message == "The translation is much shorter than the original (30%)."
+    assert finding.data == {"ratio": 0.3, "min": 0.5, "max": 2.0}
 
 
 def test_too_long_translation_is_flagged() -> None:
     [finding] = check_length_ratio(item("b" * 250), context())
 
-    assert "much longer" in finding.message
+    assert finding.message == "The translation is much longer than the original (250%)."
+    assert finding.data == {"ratio": 2.5, "min": 0.5, "max": 2.0}
 
 
-def test_unknown_source_language_is_named_generically() -> None:
+def test_unknown_source_language_uses_the_default_bounds() -> None:
     [finding] = check_length_ratio(item("b" * 250), context(source="auto"))
 
-    assert "for source → pt-BR" in finding.message
+    assert (finding.data["min"], finding.data["max"]) == (0.5, 2.0)
 
 
 def test_short_sources_are_skipped() -> None:

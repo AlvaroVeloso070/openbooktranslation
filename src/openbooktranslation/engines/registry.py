@@ -96,8 +96,8 @@ _ENGINES: dict[str, EngineInfo] = {
             display_name="Anthropic API",
             subscription_based=False,
             setup_hint=(
-                "Run `ant auth login`, or set ANTHROPIC_API_KEY. The official SDK finds the "
-                "credentials itself; OpenBookTranslation stores nothing."
+                "Save your Anthropic API key in the settings (it is kept in your OS keychain, "
+                "never in our files), set ANTHROPIC_API_KEY, or run `ant auth login`."
             ),
             capabilities=EngineCapabilities(
                 structured_output=True,

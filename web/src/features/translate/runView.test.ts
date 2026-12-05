@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest'
+import type { EngineOut } from '@/lib/api/types'
+import { job, project } from '@/lib/testing/fixtures'
+import {
+  chapterTitle,
+  costText,
+  currentChapter,
+  groupFailedBlocks,
+  mergeFailures,
+  overallProgress,
+  percentText,
+  phaseText,
+  remainingBlocks,
+  remainingTokens,
+  runPhase,
+} from './runView'
+
+const engine = (overrides: Partial<EngineOut> = {}): EngineOut => ({
+  id: 'anthropic-api',
+  display_name: 'Anthropic API',
+  subscription_based: false,
+  setup_hint: '',
+  capabilities: { structured_output: true, reports_usage: true, supports_effort: true, subscription_based: false },
+  ...overrides,
+})
+
+describe('progress', () => {
+  it('counts tokens and paragraphs left', () => {
+    const book = project({ progress: { pending: 3, in_progress: 1, done: 4, failed: 2, edited: 0, total: 10 } })
+    expect(remainingTokens(book)).toBe(600)
+    expect(remainingTokens(project({ tokens: 10, tokens_done: 20 }))).toBe(0)
+    expect(remainingBlocks(book)).toBe(6)
+  })
+
+  it('finds the chapter being translated', () => {
+    const book = project()
+    expect(currentChapter(book)).toBe(0)
+    const busy = project({
+      documents: book.documents.map((d) => (d.idx === 1 ? { ...d, progress: { ...d.progress, in_progress: 2 } } : d)),
+    })
+    expect(currentChapter(busy)).toBe(1)
+    expect(currentChapter(project({ documents: [] }))).toBe(-1)
+    expect(chapterTitle(project({ documents: [{ ...book.documents[0], title: null }] }), 0)).toBe('Part 1')
+  })
+
+  it('uses the stream counts for a whole-book run, else the project counts', () => {
+    const book = project()
+    const live = { done: 6, failed: 1, pending: 3, total: 10 }
+    expect(overallProgress(book, live, job())).toEqual({ done: 6, failed: 1, total: 10 })
+    expect(overallProgress(book, live, job({ scope: [0] }))).toEqual({ done: 4, failed: 0, total: 10 })
+    expect(overallProgress(book, null, job())).toEqual({ done: 4, failed: 0, total: 10 })
+  })
+
+  it('never shows 100% before the last paragraph', () => {
+    expect(percentText({ done: 999, failed: 0, total: 1000 })).toBe('99%')
+    expect(percentText({ done: 1000, failed: 0, total: 1000 })).toBe('100%')
+    expect(percentText({ done: 0, failed: 0, total: 0 })).toBe('0%')
+  })
+})
+
+describe('run phase', () => {
+  const o = (done: number, failed = 0, total = 10) => ({ done, failed, total })
+
+  it('follows the job and the pause reason', () => {
+    expect(runPhase(job(), true, null, o(4), 6)).toBe('running')
+    expect(runPhase(job(), false, null, o(4), 6)).toBe('starting')
+    const paused = job({ status: 'paused', reason: 'rate_limited' })
+    expect(runPhase(paused, false, null, o(4), 6)).toBe('rate_limited')
+    expect(runPhase(paused, false, { reason: 'auth_required', resumeAfter: null, message: null, hint: null }, o(4), 6)).toBe('auth_required')
+    expect(runPhase(job({ status: 'paused', reason: 'user' }), false, null, o(4), 6)).toBe('paused')
+    expect(runPhase(job({ status: 'failed' }), false, null, o(4), 6)).toBe('job_failed')
+    expect(runPhase(job({ status: 'interrupted' }), false, null, o(4), 6)).toBe('interrupted')
+  })
+
+  it('says what is left once no job runs', () => {
+    expect(runPhase(job({ status: 'completed' }), false, null, o(10), 0)).toBe('done')
+    expect(runPhase(job({ status: 'completed' }), false, null, o(8, 2), 2)).toBe('needs_retry')
+    expect(runPhase(job({ status: 'cancelled' }), false, null, o(4), 6)).toBe('stopped')
+    expect(runPhase(null, false, null, o(0), 10)).toBe('not_started')
+  })
+
+  it('writes the status line', () => {
+    const book = project()
+    expect(phaseText('running', book, 0)).toBe('Translating One')
+    expect(phaseText('running', project({ documents: [] }), 0)).toBe('Finishing up')
+    expect(phaseText('needs_retry', book, 1)).toBe('1 paragraph needs another try')
+    expect(phaseText('needs_retry', book, 3)).toBe('3 paragraphs need another try')
+    expect(phaseText('rate_limited', book, 0)).toBe('Waiting for the rate limit')
+  })
+})
+
+describe('failures', () => {
+  it('groups stored failures by chapter and error', () => {
+    const groups = groupFailedBlocks([
+      { id: '0000-00001', document_idx: 0, error: 'timeout' },
+      { id: '0000-00002', document_idx: 0, error: 'timeout' },
+      { id: '0001-00001', document_idx: 1, error: 'timeout' },
+      { id: '0001-00002', document_idx: 1, error: null },
+    ])
+    expect(groups.map((g) => [g.doc, g.error, g.blockIds.length])).toEqual([
+      [0, 'timeout', 2],
+      [1, 'timeout', 1],
+      [1, 'The translation failed.', 1],
+    ])
+  })
+
+  it('adds live failures that are not stored yet, without the retried ones', () => {
+    const stored = groupFailedBlocks([{ id: '0000-00001', document_idx: 0, error: 'timeout' }])
+    const live = [
+      { blockIds: ['0000-00001'], error: 'timeout', kind: 'EngineUnavailable' },
+      { blockIds: ['0001-00004', '0001-00005'], error: 'refused', kind: 'ContentRefused' },
+    ]
+    const merged = mergeFailures(live, stored, new Set(['0001-00005']))
+    expect(merged.map((g) => [g.doc, g.blockIds])).toEqual([
+      [0, ['0000-00001']],
+      [1, ['0001-00004']],
+    ])
+  })
+
+  it('describes the cost', () => {
+    const usage = project().usage
+    expect(costText({ ...usage, cost_usd: 1.234 }, engine())).toBe('$1.23')
+    expect(costText(usage, engine({ subscription_based: true }))).toBe('Included in your plan')
+    expect(costText(usage, engine({ id: 'ollama' }))).toBe('Free')
+    expect(costText(usage, engine())).toBe('Not reported')
+  })
+})

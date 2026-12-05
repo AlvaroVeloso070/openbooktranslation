@@ -5,12 +5,18 @@ from pathlib import Path
 import pytest
 
 from openbooktranslation import settings as settings_module
+from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.settings import (
     DEFAULT_HOST,
+    FileSettings,
     Settings,
     SettingsError,
+    apply_file_settings,
+    credential_paths,
     load_settings,
+    load_settings_file,
     resolve_data_dir,
+    save_settings_file,
 )
 
 
@@ -197,3 +203,182 @@ def test_invalid_env_value_raises_clear_error(
 
     with pytest.raises(SettingsError, match="port"):
         load_settings(data_dir)
+
+
+# ------------------------------------------------------------------ E12: sources, new fields
+
+
+def test_sources_say_where_each_value_came_from(
+    platform_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "settings.yaml").write_text("host: 127.0.0.2\nport: 9000\n", encoding="utf-8")
+    monkeypatch.setenv("OBT_PORT", "9100")
+
+    settings = load_settings(data_dir, log_level="DEBUG")
+
+    assert settings.source("data_dir") == "flag"
+    assert settings.source("log_level") == "flag"
+    assert settings.source("port") == "env"
+    assert settings.source("host") == "file"
+    assert settings.source("default_engine") == "default"
+    assert (settings.host, settings.port, settings.log_level) == ("127.0.0.2", 9100, "DEBUG")
+
+
+def test_the_data_dir_source_follows_its_precedence(
+    platform_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert load_settings().source("data_dir") == "default"
+    monkeypatch.setenv("OBT_DATA_DIR", str(tmp_path / "env"))
+    assert load_settings().source("data_dir") == "env"
+
+
+def test_new_project_defaults_are_read_from_the_file(data_dir: Path) -> None:
+    (data_dir / "settings.yaml").write_text(
+        "default_engine: anthropic-api\n"
+        "default_model: claude-sonnet-5-5\n"
+        "default_target_language: pt-BR\n"
+        "default_preset: quality\n"
+        "pipeline_defaults:\n"
+        "  engine: {effort: high}\n"
+        "  stages: {translate: {chunk_tokens: 900}}\n",
+        encoding="utf-8",
+    )
+
+    settings = load_settings(data_dir)
+
+    assert settings.default_model == "claude-sonnet-5-5"
+    assert settings.default_target_language == "pt-BR"
+    assert settings.default_preset == "quality"
+    assert settings.source("pipeline_defaults") == "file"
+    assert settings.project_defaults() == {
+        "engine": {"effort": "high", "id": "anthropic-api", "model": "claude-sonnet-5-5"},
+        "stages": {"translate": {"chunk_tokens": 900}},
+    }
+
+
+def test_project_defaults_are_empty_by_default(data_dir: Path) -> None:
+    assert load_settings(data_dir).project_defaults() == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "fragment"),
+    [
+        ("default_engine: nope\n", "default_engine"),
+        ("default_target_language: 'not a tag!'\n", "default_target_language"),
+        ("default_preset: slow\n", "default_preset"),
+        ("default_model: ''\n", "default_model"),
+        ("pipeline_defaults: {stages: {translate: {chunk_tokens: 0}}}\n", "chunk_tokens"),
+        ("pipeline_defaults: {stagez: {}}\n", "stagez"),
+        ("pipeline_defaults: {target_language: de}\n", "not allowed"),
+        ("pipeline_defaults: {engine: {id: fake}}\n", "engine.id"),
+    ],
+)
+def test_invalid_new_fields_are_reported(data_dir: Path, text: str, fragment: str) -> None:
+    (data_dir / "settings.yaml").write_text(text, encoding="utf-8")
+
+    with pytest.raises(SettingsError, match="Invalid settings file") as info:
+        load_settings(data_dir)
+    assert fragment in str(info.value)
+
+
+# ------------------------------------------------------------------ E12: the writer
+
+
+def test_save_round_trips_only_the_values_that_are_set(data_dir: Path) -> None:
+    path = data_dir / "settings.yaml"
+    file_settings = FileSettings(
+        default_engine="fake",
+        max_upload_mb=50,
+        pipeline_defaults={"output": {"ereader": {"page_numbers": "off"}}},
+    )
+
+    save_settings_file(path, file_settings)
+
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# OpenBookTranslation settings")
+    assert "host" not in text
+    assert load_settings_file(path) == file_settings
+    assert [p.name for p in data_dir.iterdir()] == ["settings.yaml"]  # no temp file left
+
+
+def test_save_of_empty_settings_writes_only_the_header(data_dir: Path) -> None:
+    path = data_dir / "settings.yaml"
+
+    save_settings_file(path, FileSettings())
+
+    assert load_settings_file(path) == FileSettings()
+    assert path.read_text(encoding="utf-8").startswith("#")
+
+
+def test_a_failed_write_leaves_the_old_file(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = data_dir / "settings.yaml"
+    path.write_text("max_upload_mb: 10\n", encoding="utf-8")
+
+    def broken_replace(_src: object, _dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("openbooktranslation.pipeline.config.os.replace", broken_replace)
+    with pytest.raises(OSError, match="disk full"):
+        save_settings_file(path, FileSettings(max_upload_mb=20))
+
+    assert path.read_text(encoding="utf-8") == "max_upload_mb: 10\n"
+    assert [p.name for p in data_dir.iterdir()] == ["settings.yaml"]
+
+
+@pytest.mark.parametrize(
+    "style_prompt",
+    [
+        "sk-ant-api03-abcdefghijklmnopqrstuvwxyz",
+        "token = abcdefghijkl",
+        "AIzaSyA1234567890abcdefghijklmn",
+    ],
+)
+def test_a_credential_value_is_never_written(data_dir: Path, style_prompt: str) -> None:
+    path = data_dir / "settings.yaml"
+    defaults = {"stages": {"translate": {"style_prompt": style_prompt}}}
+
+    with pytest.raises(SettingsError, match="credential"):
+        save_settings_file(path, FileSettings(pipeline_defaults=defaults))
+
+    assert not path.exists()
+
+
+def test_credential_paths_finds_names_and_values() -> None:
+    data = {
+        "api_key": "x",
+        "auth-token": "y",
+        "nested": {"password": "z", "list": ["fine", "sk-ant-0123456789abcdefghij"]},
+        "chunk_tokens": 2000,
+        "max_total_tokens": 10,
+        "keep": "keep key terms; mind the token budget",
+    }
+
+    assert credential_paths(data) == ["api_key", "auth-token", "nested.password", "nested.list.1"]
+
+
+def test_no_settings_field_looks_like_a_credential() -> None:
+    names: list[str] = list(FileSettings.model_fields)
+    schema = PipelineConfig.model_json_schema()
+    for definition in [schema, *schema.get("$defs", {}).values()]:
+        names.extend(definition.get("properties", {}))
+
+    assert "chunk_tokens" in names
+    assert credential_paths(dict.fromkeys(names, 0)) == []
+
+
+def test_apply_file_settings_keeps_flag_and_env_values(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OBT_LOG_LEVEL", "ERROR")
+    settings = load_settings(data_dir)
+
+    updated = apply_file_settings(settings, FileSettings(log_level="DEBUG", max_upload_mb=5))
+
+    assert (updated.log_level, updated.source("log_level")) == ("ERROR", "env")
+    assert (updated.max_upload_mb, updated.source("max_upload_mb")) == (5, "file")
+    reset = apply_file_settings(updated, FileSettings())
+    assert (reset.max_upload_mb, reset.source("max_upload_mb")) == (200, "default")

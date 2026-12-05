@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -391,12 +391,18 @@ class JobManager:
         *,
         force: bool = False,
         timeout: float | None = None,  # noqa: ASYNC109 - a timed-out job needs cleanup
+        notes: Mapping[str, str] | None = None,
+        model: str | None = None,
     ) -> RetranslateOutcome:
         """Translate ``block_ids`` again as one chunk, in a job of their own, and wait for it.
 
         The blocks are requeued (``done``/``failed``/``edited`` → ``pending``) and sent in one
         request with the current ``pipeline.yaml``. Edited blocks need ``force=True``
         (otherwise :class:`BlockEditedError`). Raises :class:`JobAlreadyRunning` if a job runs.
+
+        ``notes`` (block id → reviewer guidance) go into the request for those blocks only and
+        are never stored. ``model`` replaces the engine's model for this job only
+        (``pipeline.yaml`` is unchanged; the job's snapshot records it).
 
         Engine errors that would pause a normal job (:class:`RateLimited`,
         :class:`AuthRequired`) fail this job instead, put the blocks back to ``pending`` and
@@ -417,6 +423,9 @@ class JobManager:
             if edited and not force:
                 raise BlockEditedError(edited)
             config = project.load_pipeline()
+            if model is not None:
+                engine_config = config.engine.model_copy(update={"model": model})
+                config = config.model_copy(update={"engine": engine_config})
             engine = self._engine_factory(config)
             self._cancel_timer(project)
             await repo.requeue(ids)
@@ -428,7 +437,9 @@ class JobManager:
             raise
         handle = JobHandle(project=project, job_id=job.id, scope=scope, engine=engine, lock=lock)
         self._handles[project.paths.root] = handle
-        task = asyncio.create_task(self._retranslate(handle, config, engine, blocks))
+        task = asyncio.create_task(
+            self._retranslate(handle, config, engine, blocks, dict(notes or {}))
+        )
         handle.task = task
         try:
             return await asyncio.wait_for(asyncio.shield(task), timeout)
@@ -448,6 +459,7 @@ class JobManager:
         config: PipelineConfig,
         engine: Engine,
         blocks: list[BlockRecord],
+        notes: dict[str, str],
     ) -> RetranslateOutcome:
         project = handle.project
         repo = project.repo
@@ -474,6 +486,7 @@ class JobManager:
                 glossary=project.load_glossary(),
                 job_id=handle.job_id,
                 emit=emit,
+                notes=notes,
             )
             try:
                 outcome = await stage.run_chunk(Chunk(tuple(blocks)))

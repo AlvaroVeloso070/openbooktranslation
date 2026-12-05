@@ -12,6 +12,7 @@ import difflib
 import os
 import re
 import tempfile
+from collections.abc import Mapping
 from importlib import resources
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -352,6 +353,99 @@ def _validate(data: dict[str, Any], origin: str) -> PipelineConfig:
     except ValidationError as exc:
         details = format_validation_error(exc, PipelineConfig)
         raise ConfigError(f"{origin}: invalid pipeline config:\n{details}") from exc
+
+
+# ---------------------------------------------------------------- app-wide defaults (E12)
+
+PIPELINE_DEFAULTS_EXCLUDED: tuple[tuple[str, ...], ...] = (
+    ("version",),
+    ("source_language",),
+    ("target_language",),
+    ("engine", "id"),
+    ("engine", "model"),
+)
+"""Keys ``pipeline_defaults`` may not hold: the languages belong to each project, and the engine
+and model have settings of their own (``default_engine``, ``default_model``)."""
+
+
+class PipelineDefaultsError(ValueError):
+    """``pipeline_defaults`` (``settings.yaml``) is not a valid partial pipeline config."""
+
+    def __init__(self, errors: list[tuple[str, str, str]]) -> None:
+        self.errors = errors
+        """``(dotted path, message, error type)`` of each problem."""
+        lines = "\n".join(f"  - {path or '<root>'}: {message}" for path, message, _ in errors)
+        super().__init__(f"invalid pipeline_defaults:\n{lines}")
+
+
+def merge_config_data(base: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
+    """``base`` with ``overrides`` applied: mappings are merged key by key, recursively; any
+    other value (lists included) replaces the base value."""
+    merged: dict[str, Any] = dict(base)
+    for key, value in overrides.items():
+        current = merged.get(key)
+        if isinstance(value, Mapping) and isinstance(current, Mapping):
+            merged[key] = merge_config_data(
+                cast("Mapping[str, Any]", current), cast("Mapping[str, Any]", value)
+            )
+        else:
+            merged[key] = value
+    return merged
+
+
+def _has_path(data: Mapping[str, Any], path: tuple[str, ...]) -> bool:
+    current: Any = data
+    for part in path:
+        if not isinstance(current, Mapping) or part not in current:
+            return False
+        current = cast("Mapping[str, Any]", current)[part]
+    return True
+
+
+def validate_pipeline_defaults(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Check a partial pipeline config (``pipeline_defaults`` in ``settings.yaml``).
+
+    It is merged over the default pipeline configuration and validated against the pipeline
+    schema, so unknown keys and invalid values are refused. Raises
+    :class:`PipelineDefaultsError`; returns a plain copy of ``data``.
+    """
+    errors = [
+        (".".join(path), "not allowed in pipeline_defaults", "value_error")
+        for path in PIPELINE_DEFAULTS_EXCLUDED
+        if _has_path(data, path)
+    ]
+    if errors:
+        raise PipelineDefaultsError(errors)
+    base = PipelineConfig(target_language="en").model_dump(mode="json")
+    try:
+        PipelineConfig.model_validate(merge_config_data(base, data))
+    except ValidationError as exc:
+        raise PipelineDefaultsError(
+            [
+                (
+                    ".".join(str(part) for part in error["loc"]),
+                    _describe(error, PipelineConfig),
+                    error["type"],
+                )
+                for error in exc.errors()
+            ]
+        ) from None
+    return merge_config_data({}, data)
+
+
+def apply_pipeline_defaults(config: PipelineConfig, defaults: Mapping[str, Any]) -> PipelineConfig:
+    """``config`` with the app-wide ``defaults`` (a partial config) applied over it.
+
+    Raises :class:`ConfigError` when the result is not valid.
+    """
+    if not defaults:
+        return config
+    data = merge_config_data(config.model_dump(mode="json"), defaults)
+    try:
+        return PipelineConfig.model_validate(data)
+    except ValidationError as exc:
+        details = format_validation_error(exc, PipelineConfig)
+        raise ConfigError(f"settings.yaml: pipeline_defaults do not fit:\n{details}") from exc
 
 
 def load_preset(

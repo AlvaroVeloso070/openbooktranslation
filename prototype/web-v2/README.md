@@ -1,5 +1,10 @@
 # Frontend v2 prototype
 
+> **Frozen.** The real UI is in [`web/`](../../web/README.md) (epic E13, see
+> [docs/epics/E13-web-ui-v2.md](../../docs/epics/E13-web-ui-v2.md)); everything in this
+> prototype has moved there. It is kept only as a design reference: it gets no fixes and is not
+> built or tested in CI. Make changes in `web/`.
+
 A clickable prototype of the next OpenBookTranslation UI, built with React, shadcn/ui (Radix) and
 Tailwind CSS v4. It runs alone with mocked data and a simulated translation job, and does not
 touch `web/` or the backend. Once the design settles, it becomes the basis of the real

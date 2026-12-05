@@ -23,7 +23,7 @@ import base64
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -45,7 +45,8 @@ def is_loopback(host: str) -> bool:
 
 def inline_script_hashes(index_html: Path | None) -> list[str]:
     """CSP ``'sha256-...'`` sources for the inline scripts of the built UI's ``index.html``
-    (SvelteKit boots from one), so ``script-src`` needs no ``'unsafe-inline'``."""
+    (the React app has one, which applies the saved theme before the first paint), so
+    ``script-src`` needs no ``'unsafe-inline'``."""
     if index_html is None or not index_html.is_file():
         return []
     html = index_html.read_text(encoding="utf-8")
@@ -88,7 +89,7 @@ class LocalSecurityMiddleware:
         app: ASGIApp,
         *,
         bind_host: str = "127.0.0.1",
-        max_body_bytes: int | None = None,
+        max_body_bytes: int | Callable[[], int] | None = None,
         csp: str | None = None,
     ) -> None:
         self.app = app
@@ -122,17 +123,18 @@ class LocalSecurityMiddleware:
             await self._reject(send, 403, "forbidden_origin", message)
             return
         state = _RequestState()
-        if self.max_body_bytes is not None:
+        limit = self._limit()
+        if limit is not None:
             declared = headers.get("content-length", "")
-            if declared.isdigit() and int(declared) > self.max_body_bytes:
-                await self._reject(send, 413, "too_large", self._too_large_message())
+            if declared.isdigit() and int(declared) > limit:
+                await self._reject(send, 413, "too_large", self._too_large_message(limit))
                 return
-            receive = self._limited(receive, state)
+            receive = self._limited(receive, state, limit)
         try:
             await self.app(scope, receive, self._wrap_send(send, state))
-        except BodyTooLarge:
+        except BodyTooLarge as exc:
             if not state.started:
-                await self._reject(send, 413, "too_large", self._too_large_message())
+                await self._reject(send, 413, "too_large", str(exc))
 
     # ------------------------------------------------------------ checks
 
@@ -156,24 +158,28 @@ class LocalSecurityMiddleware:
         parts = urlsplit(origin)
         return parts.scheme in ("http", "https") and parts.netloc.lower() == host.lower()
 
-    def _too_large_message(self) -> str:
-        limit = self.max_body_bytes or 0
+    def _limit(self) -> int | None:
+        """The body size limit now (a callable limit follows settings changed at runtime)."""
+        limit = self.max_body_bytes
+        return limit() if callable(limit) else limit
+
+    @staticmethod
+    def _too_large_message(limit: int) -> str:
         return f"request body too large (limit: {limit // (1024 * 1024) or limit} " + (
             "MB)" if limit >= 1024 * 1024 else "bytes)"
         )
 
     # ------------------------------------------------------------ plumbing
 
-    def _limited(self, receive: Receive, state: _RequestState) -> Receive:
-        limit = self.max_body_bytes or 0
-
+    def _limited(self, receive: Receive, state: _RequestState, limit: int) -> Receive:
         async def wrapped() -> Message:
             message = await receive()
             if message["type"] == "http.request":
                 state.received += len(message.get("body", b""))
                 if state.received > limit:
                     state.too_large = True
-                    raise BodyTooLarge(self._too_large_message())
+                    state.limit = limit
+                    raise BodyTooLarge(self._too_large_message(limit))
             return message
 
         return wrapped
@@ -185,7 +191,7 @@ class LocalSecurityMiddleware:
                 # parsing the body"); answer 413 instead, once.
                 if not state.started:
                     state.started = True
-                    await self._reject(send, 413, "too_large", self._too_large_message())
+                    await self._reject(send, 413, "too_large", self._too_large_message(state.limit))
                 return
             if message["type"] == "http.response.start":
                 state.started = True
@@ -208,12 +214,13 @@ class LocalSecurityMiddleware:
 
 
 class _RequestState:
-    __slots__ = ("received", "started", "too_large")
+    __slots__ = ("limit", "received", "started", "too_large")
 
     def __init__(self) -> None:
         self.received = 0
         self.started = False
         self.too_large = False
+        self.limit = 0
 
 
 class BodyTooLarge(Exception):

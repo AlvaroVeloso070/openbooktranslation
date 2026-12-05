@@ -1,0 +1,110 @@
+// Sample E12 settings, engines and credential objects for the settings window's tests.
+import type { CredentialStatus, SettingsOut } from '@/features/settings/settingsApi'
+import type { EngineOut, ModelList } from '@/lib/api/types'
+import { config } from './fixtures'
+
+export function settingsOut(overrides: Partial<SettingsOut> = {}): SettingsOut {
+  return {
+    default_engine: null,
+    default_model: null,
+    default_target_language: null,
+    default_preset: null,
+    max_upload_mb: 200,
+    log_level: 'INFO',
+    pipeline_defaults: {},
+    overridden: [],
+    data_dir: { value: '/home/reader/.local/share/openbooktranslation', source: 'default' },
+    host: { value: '127.0.0.1', source: 'default' },
+    port: { value: 8765, source: 'flag' },
+    restart_required: false,
+    ...overrides,
+  }
+}
+
+const caps = (o: Partial<EngineOut['capabilities']> = {}): EngineOut['capabilities'] => ({
+  structured_output: true,
+  reports_usage: true,
+  supports_effort: true,
+  subscription_based: false,
+  ...o,
+})
+
+export const ENGINES: EngineOut[] = [
+  {
+    id: 'claude-subscription',
+    display_name: 'Claude (your subscription)',
+    subscription_based: true,
+    setup_hint: 'Install Claude Code so that `claude` is on your PATH, then run `claude` and `/login`.',
+    capabilities: caps({ subscription_based: true }),
+  },
+  {
+    id: 'anthropic-api',
+    display_name: 'Anthropic API',
+    subscription_based: false,
+    setup_hint: 'Save your Anthropic API key in the settings, set ANTHROPIC_API_KEY, or run `ant auth login`.',
+    capabilities: caps(),
+  },
+  {
+    id: 'ollama',
+    display_name: 'Ollama (local models)',
+    subscription_based: false,
+    setup_hint: 'Install and start Ollama, then pull a model.',
+    capabilities: caps({ supports_effort: false }),
+  },
+  { id: 'fake', display_name: 'Fake (testing)', subscription_based: false, setup_hint: 'No setup needed.', capabilities: caps() },
+]
+
+const CLAUDE_MODELS = [
+  { id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', default: true },
+  { id: 'claude-sonnet-5-5', display_name: 'Claude Sonnet 5.5', default: false },
+]
+
+export function models(engine: string): ModelList {
+  if (engine === 'ollama') return { engine, models: [], unavailable_reason: 'Ollama is not running at http://127.0.0.1:11434.' }
+  if (engine === 'fake') return { engine, models: [{ id: 'fake', display_name: 'Fake model', default: true }], unavailable_reason: null }
+  return { engine, models: CLAUDE_MODELS, unavailable_reason: null }
+}
+
+export function credential(overrides: Partial<CredentialStatus> = {}): CredentialStatus {
+  return { source: 'sdk', stored: false, last4: null, keychain_available: true, backend: 'Secret Service', ...overrides }
+}
+
+/** The routes every settings panel reads, answered from `state` (change it to change the answers). */
+export function settingsRoutes(state: { settings: SettingsOut }) {
+  return {
+    'GET /api/settings': () => state.settings,
+    'GET /api/presets': [
+      { name: 'fast', config: config({ engine: { id: 'claude-subscription', model: 'claude-opus-5-5', effort: 'low', concurrency: 1 } }) },
+      {
+        name: 'quality',
+        config: config({
+          engine: { id: 'claude-subscription', model: 'claude-opus-5-5', effort: 'high', concurrency: 1 },
+          stages: {
+            ...config().stages,
+            analyze: { ...config().stages.analyze, enabled: true },
+            review: { ...config().stages.review, enabled: true, llm_pass: true },
+          },
+        }),
+      },
+    ],
+    'GET /api/schema/pipeline': {
+      $defs: {
+        EngineConfig: { properties: { concurrency: { type: 'integer', minimum: 1, maximum: 16 } } },
+        TranslateStage: { properties: { chunk_tokens: { type: 'integer', minimum: 1, maximum: 200000 }, context: { $ref: '#/$defs/ContextConfig' } } },
+        ContextConfig: { properties: { previous_blocks: { type: 'integer', minimum: 0, maximum: 50 } } },
+        StagesConfig: { properties: { translate: { $ref: '#/$defs/TranslateStage' } } },
+      },
+      properties: { engine: { $ref: '#/$defs/EngineConfig' }, stages: { $ref: '#/$defs/StagesConfig' } },
+    },
+    'GET /api/engines': ENGINES,
+    'GET /api/engines/claude-subscription/models': models('claude-subscription'),
+    'GET /api/engines/anthropic-api/models': models('anthropic-api'),
+    'GET /api/engines/ollama/models': models('ollama'),
+    'GET /api/engines/fake/models': models('fake'),
+    'PUT /api/settings': async (request: Request) => {
+      const body = (await request.json()) as Partial<SettingsOut>
+      state.settings = { ...state.settings, ...body } as SettingsOut
+      return state.settings
+    },
+  }
+}
