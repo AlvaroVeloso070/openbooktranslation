@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" width="600" height="900">
-<rect width="600" height="900" fill="#4f6461"/>
-<rect x="36" y="36" width="528" height="828" fill="none" stroke="#e9e2d3" stroke-opacity=".55" stroke-width="2"/>
-<circle cx="300" cy="380" r="120" fill="none" stroke="#e9e2d3" stroke-opacity=".45" stroke-width="2"/>
-<circle cx="300" cy="380" r="76" fill="#e9e2d3" fill-opacity=".12"/>
-<text x="300" y="610" text-anchor="middle" font-family="Georgia, serif" font-size="58" fill="#efe8dc">Fables Retold</text>
-<text x="300" y="664" text-anchor="middle" font-family="Georgia, serif" font-style="italic" font-size="24" fill="#efe8dc" fill-opacity=".75">Eight short fables after Aesop</text>
-<text x="300" y="800" text-anchor="middle" font-family="Georgia, serif" font-size="22" letter-spacing="4" fill="#efe8dc" fill-opacity=".7">AESOP</text>
-</svg>
