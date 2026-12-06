@@ -20,8 +20,9 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.model import Block, Book
@@ -47,10 +48,37 @@ class AnalyzedTerm(BaseModel):
 
 
 class AnalysisResult(BaseModel):
-    """The JSON the engine must answer with."""
+    """The JSON the engine must answer with.
 
-    terms: list[AnalyzedTerm]
-    style_notes: str
+    Lenient, so that one slip of a model does not waste a whole analysis: a missing field
+    means "none", and terms that do not validate (a wrong ``kind``, an empty term, ...) are
+    dropped one by one. ``terms`` that is not a list, or whose terms are all invalid, is still
+    an error. The JSON schema sent
+    to engines with structured output still requires both fields.
+    """
+
+    model_config = ConfigDict(json_schema_extra={"required": ["terms", "style_notes"]})
+
+    terms: list[AnalyzedTerm] = Field(default_factory=list[AnalyzedTerm])
+    style_notes: str = ""
+
+    @field_validator("terms", mode="before")
+    @classmethod
+    def _drop_invalid_terms(cls, value: object) -> object:
+        if not isinstance(value, list):
+            return value
+        kept: list[AnalyzedTerm] = []
+        for item in cast(list[object], value):
+            try:
+                kept.append(AnalyzedTerm.model_validate(item))
+            except ValidationError:
+                continue
+        dropped = len(cast(list[object], value)) - len(kept)
+        if dropped and not kept:
+            return cast(object, value)  # nothing usable: fail with the precise validation error
+        if dropped:
+            logger.info("analysis: dropped %d invalid term(s) of %d", dropped, dropped + len(kept))
+        return kept
 
 
 @dataclass(frozen=True)

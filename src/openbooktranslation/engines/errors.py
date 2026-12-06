@@ -14,6 +14,7 @@ The pipeline only ever catches these, never vendor exceptions:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
 
 
@@ -63,12 +64,24 @@ class InvalidOutputReason(StrEnum):
 
 
 class InvalidOutput(EngineError):
-    """The model's output failed validation. Never carries a partial result."""
+    """The model's output failed validation.
 
-    def __init__(self, reason: InvalidOutputReason, details: str) -> None:
+    ``valid`` holds the translations of the blocks that did pass (block id → text), when the
+    answer had the right shape but some blocks broke their placeholders; the pipeline saves
+    those and retries only the others. Engines never return a partial result otherwise.
+    """
+
+    def __init__(
+        self,
+        reason: InvalidOutputReason,
+        details: str,
+        *,
+        valid: Mapping[str, str] | None = None,
+    ) -> None:
         super().__init__(f"Invalid engine output ({reason.value}): {details}")
         self.reason = reason
         self.details = details
+        self.valid: dict[str, str] = dict(valid or {})
 
 
 class ContentRefused(EngineError):

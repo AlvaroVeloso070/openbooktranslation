@@ -1,5 +1,6 @@
 """A mocked Ollama server: an ``httpx2.MockTransport`` answering ``/api/tags``,
-``/api/chat`` and ``/api/pull``. No socket is ever opened (the default network guard stays on)."""
+``/api/chat``, ``/api/show`` and ``/api/pull``. No socket is ever opened (the default network
+guard stays on)."""
 
 from __future__ import annotations
 
@@ -51,6 +52,22 @@ def tags_response(names: list[str]) -> httpx2.Response:
     return httpx2.Response(200, json={"models": models})
 
 
+def show_response(context_length: int, *, family: str = "gemma3") -> httpx2.Response:
+    """A ``/api/show`` answer with the model's context length in ``model_info``."""
+    return httpx2.Response(
+        200,
+        json={
+            "details": {"format": "gguf", "family": family, "parameter_size": "4.3B"},
+            "model_info": {
+                "general.architecture": family,
+                f"{family}.attention.sliding_window": 1024,
+                f"{family}.context_length": context_length,
+            },
+            "capabilities": ["completion"],
+        },
+    )
+
+
 def pull_response(events: list[dict[str, Any]], *, trailing: str = "") -> httpx2.Response:
     """A streamed ``/api/pull`` answer: one JSON object per line."""
     body = "".join(json.dumps(event) + "\n" for event in events) + trailing
@@ -90,11 +107,13 @@ class OllamaMock:
         chat: Answer | None = None,
         tags: Answer | None = None,
         pull: Answer | None = None,
+        show: Answer | None = None,
     ) -> None:
         self.answers: dict[str, Answer | None] = {
             "/api/chat": chat,
             "/api/tags": tags,
             "/api/pull": pull,
+            "/api/show": show,
         }
         self.requests: list[httpx2.Request] = []
         self.started = asyncio.Event()

@@ -15,11 +15,13 @@ from openbooktranslation.placeholders import (
     Fragment,
     PlaceholderError,
     Token,
+    collapse_nested,
     decode,
     decode_into,
     encode,
     encode_element,
     escape,
+    expand_nested,
     parse,
     placeholder,
     strip_placeholders,
@@ -452,3 +454,67 @@ def test_property_validate_rejects_drops_and_duplicates(
 
     assert "missing" in {problem.kind for problem in validate(dropped, spans)}
     assert "duplicated" in {problem.kind for problem in validate(duplicated, spans)}
+
+
+# ---------------------------------------------------------------- collapse / expand nested
+
+
+@pytest.mark.parametrize(
+    ("text", "collapsed", "mapping"),
+    [
+        ("It ⟦1⟧⟦2⟧was⟦/2⟧⟦/1⟧ rough", "It ⟦1⟧was⟦/1⟧ rough", {1: [2]}),
+        ("⟦1⟧⟦2⟧⟦3⟧x⟦/3⟧⟦/2⟧⟦/1⟧", "⟦1⟧x⟦/1⟧", {1: [2, 3]}),
+        ("⟦1⟧⟦2⟧a⟦/2⟧⟦/1⟧ and ⟦3⟧⟦4⟧b⟦/4⟧⟦/3⟧", "⟦1⟧a⟦/1⟧ and ⟦3⟧b⟦/3⟧", {1: [2], 3: [4]}),
+        # Only the part that wraps the same content folds.
+        ("⟦1⟧x ⟦2⟧⟦3⟧y⟦/3⟧⟦/2⟧⟦/1⟧", "⟦1⟧x ⟦2⟧y⟦/2⟧⟦/1⟧", {2: [3]}),
+        ("⟦1⟧⟦⟦⟦2⟧y⟦/2⟧⟧⟧⟦/1⟧", "⟦1⟧⟦⟦⟦2⟧y⟦/2⟧⟧⟧⟦/1⟧", {}),  # escaped brackets in between
+    ],
+)
+def test_collapse_nested_folds_pairs_around_the_same_content(
+    text: str, collapsed: str, mapping: dict[int, list[int]]
+) -> None:
+    assert collapse_nested(text) == (collapsed, mapping)
+    assert expand_nested(collapsed, mapping) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "plain ⟦⟦text⟧⟧",
+        "⟦1⟧a ⟦2⟧b⟦/2⟧⟦/1⟧",  # text between the opens
+        "⟦1⟧⟦2⟧b⟦/2⟧ a⟦/1⟧",  # text between the closes
+        "⟦1⟧⟦2⟧a⟦/2⟧⟦3⟧b⟦/3⟧⟦/1⟧",  # two children
+        "⟦1⟧⟦2/⟧⟦/1⟧",  # a void inside
+        "⟦1⟧⟦2⟧a⟦/1⟧⟦/2⟧",  # bad nesting
+        "⟦1⟧⟦2⟧a⟦/2⟧",  # unclosed
+        "⟦/1⟧ a",  # close without open
+        "⟦1⟧⟦2⟧a⟦/2⟧⟦/1⟧ ⟦",  # stray bracket
+    ],
+)
+def test_collapse_nested_leaves_other_texts_alone(text: str) -> None:
+    assert collapse_nested(text) == (text, {})
+
+
+def test_expand_nested_unfolds_a_moved_translation() -> None:
+    _, mapping = collapse_nested("It ⟦1⟧⟦2⟧was⟦/2⟧⟦/1⟧ rough, ⟦3/⟧")
+    assert expand_nested("⟦3/⟧ Foi ⟦1⟧mesmo⟦/1⟧ rude", mapping) == (
+        "⟦3/⟧ Foi ⟦1⟧⟦2⟧mesmo⟦/2⟧⟦/1⟧ rude"
+    )
+
+
+def test_expand_nested_leaves_unparsable_or_unmapped_text_alone() -> None:
+    assert expand_nested("⟦1⟧x⟦/1⟧ ⟦", {1: [2]}) == "⟦1⟧x⟦/1⟧ ⟦"
+    assert expand_nested("⟦1⟧x⟦/1⟧", {}) == "⟦1⟧x⟦/1⟧"
+    assert expand_nested("⟦5⟧x⟦/5⟧ ⟦⟦", {1: [2]}) == "⟦5⟧x⟦/5⟧ ⟦⟦"
+
+
+@given(forest=forest_strategy(), data=st.data())
+def test_property_collapse_then_expand_is_the_identity(forest: Forest, data: st.DataObject) -> None:
+    spans: list[InlineSpan] = []
+    text = render(number(forest, spans), data.draw)
+
+    collapsed, mapping = collapse_nested(text)
+
+    assert expand_nested(collapsed, mapping) == text
+    folded = {n for inner in mapping.values() for n in inner}
+    assert validate(collapsed, [span for span in spans if span.n not in folded]) == []

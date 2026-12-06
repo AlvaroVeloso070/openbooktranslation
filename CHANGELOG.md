@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Ollama:** the book analysis no longer fails with "the prompt is longer than the context length": the context window (`num_ctx`) now grows with the request, up to the model's own limit, and a request that cannot fit says which setting to lower.
+- **Analysis:** an answer with a missing `style_notes` field, or with a few malformed terms, no longer throws away the whole analysis; the valid terms are kept.
+- **Translation with small models:** when some blocks of a chunk lose their formatting marks (placeholders), the valid blocks are saved and only the broken ones are retried, with the reason they were rejected; nested marks around the same text (`<span><em>word</em></span>`) are sent as one; and marks a model invents are removed instead of failing the chunk.
 - **Windows:** when the app runs from its shortcut (`obt-app`), the engines' command-line tools (`claude`, `codex`, `gemini`) no longer open console windows over the browser, which stole the focus and closed open menus.
 
 ## [0.1.0] - 2026-12-05

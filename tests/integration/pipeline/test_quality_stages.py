@@ -168,6 +168,51 @@ async def test_schema_invalid_analysis_raises_and_changes_nothing(
     assert (await md_project.repo.project_info()).analyzed_at is None
 
 
+async def test_analysis_without_style_notes_keeps_the_terms(md_project: Project) -> None:
+    # A model (Claude without structured output, here) left "style_notes" out.
+    set_stages(md_project, analyze={"style_notes": "Mine."})
+    engine = scripted(*[{"terms": ANALYSIS["terms"]}])
+
+    outcome = await run_analysis(md_project, engine, md_project.load_pipeline())
+
+    assert [e.term for e in outcome.added] == ["alpha", "Beta", "Gamma"]
+    assert outcome.style_notes == "Mine."
+    assert md_project.load_pipeline().stages.analyze.style_notes == "Mine."
+
+
+async def test_invalid_terms_are_dropped_and_the_valid_ones_kept(
+    md_project: Project, caplog: pytest.LogCaptureFixture
+) -> None:
+    terms = [
+        {"term": "Beta", "translation": "Bê", "kind": "name"},
+        {"term": "Gamma", "translation": "Gama", "kind": "creature"},  # unknown kind
+        {"term": "", "translation": "x", "kind": "term"},  # empty term
+        "Delta",  # not an object
+    ]
+    engine = scripted(*[{"terms": terms, "style_notes": "Plain."}])
+
+    with caplog.at_level("INFO", logger="openbooktranslation.pipeline.stages.analyze"):
+        outcome = await run_analysis(md_project, engine, md_project.load_pipeline())
+
+    assert [e.term for e in md_project.load_glossary()] == ["Beta"]
+    assert outcome.proposed == 1
+    assert outcome.style_notes == "Plain."
+    assert "dropped 3 invalid term(s) of 4" in caplog.text
+
+
+@pytest.mark.parametrize("answer", ['{"terms": "Beta", "style_notes": ""}', "[]"])
+async def test_analysis_with_unusable_terms_still_raises(md_project: Project, answer: str) -> None:
+    with pytest.raises(InvalidOutput) as info:
+        await run_analysis(md_project, scripted(*[answer]), md_project.load_pipeline())
+    assert info.value.reason is InvalidOutputReason.SCHEMA
+    assert (await md_project.repo.project_info()).analyzed_at is None
+
+
+def test_the_analysis_schema_still_requires_both_fields() -> None:
+    assert AnalysisResult.model_json_schema()["required"] == ["terms", "style_notes"]
+    assert AnalysisResult.model_validate({}) == AnalysisResult(terms=[], style_notes="")
+
+
 async def test_manager_runs_the_analysis_on_demand(
     md_project: Project, make_manager: ManagerFactory
 ) -> None:

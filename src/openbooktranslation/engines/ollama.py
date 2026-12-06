@@ -6,14 +6,20 @@ elsewhere. Environment proxy settings are ignored (``trust_env=False``), so book
 local Ollama never goes through an HTTP proxy. There are no credentials to handle.
 
 - ``POST /api/chat`` with ``stream: false`` and ``format`` set to the JSON schema of the
-  expected answer (structured outputs), plus ``options.num_ctx`` so a chunk, its context and
-  the answer fit in the model's context window.
+  expected answer (structured outputs), plus ``options``: ``num_ctx`` so the prompt and the
+  answer fit in the model's context window, and a low ``temperature`` (model defaults are
+  tuned for chat; translation needs the placeholders and the JSON kept exactly).
+- ``num_ctx`` is at least ``DEFAULT_NUM_CTX`` and grows, in steps of 8192, with the request
+  (estimated prompt tokens plus room for the answer): the book analysis sends a large
+  sample. It never exceeds the model's own context length, read once per model with
+  ``POST /api/show``; a request that cannot fit is refused with an actionable message.
 - ``GET /api/tags`` lists the installed models (``health()``).
 - ``POST /api/pull`` downloads a model, streaming its progress as JSON lines
   (:meth:`OllamaEngine.pull_model`, E15-5). The engine never runs the ``ollama`` binary.
 
 Docs: https://docs.ollama.com/api/chat and https://docs.ollama.com/api/tags, checked
-2026-12-04; https://docs.ollama.com/api/pull, checked 2026-12-05.
+2026-12-04; https://docs.ollama.com/api/pull and https://docs.ollama.com/api/show, checked
+2026-12-05.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ import asyncio
 import email.utils
 import json
 import logging
+import math
 import os
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -52,6 +59,7 @@ from openbooktranslation.engines.errors import (
     RateLimited,
 )
 from openbooktranslation.engines.output import parse_json_output, parse_translation_output
+from openbooktranslation.model import estimate_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +79,21 @@ AUTH_HINT = (
     "Ollama refused the request. For Ollama cloud models run `ollama signin`; if Ollama sits "
     "behind a proxy that needs a login, use a local Ollama instead."
 )
+CONTEXT_HINT = (
+    "Lower the analysis sample (stages.analyze.max_total_tokens) or the chunk size "
+    "(stages.translate.chunk_tokens), or pick a model with a longer context."
+)
 DEFAULT_NUM_CTX = 16384
+"""The smallest context window asked of Ollama (its own default is small for whole chunks)."""
+NUM_CTX_STEP = 8192
+"""``num_ctx`` grows in these steps, so that similar requests share a loaded model."""
+PROMPT_TOKENS_MARGIN = 1.25
+"""Our token estimate is rough (about four characters a token); models count differently."""
+JSON_ANSWER_TOKENS = 8192
+"""Room left for a ``complete_json`` answer (the analysis lists up to 150 terms)."""
+TRANSLATION_ANSWER_OVERHEAD = 1024
+"""Room for the JSON around a translation, on top of twice the source's tokens."""
+DEFAULT_TEMPERATURE = 0.3
 DEFAULT_TIMEOUT_SECONDS = 1800.0
 CONNECT_TIMEOUT_SECONDS = 10.0
 HEALTH_TIMEOUT_SECONDS = 15.0
@@ -203,6 +225,7 @@ class OllamaEngine:
         default_model: str | None = None,
         host: str | None = None,
         num_ctx: int | None = DEFAULT_NUM_CTX,
+        temperature: float | None = DEFAULT_TEMPERATURE,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
         env: Mapping[str, str] | None = None,
@@ -216,7 +239,12 @@ class OllamaEngine:
         environ = os.environ if env is None else env
         self.base_url = ollama_base_url(host if host is not None else environ.get("OLLAMA_HOST"))
         self.num_ctx = num_ctx
-        """Context window asked of Ollama (its own default is small for whole chunks)."""
+        """Smallest context window asked of Ollama, raised per request when the request needs
+        more; ``None``: never set it (Ollama's own setting applies)."""
+        self.temperature = temperature
+        """Sampling temperature; ``None``: the model's default."""
+        self._context_lengths: dict[str, int | None] = {}
+        """Model → its context length (``/api/show``), ``None`` when unknown."""
         self.timeout = timeout
         self._transport = transport
         self._clock = clock
@@ -337,6 +365,8 @@ class OllamaEngine:
             system=req.system,
             user=render_user_message(req),
             schema=TRANSLATION_OUTPUT_SCHEMA,
+            answer_tokens=2 * sum(estimate_tokens(block.text) for block in req.blocks)
+            + TRANSLATION_ANSWER_OVERHEAD,
         )
         translations = parse_translation_output(content, req)
         return TranslationResult(translations=translations, usage=usage, model=served_by)
@@ -355,6 +385,7 @@ class OllamaEngine:
             system=system,
             user=user,
             schema=schema.model_json_schema(),
+            answer_tokens=JSON_ANSWER_TOKENS,
         )
         return parse_json_output(content, schema)
 
@@ -374,8 +405,49 @@ class OllamaEngine:
             trust_env=False,
         )
 
+    async def _num_ctx(
+        self, base: int, *, model: str, system: str, user: str, answer_tokens: int
+    ) -> int:
+        """The context window for one request, at least ``base`` (see the module docstring)."""
+        needed = math.ceil(estimate_tokens(system + user) * PROMPT_TOKENS_MARGIN) + answer_tokens
+        if needed <= base:
+            return base
+        limit = await self._context_length(model)
+        if limit is not None and needed > limit:
+            raise EngineError(
+                f"This request needs about {needed} tokens of context, but the Ollama model "
+                f"{model!r} holds {limit}. {CONTEXT_HINT}"
+            )
+        size = math.ceil(needed / NUM_CTX_STEP) * NUM_CTX_STEP
+        return size if limit is None else min(size, limit)
+
+    async def _context_length(self, model: str) -> int | None:
+        """The model's context length (``POST /api/show``), cached; ``None`` when unknown."""
+        if model in self._context_lengths:
+            return self._context_lengths[model]
+        length: int | None = None
+        try:
+            async with self._client(HEALTH_TIMEOUT_SECONDS) as client:
+                response = await client.post("/api/show", json={"model": model})
+            info = response.json().get("model_info") if response.status_code == 200 else None
+        except (httpx2.TransportError, ValueError, AttributeError):
+            info = None
+        if isinstance(info, dict):
+            for key, value in cast(dict[str, Any], info).items():
+                if key.endswith(".context_length") and isinstance(value, int) and value > 0:
+                    length = value
+                    break
+        self._context_lengths[model] = length
+        return length
+
     async def _chat(
-        self, *, model: str, system: str, user: str, schema: Mapping[str, Any]
+        self,
+        *,
+        model: str,
+        system: str,
+        user: str,
+        schema: Mapping[str, Any],
+        answer_tokens: int,
     ) -> tuple[str, Usage, str]:
         body: dict[str, Any] = {
             "model": model,
@@ -386,8 +458,15 @@ class OllamaEngine:
             "format": dict(schema),
             "stream": False,
         }
+        options: dict[str, Any] = {}
         if self.num_ctx is not None:
-            body["options"] = {"num_ctx": self.num_ctx}
+            options["num_ctx"] = await self._num_ctx(
+                self.num_ctx, model=model, system=system, user=user, answer_tokens=answer_tokens
+            )
+        if self.temperature is not None:
+            options["temperature"] = self.temperature
+        if options:
+            body["options"] = options
         async with self._semaphore:
             try:
                 async with self._client(self.timeout) as client:
@@ -444,6 +523,8 @@ class OllamaEngine:
             )
         if status >= 500:
             return EngineUnavailable(f"Ollama error ({status}): {detail}")
+        if "context length" in detail.lower():
+            return EngineError(f"Ollama error ({status}): {detail}. {CONTEXT_HINT}")
         return EngineError(f"Ollama error ({status}): {detail}")
 
     def _retry_after(self, header: str | None) -> float | None:
