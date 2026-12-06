@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows:** when the app runs from its shortcut (`obt-app`), the engines' command-line tools (`claude`, `codex`, `gemini`) no longer open console windows over the browser, which stole the focus and closed open menus.
+
 ## [0.1.0] - 2026-12-05
 
 The first release (MVP).

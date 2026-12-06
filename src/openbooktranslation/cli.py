@@ -1248,11 +1248,18 @@ AfterUpdate = Annotated[
     bool,
     typer.Option("--after-update", hidden=True, help="Started by the update helper."),
 ]
+Windowless = Annotated[
+    bool,
+    typer.Option("--windowless", hidden=True, help="Started by obt-app, in a hidden console."),
+]
 
 
 @app.command()
 def launch(
-    ctx: typer.Context, no_browser: NoBrowser = False, after_update: AfterUpdate = False
+    ctx: typer.Context,
+    no_browser: NoBrowser = False,
+    after_update: AfterUpdate = False,
+    windowless: Windowless = False,
 ) -> None:
     """Open the app: start it on a free local port, or reuse it if it already runs.
 
@@ -1260,16 +1267,68 @@ def launch(
     menu stops it. With automatic updates on (Settings → About), a newer version is installed
     first, at most once a day.
     """
-    _launch(ctx, no_browser, after_update, gui=False)
+    _launch(ctx, no_browser, after_update, gui=windowless)
+
+
+CREATE_NO_WINDOW = 0x08000000
+"""``subprocess.CREATE_NO_WINDOW`` (only defined on Windows): a console that is never shown."""
+
+Spawn = Callable[..., object]
+
+
+def _spawn(args: list[str], **kwargs: Any) -> object:
+    return subprocess.Popen(args, **kwargs)  # noqa: S603 - our own interpreter and module
+
+
+def _relaunch_windowless(
+    argv: list[str],
+    *,
+    platform: str = sys.platform,
+    executable: str = sys.executable,
+    spawn: Spawn = _spawn,
+) -> bool:
+    """On Windows, start ``obt launch`` again as a console program whose console is hidden.
+
+    ``obt-app`` is a GUI program: it has no console, so Windows gives every console program
+    it starts (the ``claude``, ``codex`` and ``gemini`` CLIs, ``cmd.exe`` running an npm shim,
+    ``taskkill``, an installer) a new, visible console window, which pops up over the browser.
+    A server with a hidden console of its own passes that console on to all of them instead.
+    The Claude Agent SDK starts its CLI itself, so this is the one place that covers it too.
+
+    Returns ``False`` (the caller serves in this process, as before) off Windows, or when the
+    console interpreter is missing or cannot be started.
+    """
+    if platform != "win32":
+        return False
+    python = Path(executable).with_name("python.exe")
+    if not python.is_file():
+        return False
+    command = [str(python), "-I", "-m", "openbooktranslation", "launch", "--windowless", *argv]
+    try:
+        spawn(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except OSError:
+        return False
+    return True
 
 
 def launch_gui() -> None:
     """Entry point of ``obt-app``: ``obt launch`` as a GUI script (no console window on
-    Windows), so the standard streams may be missing."""
+    Windows), so the standard streams may be missing. On Windows the app itself runs in a
+    child process with a hidden console (see :func:`_relaunch_windowless`)."""
+    argv = sys.argv[1:]
+    if _relaunch_windowless(argv):
+        return
     for name in ("stdout", "stderr"):
         if getattr(sys, name) is None:
             setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
-    app(["launch", *sys.argv[1:]], prog_name="obt-app")
+    app(["launch", *argv], prog_name="obt-app")
 
 
 # ---------------------------------------------------------------- shortcuts (E14)
