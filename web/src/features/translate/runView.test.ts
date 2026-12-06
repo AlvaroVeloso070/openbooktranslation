@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { useLocale } from '@/i18n'
-import type { EngineOut } from '@/lib/api/types'
+import type { EngineOut, JobEvent } from '@/lib/api/types'
+import { rate } from '@/lib/eta'
 import { job, project } from '@/lib/testing/fixtures'
 import {
+  applyRateEvent,
   chapterTitle,
+  freshRates,
   costText,
   currentChapter,
   groupFailedBlocks,
@@ -11,6 +14,7 @@ import {
   overallProgress,
   percentText,
   phaseText,
+  ratesFromEvents,
   remainingBlocks,
   remainingTokens,
   runPhase,
@@ -56,6 +60,40 @@ describe('progress', () => {
     expect(percentText({ done: 999, failed: 0, total: 1000 })).toBe('99%')
     expect(percentText({ done: 1000, failed: 0, total: 1000 })).toBe('100%')
     expect(percentText({ done: 0, failed: 0, total: 0 })).toBe('0%')
+  })
+})
+
+describe('rates', () => {
+  let seq = 0
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 6, 13, minute)).toISOString()
+  const ev = (type: JobEvent['type'], minute: number, data: Record<string, unknown> = {}): JobEvent => ({
+    seq: ++seq,
+    type,
+    project: 'book',
+    job_id: 1,
+    at: at(minute),
+    data,
+  })
+  const chunk = (minute: number) => ev('chunk.completed', minute, { tokens: 100, block_ids: ['0:1', '0:2'] })
+  const perMinute = (r: number | null) => (r === null ? null : r * 60_000)
+
+  it("measures the speed from a snapshot's recent chunks", () => {
+    const rates = ratesFromEvents([ev('job.started', 0), chunk(1), chunk(2), chunk(3)])
+    // The first chunk opens the window: two chunks of 2 paragraphs (100 tokens) in two minutes.
+    expect(perMinute(rate(rates.blocks))).toBeCloseTo(2)
+    expect(perMinute(rate(rates.tokens))).toBeCloseTo(100)
+  })
+
+  it('leaves a pause out of the speed', () => {
+    const rates = ratesFromEvents([chunk(1), chunk(2), ev('job.paused', 2), ev('job.resumed', 12), chunk(13)])
+    expect(perMinute(rate(rates.blocks))).toBeCloseTo(2)
+  })
+
+  it('has no speed without enough chunks, and ignores other events', () => {
+    expect(rate(ratesFromEvents([]).blocks)).toBeNull()
+    expect(rate(ratesFromEvents([chunk(1), chunk(2)]).blocks)).toBeNull()
+    const rates = freshRates()
+    expect(applyRateEvent(rates, ev('job.progress', 1, { done: 1 }))).toBe(rates)
   })
 })
 

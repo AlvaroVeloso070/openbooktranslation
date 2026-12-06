@@ -1,16 +1,22 @@
 /**
- * One select for "which engine, which model", grouped by engine. Engines a health check found not
- * set up are listed but disabled, with what to do about it, so people see every option they have.
- * Health is checked when the select opens (see `@/stores/engines`), never under the fake-engine override.
+ * One select for "which engine, which model", grouped by engine. Only engines that are set up are
+ * listed: one a health check found not installed, not signed in or not answering is left out, with
+ * an item that opens Settings → Engines to set it up. Exceptions: the book's own engine (shown
+ * with what is wrong) and an Ollama that is installed but stopped, listed with a "Start Ollama"
+ * item (a translation with it starts it too). Health is checked when the select opens (see
+ * `@/stores/engines`), never under the fake-engine override; an engine not checked yet is listed.
+ * The fake engine is for tests and demos: listed only under that override or when the book uses it.
  */
-import { Cloud, Cpu, FlaskConical, KeyRound, Loader2, SquareTerminal } from 'lucide-react'
+import { Cloud, Cpu, FlaskConical, KeyRound, Loader2, Play, Settings2, SquareTerminal } from 'lucide-react'
 import { useEffect } from 'react'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useT } from '@/i18n'
 import type { EngineOut } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
-import { engineReady, HEALTH_TTL_MS, modelName, useEngines } from '@/stores/engines'
+import { startOllama } from '@/features/engineSetup/hooks'
+import { engineListed, engineReady, HEALTH_TTL_MS, modelName, useEngines } from '@/stores/engines'
 import { useServer } from '@/stores/server'
+import { useUi } from '@/stores/ui'
 import { CodeText } from './CodeText'
 
 type EngineKind = 'subscription' | 'cli' | 'api' | 'local' | 'test'
@@ -28,6 +34,9 @@ const ICON: Record<EngineKind, typeof Cloud> = { subscription: Cloud, cli: Squar
 
 const SEP = '|'
 const selectValue = (engine: string, model: string) => `${engine}${SEP}${model}`
+/** Items that act instead of choosing (no engine id contains the separator). */
+const START_OLLAMA = `${SEP}start-ollama`
+const SET_UP = `${SEP}set-up`
 
 function parse(value: string): [string, string] {
   const at = value.indexOf(SEP)
@@ -59,11 +68,16 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
   const current = engines.find((e) => e.id === engine)
   const Icon = current ? ICON[engineKind(current)] : Cloud
   const checksAllowed = serverKnown && override === null
+  const offered = engines.filter((e) => e.id !== 'fake' || override === 'fake' || e.id === engine)
+  const listed = offered.filter((e) => engineListed(health[e.id], e.id === engine))
+  const hidden = listed.length < offered.length
 
   return (
     <Select
       value={selectValue(engine, model)}
       onValueChange={(v) => {
+        if (v === START_OLLAMA) return void startOllama()
+        if (v === SET_UP) return useUi.getState().openSettings('engines')
         const [e, m] = parse(v)
         onChange(e, m)
       }}
@@ -84,10 +98,11 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
       <SelectContent position="popper" className="max-w-[26rem] min-w-72">
         {override && <p className="px-3 pt-2 pb-1 text-xs text-warn">{t.demoMode}</p>}
         {engines.length === 0 && <p className="px-3 py-2 text-sm text-muted-foreground">{t.loading}</p>}
-        {engines.map((en, i) => {
+        {listed.map((en, i) => {
           const entry = health[en.id]
           const ready = engineReady(entry)
           const result = entry?.result
+          const canStart = !ready && result?.can_start === true
           const list = models[en.id]
           const items = list?.models ?? []
           // The model is free text in pipeline.yaml: keep the current one selectable.
@@ -102,11 +117,21 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
                   {ready || !result ? t.kinds[engineKind(en)] : t.health[result.status]}
                 </span>
               </SelectLabel>
-              {!ready && result && (
-                <p className="px-2 pb-1.5 text-xs leading-relaxed text-muted-foreground">
-                  {result.message && <span className="block">{result.message}</span>}
-                  <CodeText text={result.hint ?? en.setup_hint} />
-                </p>
+              {canStart ? (
+                <>
+                  <p className="px-2 pb-1.5 text-xs leading-relaxed text-muted-foreground">{t.ollamaStopped}</p>
+                  <SelectItem value={START_OLLAMA}>
+                    <Play className="size-3.5" /> {t.startOllama}
+                  </SelectItem>
+                </>
+              ) : (
+                !ready &&
+                result && (
+                  <p className="px-2 pb-1.5 text-xs leading-relaxed text-muted-foreground">
+                    {result.message && <span className="block">{result.message}</span>}
+                    <CodeText text={result.hint ?? en.setup_hint} />
+                  </p>
+                )
               )}
               {[...items, ...extra].map((m) => (
                 <SelectItem key={m.id} value={selectValue(en.id, m.id)} disabled={!ready && en.id !== engine} className="*:[span]:last:flex-1">
@@ -114,12 +139,20 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
                   {m.default && <span className="ml-auto pl-6 text-xs text-muted-foreground">{t.default}</span>}
                 </SelectItem>
               ))}
-              {list && items.length === 0 && extra.length === 0 && (
+              {list && items.length === 0 && extra.length === 0 && !canStart && (
                 <p className="px-2 pb-1.5 text-xs text-muted-foreground">{list.unavailable_reason ?? t.noModels}</p>
               )}
             </SelectGroup>
           )
         })}
+        {hidden && (
+          <>
+            <SelectSeparator />
+            <SelectItem value={SET_UP} className="text-muted-foreground">
+              <Settings2 className="size-3.5" /> {t.setUpMore}
+            </SelectItem>
+          </>
+        )}
       </SelectContent>
     </Select>
   )

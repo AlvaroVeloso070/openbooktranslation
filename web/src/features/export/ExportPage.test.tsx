@@ -161,11 +161,20 @@ describe('Export: cover', () => {
     const { user } = await openExport()
     expect(screen.getByTestId('cover-label')).toHaveTextContent('The book’s own cover')
     const image = new File(['\x89PNG'], 'cover.png', { type: 'image/png' })
+    // The test checks the file the form is given, not the body: Node's FormData (the one tests
+    // run with) cannot read jsdom's `File`, so its bytes and name do not reach the request, and
+    // on Node 24 `Request.formData()` even refuses the parts it parses. The browser sends both.
+    const append = vi.spyOn(FormData.prototype, 'append')
     await user.upload(screen.getByLabelText('Cover image'), image)
     await waitFor(() => expect(server.calls(`PUT ${BASE}/cover`)).toHaveLength(1))
-    const form = await server.calls(`PUT ${BASE}/cover`)[0].formData()
-    // (jsdom's FormData loses the file name on the way through `Request`; the browser keeps it.)
-    expect((form.get('file') as Blob).size).toBe(image.size)
+    const appended = append.mock.calls.filter(([name]) => name === 'file')
+    expect(appended).toHaveLength(1)
+    expect(appended[0][1]).toBe(image)
+    expect(appended[0][2]).toBe('cover.png')
+    append.mockRestore()
+    const request = server.calls(`PUT ${BASE}/cover`)[0]
+    expect(request.headers.get('content-type')).toMatch(/^multipart\/form-data; boundary=/)
+    expect(await request.text()).toContain('Content-Disposition: form-data; name="file"')
     expect(await screen.findByText('Your image')).toBeInTheDocument()
     expect(screen.getByTestId('cover-drop').querySelector('img')).toHaveAttribute('src', `${BASE}/cover?v=custom`)
 

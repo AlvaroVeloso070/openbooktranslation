@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { JobEvent } from '@/lib/api/types'
+import type { JobEvent, JobSnapshot } from '@/lib/api/types'
 import { INITIAL_STATE, JobStream, type JobStreamOptions, type JobStreamState } from './jobStream'
 
 const noSubscribe = () => () => {}
@@ -36,6 +36,7 @@ export function useJobStream(
       EventSource,
       reconnectDelay,
       onEvent: (event: JobEvent) => latest.current.onEvent?.(event),
+      onSnapshot: (snapshot: JobSnapshot) => latest.current.onSnapshot?.(snapshot),
     })
     // eslint-disable-next-line react/set-state-in-effect
     setStream(next)

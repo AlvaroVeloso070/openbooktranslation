@@ -342,9 +342,9 @@ def test_binding_a_busy_port_fails_and_closes_the_socket() -> None:
     busy = bind_socket("127.0.0.1", 0)
     busy.listen()
     try:
-        # Linux/macOS: "Address already in use"; Windows: WinError 10048 ("Only one usage of
-        # each socket address ...") or 10013 ("... forbidden by its access permissions").
-        with pytest.raises(OSError, match=r"in use|Only one usage|access permissions") as info:
+        # The message is in the system's language (Windows translates it): only its error
+        # number is matched, and checked below.
+        with pytest.raises(OSError, match=r"\[(WinError|Errno) \d+\]") as info:
             bind_socket("127.0.0.1", busy.getsockname()[1])
     finally:
         busy.close()

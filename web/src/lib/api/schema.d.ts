@@ -295,6 +295,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/engines/{engine_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Engine
+         * @description Start Ollama when it is installed but not running: its own app where there is one,
+         *     else ``ollama serve``, detached (it keeps running when this app stops).
+         *
+         *     Only when the user asks. Poll ``GET /api/engines/ollama/health?fresh=true`` for the
+         *     result. ``started: false`` with a ``command`` when the user has to start it (Ollama's Linux
+         *     service needs ``sudo``) or it could not start. 400 ``start_not_supported`` for other
+         *     engines; 409 ``engine_not_installed`` when ``ollama`` is not found, ``not_local`` when
+         *     ``OLLAMA_HOST`` points to another computer. Needs the app's ``Origin`` (403).
+         */
+        post: operations["start_engine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/engines/ollama/models/recommended": {
         parameters: {
             query?: never;
@@ -1289,6 +1316,11 @@ export interface components {
             message?: string | null;
             /** Hint */
             hint?: string | null;
+            /**
+             * Can Start
+             * @default false
+             */
+            can_start: boolean;
             /**
              * Checked At
              * Format: date-time
@@ -2339,6 +2371,21 @@ export interface components {
             scope?: number[] | null;
         };
         /**
+         * StartOut
+         * @description The result of ``POST /api/engines/{id}/start``. Whether the engine then answers comes
+         *     from ``GET /api/engines/{id}/health`` (poll it with ``fresh=true``).
+         */
+        StartOut: {
+            /** Engine */
+            engine: string;
+            /** Started */
+            started: boolean;
+            /** Command */
+            command: string;
+            /** Message */
+            message: string;
+        };
+        /**
          * StatusCounts
          * @description Number of blocks in each translation status.
          */
@@ -2512,29 +2559,6 @@ export interface components {
             /** Cost Usd */
             cost_usd?: number | null;
         };
-        /** JobProgressCounts */
-        JobProgressCounts: {
-            /** Done */
-            done: number;
-            /** Failed */
-            failed: number;
-            /** Pending */
-            pending: number;
-            /** Total */
-            total: number;
-        };
-        /**
-         * JobSnapshot
-         * @description First message of every job event stream (SSE ``event: snapshot``, no ``id``).
-         */
-        JobSnapshot: {
-            /** Project */
-            project: string;
-            job: components["schemas"]["JobOut"];
-            progress: components["schemas"]["JobProgressCounts"];
-            /** Running */
-            running: boolean;
-        };
         /**
          * JobEvent
          * @description Every later message of a job event stream (SSE ``event`` = ``type``, ``id`` = a
@@ -2561,6 +2585,31 @@ export interface components {
             data: {
                 [key: string]: unknown;
             };
+        };
+        /** JobProgressCounts */
+        JobProgressCounts: {
+            /** Done */
+            done: number;
+            /** Failed */
+            failed: number;
+            /** Pending */
+            pending: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * JobSnapshot
+         * @description First message of every job event stream (SSE ``event: snapshot``, no ``id``).
+         */
+        JobSnapshot: {
+            /** Project */
+            project: string;
+            job: components["schemas"]["JobOut"];
+            progress: components["schemas"]["JobProgressCounts"];
+            /** Running */
+            running: boolean;
+            /** Recent Events */
+            recent_events?: components["schemas"]["JobEvent"][];
         };
         /**
          * InstallLineEvent
@@ -3544,6 +3593,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LoginOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_engine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                engine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartOut"];
                 };
             };
             /** @description Bad request */

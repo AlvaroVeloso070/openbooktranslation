@@ -8,6 +8,7 @@ import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { config, counts, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { MockEventSource } from '@/lib/testing/mockEventSource'
 import { useServer } from '@/stores/server'
+import { useUi } from '@/stores/ui'
 
 const SLUG = 'three-fables'
 const BASE = `/api/projects/${SLUG}`
@@ -398,7 +399,7 @@ describe('Translate screen in other languages', () => {
 })
 
 describe('Engine and model select', () => {
-  it('groups models by engine, and disables engines that are not set up', async () => {
+  it('lists only the engines that are set up, and links to the engine settings', async () => {
     const server = api({
       'GET /api/engines/claude-subscription/health': {
         engine: 'claude-subscription',
@@ -409,7 +410,6 @@ describe('Engine and model select', () => {
         cached: false,
       },
       'GET /api/engines/fake/health': { engine: 'fake', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
-      [`PUT ${BASE}/pipeline`]: async (r: Request) => (await r.json()) as unknown,
     })
     const { user } = await open()
     snapshot(job({ status: 'completed' }))
@@ -419,12 +419,115 @@ describe('Engine and model select', () => {
     await waitFor(() => expect(trigger).toHaveTextContent('Fake model'))
 
     await user.click(trigger)
-    await waitFor(() => expect(screen.getByRole('option', { name: /Claude Opus 5\.5/ })).toHaveAttribute('aria-disabled', 'true'))
+    await waitFor(() => expect(screen.queryByRole('option', { name: /Claude Opus 5\.5/ })).not.toBeInTheDocument())
     expect(server.calls('GET /api/engines/claude-subscription/health')).toHaveLength(1)
     const listbox = screen.getByRole('listbox')
-    expect(within(listbox).getByText('Needs setup')).toBeInTheDocument()
-    expect(within(listbox).getByText('Not logged in.')).toBeInTheDocument()
+    expect(within(listbox).queryByText('Not logged in.')).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Fake model/ })).not.toHaveAttribute('aria-disabled')
+
+    await user.click(screen.getByRole('option', { name: 'Set up another engine…' }))
+    expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
+    expect(useUi.getState().settingsSection).toBe('engines')
+    expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(0)
+  })
+
+  it('keeps the book’s own engine listed with what is wrong', async () => {
+    api({
+      [`GET ${BASE}/pipeline`]: config({ engine: { id: 'claude-subscription', model: 'claude-opus-5-5', effort: 'medium', concurrency: 1 } }),
+      'GET /api/engines/claude-subscription/health': {
+        engine: 'claude-subscription',
+        status: 'auth_required',
+        message: 'Not logged in.',
+        hint: 'Run `claude`, then `/login`.',
+        checked_at: '2026-12-04T10:00:00Z',
+        cached: false,
+      },
+      'GET /api/engines/fake/health': { engine: 'fake', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
+    })
+    const { user } = await open()
+    snapshot(job({ status: 'completed' }))
+    const trigger = await screen.findByRole('combobox', { name: 'Engine and model' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+
+    await user.click(trigger)
+    const listbox = await screen.findByRole('listbox')
+    await waitFor(() => expect(within(listbox).getByText('Needs setup')).toBeInTheDocument())
+    expect(within(listbox).getByText('Not logged in.')).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Claude Opus 5\.5/ })).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByRole('option', { name: /Claude Haiku 5\.5/ })).not.toHaveAttribute('aria-disabled')
+    expect(screen.queryByRole('option', { name: 'Set up another engine…' })).not.toBeInTheDocument()
+  })
+
+  it('leaves the fake engine out unless the book uses it', async () => {
+    api({
+      [`GET ${BASE}/pipeline`]: config({ engine: { id: 'claude-subscription', model: 'claude-opus-5-5', effort: 'medium', concurrency: 1 } }),
+      'GET /api/engines/claude-subscription/health': { engine: 'claude-subscription', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
+      'GET /api/engines/fake/health': { engine: 'fake', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
+    })
+    const { user } = await open()
+    snapshot(job({ status: 'completed' }))
+    const trigger = await screen.findByRole('combobox', { name: 'Engine and model' })
+    await waitFor(() => expect(trigger).toHaveTextContent('Claude subscription'))
+    await waitFor(() => expect(trigger).toBeEnabled())
+
+    await user.click(trigger)
+    expect(await screen.findByRole('option', { name: /Claude Opus 5\.5/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Fake model/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('Fake engine')).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Set up another engine…' })).not.toBeInTheDocument()
+  })
+
+  it('offers to start an Ollama that is installed but stopped', async () => {
+    const success = vi.spyOn(toast, 'success').mockImplementation(() => 1)
+    vi.spyOn(toast, 'loading').mockImplementation(() => 1)
+    let running = false
+    const ollamaHealth = () =>
+      running
+        ? { engine: 'ollama', status: 'ok', message: 'Ollama is running.', can_start: false, checked_at: '2026-12-04T10:00:00Z', cached: false }
+        : {
+            engine: 'ollama',
+            status: 'error',
+            message: 'Ollama is installed but not running.',
+            can_start: true,
+            checked_at: '2026-12-04T10:00:00Z',
+            cached: false,
+          }
+    const server = api({
+      'GET /api/engines': [...ENGINES, engine('ollama', 'Ollama')],
+      'GET /api/engines/ollama/models': () =>
+        running
+          ? { engine: 'ollama', models: [{ id: 'gemma4:e4b', display_name: 'gemma4:e4b', default: false }] }
+          : { engine: 'ollama', models: [], unavailable_reason: 'Ollama is not reachable.' },
+      'GET /api/engines/ollama/health': ollamaHealth,
+      'POST /api/engines/ollama/start': () => {
+        running = true
+        return { engine: 'ollama', started: true, command: 'ollama app.exe', message: 'Ollama is starting.' }
+      },
+      'GET /api/engines/claude-subscription/health': { engine: 'claude-subscription', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
+      'GET /api/engines/fake/health': { engine: 'fake', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
+    })
+    const { user } = await open()
+    snapshot(job({ status: 'completed' }))
+    const trigger = await screen.findByRole('combobox', { name: 'Engine and model' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+
+    await user.click(trigger)
+    const start = await screen.findByRole('option', { name: 'Start Ollama' })
+    expect(screen.getByText(/Installed, but not running/)).toBeInTheDocument()
+    expect(screen.queryByText('Ollama is not reachable.')).not.toBeInTheDocument()
+    await user.click(start)
+
+    await waitFor(
+      () => expect(success).toHaveBeenCalledWith('Ollama is running.', expect.objectContaining({ description: 'Pick one of its models in the engine list.' })),
+      {
+        timeout: 3000,
+      },
+    )
+    expect(server.calls('POST /api/engines/ollama/start')).toHaveLength(1)
+    expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(0)
+    await user.click(trigger)
+    expect(await screen.findByRole('option', { name: 'gemma4:e4b' })).not.toHaveAttribute('aria-disabled')
+    expect(screen.queryByRole('option', { name: 'Start Ollama' })).not.toBeInTheDocument()
   })
 
   it('saves a new model in the book’s pipeline', async () => {
@@ -455,6 +558,7 @@ describe('Engine and model select', () => {
     expect(await screen.findByText(/Demo mode: every job runs on the fake engine/)).toBeInTheDocument()
     expect(server.calls('GET /api/engines/claude-subscription/health')).toHaveLength(0)
     expect(screen.getByRole('option', { name: /Claude Opus 5\.5/ })).not.toHaveAttribute('aria-disabled')
+    expect(screen.getByRole('option', { name: /Fake model/ })).toBeInTheDocument()
   })
 
   it('disables effort for an engine without it', async () => {

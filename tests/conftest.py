@@ -45,6 +45,7 @@ from hypothesis import settings as hypothesis_settings  # noqa: E402
 from openbooktranslation import cli  # noqa: E402
 from openbooktranslation.engines import credentials, locate, ollama  # noqa: E402
 from openbooktranslation.engines.install import runner as install_runner  # noqa: E402
+from openbooktranslation.engines.install import start as install_start  # noqa: E402
 from openbooktranslation.engines.install import terminal as install_terminal  # noqa: E402
 from openbooktranslation.logging import shutdown_logging  # noqa: E402
 from tests.helpers.keychain import MEMORY_BACKEND_NAME, MemoryKeyring  # noqa: E402
@@ -134,6 +135,13 @@ def _no_loaded_ollama_models(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_installed_ollama(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The developer's own ``ollama`` command is never found: an Ollama that does not answer
+    is "not installed" unless a test says otherwise (``locate=`` or its own patch)."""
+    monkeypatch.setattr(ollama, "find_ollama", lambda env=None: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_standard_tool_locations(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -149,9 +157,10 @@ def _no_standard_tool_locations(
 
 @pytest.fixture(autouse=True)
 def _no_real_installers_or_terminals(monkeypatch: pytest.MonkeyPatch) -> None:
-    """E15: no test may run a real installer or open a real terminal window. The install
-    runner only starts this Python (the fake installers are ``python -c``); opening a terminal
-    and ``obt engines install``'s foreground run fail unless a test replaces them."""
+    """E15: no test may run a real installer, open a real terminal window or start Ollama. The
+    install runner only starts this Python (the fake installers are ``python -c``); opening a
+    terminal, starting Ollama and ``obt engines install``'s foreground run fail unless a test
+    replaces them."""
     real_spawn = install_runner.spawn_process
 
     async def python_only(*args: str, **kwargs: Any) -> asyncio.subprocess.Process:
@@ -162,11 +171,15 @@ def _no_real_installers_or_terminals(monkeypatch: pytest.MonkeyPatch) -> None:
     def no_terminal(args: list[str], **_kwargs: object) -> object:
         raise AssertionError(f"a test tried to open a real terminal: {args[:1]}")
 
-    def no_installer(argv: list[str], _env: dict[str, str]) -> int:
+    def no_start(args: list[str], **_kwargs: object) -> object:
+        raise AssertionError(f"a test tried to start a real program: {args[:1]}")
+
+    def no_installer(argv: list[str], _env: dict[str, str], _stdin: str | None = None) -> int:
         raise AssertionError(f"a test tried to run a real installer: {argv[:1]}")
 
     monkeypatch.setattr(install_runner, "spawn_process", python_only)
     monkeypatch.setattr(install_terminal, "_popen", no_terminal)
+    monkeypatch.setattr(install_start, "_popen", no_start)
     monkeypatch.setattr(cli, "run_installer", no_installer)
 
 

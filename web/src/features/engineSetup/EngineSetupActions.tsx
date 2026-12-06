@@ -8,15 +8,17 @@
  * - {@link SignInFlow}: "Open sign-in window" (the vendor's sign-in in a terminal window), then
  *   "Waiting for you to sign in…" while the engine is checked every 5 seconds, with Check again
  *   and Cancel. Without a terminal, the command to run is shown instead.
+ * - {@link StartFlow}: "Start Ollama" when it is installed but not running, then "Starting
+ *   Ollama…" until it answers (or the command to run, when the app cannot start it).
  * - {@link ModelDownload}: the recommended Ollama model and its download, with progress; in the
  *   Engines panel also any other model, by name.
  * - {@link EngineSetupActions}: what an Engines card offers for the engine's state: Install…,
- *   sign in, the model download, Check again, Show command (the textual fallback: the vendor's
+ *   sign in, Start Ollama, the model download, Check again, Show command (the textual fallback: the vendor's
  *   documented command and the setup hint) and "Use a different location…".
  *
  * Nothing here handles a credential: the vendor's own tool signs the user in.
  */
-import { Check, ClipboardCopy, Download, ExternalLink, Loader2, LogIn, RotateCcw, Square } from 'lucide-react'
+import { Check, ClipboardCopy, Download, ExternalLink, Loader2, LogIn, Play, RotateCcw, Square } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -30,7 +32,7 @@ import { CliPathField } from '@/features/settings/CliPathField'
 import { HEALTH_TEXT } from '@/features/settings/labels'
 import { Alert, Cmd, WithCommands } from '@/features/settings/parts'
 import type { SettingsPanel } from '@/features/settings/useSettingsPanel'
-import { useInstall, useModelPull, useSignIn } from './hooks'
+import { useInstall, useModelPull, useSignIn, useStart } from './hooks'
 import { setupApi, SIGN_IN_ENGINES, type InstallPlan } from './setupApi'
 
 // ---------------------------------------------------------------- small parts
@@ -346,6 +348,48 @@ export function SignInFlow({ engine, onReady }: { engine: EngineOut; onReady?: (
   )
 }
 
+// ---------------------------------------------------------------- start Ollama
+
+/**
+ * "Start Ollama" when it is installed but not running (`can_start` in its health): the app
+ * opens Ollama's own program, then waits until it answers. When it cannot (Ollama's Linux
+ * service needs `sudo`), the command to run is shown instead.
+ */
+export function StartFlow({ engine }: { engine: EngineOut }) {
+  const t = useT()
+  const s = t.settings.setup
+  const start = useStart(engine.id)
+  const { phase, answer } = start
+
+  if (phase === 'running') return <Done>{s.ollamaStarted}</Done>
+  if (phase === 'waiting') return <Waiting>{s.startingOllama}</Waiting>
+  return (
+    <div className="space-y-3 text-[0.88rem] leading-relaxed" role="group" aria-label={s.startOllama}>
+      {phase === 'not_started' && answer ? (
+        <>
+          <Alert tone="warn">{answer.message}</Alert>
+          <CodeBlock label={s.startCommand}>{answer.command}</CodeBlock>
+        </>
+      ) : phase === 'timed_out' ? (
+        <Alert tone="warn">{s.startTimedOut}</Alert>
+      ) : (
+        <p>{s.startBefore}</p>
+      )}
+      {start.error && <Alert>{start.error}</Alert>}
+      <div className="flex flex-wrap justify-end gap-2">
+        {phase === 'timed_out' && (
+          <Button size="sm" variant="outline" onClick={() => void start.checkNow()} disabled={start.checking}>
+            {start.checking && <Loader2 className="animate-spin" />} {s.checkAgain}
+          </Button>
+        )}
+        <Button size="sm" onClick={() => void start.start()} disabled={phase === 'starting'}>
+          {phase === 'starting' ? <Loader2 className="animate-spin" /> : <Play />} {s.startOllama}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------- Ollama model
 
 const percent = (done: number | null | undefined, total: number | null | undefined) =>
@@ -629,8 +673,10 @@ export function EngineSetupActions({ engine, panel }: { engine: EngineOut; panel
       {signingIn && (status === 'auth_required' || status === 'ok') && (
         <SignInFlow engine={engine} onReady={() => toast(getT().settings.setup.isReady(engine.display_name))} />
       )}
+      {/* Ollama is installed but not running: start it. */}
+      {result?.can_start && <StartFlow engine={engine} />}
       {/* Ollama runs (with or without a model): download the recommended model or any other. */}
-      {engine.id === 'ollama' && (status === 'error' || status === 'ok') && <ModelDownload custom />}
+      {engine.id === 'ollama' && ((status === 'error' && !result?.can_start) || status === 'ok') && <ModelDownload custom />}
       <div className={cn('flex flex-wrap items-center gap-2', status === null && !apiKey && 'justify-between')}>
         {status === null && !apiKey && <p className="text-[0.85rem] text-muted-foreground">{s.notCheckedYet}</p>}
         <div className="flex flex-wrap items-center gap-2">

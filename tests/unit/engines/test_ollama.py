@@ -6,11 +6,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable, Mapping
 
 import httpx2
 import pytest
 from pydantic import BaseModel
 
+from openbooktranslation.engines import ollama as ollama_module
 from openbooktranslation.engines.base import (
     TRANSLATION_OUTPUT_SCHEMA,
     BlockIn,
@@ -26,6 +28,8 @@ from openbooktranslation.engines.errors import (
     InvalidOutputReason,
     RateLimited,
 )
+from openbooktranslation.engines.install.start import StartPlan
+from openbooktranslation.engines.locate import LocatedTool
 from openbooktranslation.engines.ollama import (
     AUTH_HINT,
     CONTEXT_HINT,
@@ -33,9 +37,12 @@ from openbooktranslation.engines.ollama import (
     DEFAULT_TEMPERATURE,
     INSTALL_HINT,
     MODEL_HINT,
+    START_HINT,
     OllamaEngine,
+    find_ollama,
     ollama_base_url,
     release_loaded_models,
+    start_ollama,
 )
 from tests.helpers.ollama_mock import (
     OllamaMock,
@@ -45,6 +52,8 @@ from tests.helpers.ollama_mock import (
     unload_response,
 )
 
+REAL_FIND_OLLAMA = find_ollama
+"""The real lookup (the suite's conftest replaces ``ollama.find_ollama`` with "not found")."""
 NOW = 1_800_000_000.0
 REQUEST = TranslationRequest(
     system="Translate from English to Italian.",
@@ -379,6 +388,7 @@ async def test_connection_refused_is_unavailable() -> None:
 
     with pytest.raises(EngineUnavailable) as info:
         await engine_for(mock).translate(REQUEST)
+    assert type(info.value) is EngineUnavailable
     assert "Could not reach Ollama at http://127.0.0.1:11434" in info.value.message
     assert INSTALL_HINT in info.value.message
 
@@ -467,6 +477,87 @@ async def test_health_not_running() -> None:
     health = await engine_for(OllamaMock(tags=OllamaMock.refused)).health()
     assert health.status is HealthStatus.NOT_INSTALLED
     assert health.hint == INSTALL_HINT
+
+
+async def test_health_installed_but_not_running_does_not_offer_to_install() -> None:
+    path = r"C:\Users\me\AppData\Local\Programs\Ollama\ollama.exe"
+    engine = engine_for(OllamaMock(tags=OllamaMock.refused), locate=lambda: path)
+
+    health = await engine.health()
+
+    assert health.status is HealthStatus.ERROR
+    assert health.message == (
+        f"Ollama is installed ({path}) but not running: nothing answers at http://127.0.0.1:11434."
+    )
+    assert health.hint == START_HINT
+    assert health.can_start is True
+
+
+async def test_health_cannot_start_an_ollama_on_another_computer() -> None:
+    engine = engine_for(
+        OllamaMock(tags=OllamaMock.refused),
+        env={"OLLAMA_HOST": "gpu-box:11434"},
+        locate=lambda: "/usr/local/bin/ollama",
+    )
+
+    health = await engine.health()
+
+    assert health.status is HealthStatus.ERROR
+    assert health.can_start is False
+
+
+@pytest.mark.parametrize(
+    ("host", "local"),
+    [
+        (None, True),
+        ("localhost:11434", True),
+        ("[::1]:11434", True),
+        ("0.0.0.0", True),  # noqa: S104 - a client address
+        ("192.168.0.9", False),
+        ("https://ollama.example.com", False),
+    ],
+)
+def test_is_local(host: str | None, local: bool) -> None:
+    env = {} if host is None else {"OLLAMA_HOST": host}
+    assert OllamaEngine(env=env).is_local is local
+
+
+async def test_health_not_installed_cannot_start() -> None:
+    health = await engine_for(OllamaMock(tags=OllamaMock.refused)).health()
+    assert health.can_start is False
+
+
+async def test_health_looks_for_the_ollama_command_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[Mapping[str, str] | None] = []
+
+    def found(env: Mapping[str, str] | None = None) -> str | None:
+        seen.append(env)
+        return "/usr/local/bin/ollama"
+
+    monkeypatch.setattr(ollama_module, "find_ollama", found)
+
+    health = await engine_for(OllamaMock(tags=OllamaMock.refused)).health()
+
+    assert health.status is HealthStatus.ERROR
+    assert seen == [{}]  # the engine's own environment
+
+
+def test_find_ollama_checks_path_and_the_standard_folders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, Mapping[str, str] | None]] = []
+
+    def find_cli(name: str, *, env: Mapping[str, str] | None = None) -> LocatedTool | None:
+        calls.append((name, env))
+        return LocatedTool("/opt/ollama/bin/ollama", "standard") if env else None
+
+    monkeypatch.setattr(ollama_module, "find_cli", find_cli)
+
+    assert REAL_FIND_OLLAMA({"PATH": "/opt"}) == "/opt/ollama/bin/ollama"
+    assert REAL_FIND_OLLAMA() is None
+    assert calls == [("ollama", {"PATH": "/opt"}), ("ollama", None)]
 
 
 async def test_health_refused_by_a_proxy() -> None:
@@ -570,3 +661,232 @@ async def test_a_successful_unload_is_logged(caplog: pytest.LogCaptureFixture) -
         await release_loaded_models()
 
     assert "unloaded 1 Ollama model(s) from memory" in caplog.text
+
+
+# ---------------------------------------------------------------- start when stopped
+
+OLLAMA_PATH = r"C:\Users\me\AppData\Local\Programs\Ollama\ollama.exe"
+
+
+class StoppedOllama:
+    """An Ollama that refuses connections until :meth:`start` (the starter) runs; it then
+    refuses ``probes_before_up`` more probes before it answers."""
+
+    def __init__(
+        self,
+        *,
+        probes_before_up: int = 0,
+        starts: bool = True,
+        chat: httpx2.Response | None = None,
+        context_length: int = 131072,
+    ) -> None:
+        self.running = False
+        self.starts = starts
+        self.probes_before_up = probes_before_up
+        self.started: list[str] = []
+        self.mock = OllamaMock(
+            chat=self._when_running(chat or chat_response(GOOD)),
+            show=self._when_running(show_response(context_length)),
+            tags=self._tags,
+        )
+
+    def start(self, path: str) -> str:
+        self.started.append(path)
+        self.running = self.starts
+        return "ollama app.exe"
+
+    def _when_running(
+        self, answer: httpx2.Response
+    ) -> Callable[[OllamaMock, httpx2.Request], httpx2.Response]:
+        def handle(mock: OllamaMock, request: httpx2.Request) -> httpx2.Response:
+            if not self.running:
+                return OllamaMock.refused(mock, request)
+            return httpx2.Response(answer.status_code, content=answer.content)
+
+        return handle
+
+    def _tags(self, mock: OllamaMock, request: httpx2.Request) -> httpx2.Response:
+        if not self.running:
+            return OllamaMock.refused(mock, request)
+        if self.probes_before_up > 0:
+            self.probes_before_up -= 1
+            return OllamaMock.refused(mock, request)
+        return tags_response(["gemma3:latest"])
+
+    def engine(self, **kwargs: object) -> OllamaEngine:
+        options: dict[str, object] = {"locate": lambda: OLLAMA_PATH, "starter": self.start}
+        options.update(kwargs)
+        return engine_for(self.mock, **options)
+
+
+@pytest.fixture
+def quick_polls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ollama_module, "START_POLL_SECONDS", 0.001)
+
+
+async def test_a_stopped_ollama_is_started_and_the_request_sent_again(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    ollama = StoppedOllama()
+
+    with caplog.at_level(logging.INFO, logger="openbooktranslation.engines.ollama"):
+        result = await ollama.engine().translate(REQUEST)
+
+    assert result.translations == {"b1": "Buon ⟦1⟧giorno⟦/1⟧."}
+    assert ollama.started == [OLLAMA_PATH]
+    # Refused, the probe before the start, the probe after it, the request again.
+    assert paths(ollama.mock) == ["/api/chat", "/api/tags", "/api/tags", "/api/chat"]
+    assert "Ollama was not running; started it: ollama app.exe" in caplog.text
+
+
+async def test_the_model_context_is_asked_again_once_ollama_answers() -> None:
+    ollama = StoppedOllama(chat=TERMS, context_length=40000)
+
+    await ollama.engine().complete_json("S", BIG_USER, Terms)
+
+    assert paths(ollama.mock) == [
+        "/api/show",
+        "/api/chat",
+        "/api/tags",
+        "/api/tags",
+        "/api/show",
+        "/api/chat",
+    ]
+    # Not cached as "unknown" while Ollama was stopped: the window is capped by the model.
+    assert ollama.mock.bodies()[-1]["options"]["num_ctx"] == 40000
+
+
+async def test_a_started_ollama_is_waited_for(quick_polls: None) -> None:
+    ollama = StoppedOllama(probes_before_up=3)
+
+    await ollama.engine().translate(REQUEST)
+
+    assert paths(ollama.mock).count("/api/tags") == 5  # before the start, then 3 refused + 1
+
+
+async def test_an_ollama_that_never_answers_says_so(quick_polls: None) -> None:
+    ollama = StoppedOllama(starts=False)
+
+    with pytest.raises(EngineUnavailable) as info:
+        await ollama.engine(start_wait=0.01).translate(REQUEST)
+
+    assert type(info.value) is EngineUnavailable
+    assert info.value.message.startswith(
+        "Ollama was started (ollama app.exe) but did not answer at http://127.0.0.1:11434 "
+        "within 0.01 s."
+    )
+    assert START_HINT in info.value.message
+
+
+async def test_concurrent_requests_start_ollama_once() -> None:
+    ollama = StoppedOllama()
+    engine = ollama.engine(concurrency=3)
+
+    results = await asyncio.gather(*(engine.translate(REQUEST) for _ in range(3)))
+
+    assert len(results) == 3
+    assert ollama.started == [OLLAMA_PATH]
+
+
+async def test_an_engine_starts_ollama_only_once() -> None:
+    ollama = StoppedOllama()
+    engine = ollama.engine()
+    await engine.translate(REQUEST)
+    ollama.running = False  # stopped again while the job runs
+
+    with pytest.raises(EngineUnavailable) as info:
+        await engine.translate(REQUEST)
+
+    assert type(info.value) is EngineUnavailable
+    assert "Could not reach Ollama" in info.value.message
+    assert ollama.started == [OLLAMA_PATH]
+
+
+async def test_a_request_refused_after_the_start_is_reported() -> None:
+    ollama = StoppedOllama()
+    ollama.mock.answers["/api/chat"] = OllamaMock.refused  # Ollama answers, but not chats
+
+    with pytest.raises(EngineUnavailable) as info:
+        await ollama.engine().translate(REQUEST)
+
+    assert type(info.value) is EngineUnavailable
+    assert "Could not reach Ollama" in info.value.message
+    assert paths(ollama.mock).count("/api/chat") == 2
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"locate": lambda: None},  # not installed
+        {"env": {"OLLAMA_HOST": "gpu-box:11434"}},  # another computer
+        {"autostart": False},
+    ],
+    ids=["not-installed", "remote", "autostart-off"],
+)
+async def test_ollama_is_not_started_when_it_cannot_help(options: dict[str, object]) -> None:
+    ollama = StoppedOllama()
+
+    with pytest.raises(EngineUnavailable, match="Could not reach Ollama"):
+        await ollama.engine(**options).translate(REQUEST)
+
+    assert ollama.started == []
+
+
+async def test_a_start_that_fails_reports_the_original_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def broken(_: str) -> str:
+        raise PermissionError("Access is denied")
+
+    ollama = StoppedOllama()
+
+    with (
+        caplog.at_level(logging.WARNING, logger="openbooktranslation.engines.ollama"),
+        pytest.raises(EngineUnavailable, match="Could not reach Ollama"),
+    ):
+        await ollama.engine(starter=broken).translate(REQUEST)
+
+    assert f"Could not start Ollama ({OLLAMA_PATH}): Access is denied" in caplog.text
+
+
+async def test_an_ollama_only_the_user_can_start_says_how() -> None:
+    def service(_: str) -> str:
+        raise EngineUnavailable("Start it with `sudo systemctl start ollama`")
+
+    with pytest.raises(EngineUnavailable, match="sudo systemctl start ollama"):
+        await StoppedOllama().engine(starter=service).translate(REQUEST)
+
+
+async def test_health_never_starts_ollama() -> None:
+    ollama = StoppedOllama()
+
+    health = await ollama.engine().health()
+
+    assert health.can_start is True
+    assert ollama.started == []
+
+
+def test_start_ollama_runs_the_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    spawned: list[tuple[tuple[str, ...], str]] = []
+    monkeypatch.setattr(ollama_module.sys, "platform", "win32")
+    monkeypatch.setattr(
+        ollama_module, "start_plan", lambda path, platform: StartPlan(argv=(path, "serve"))
+    )
+    monkeypatch.setattr(
+        ollama_module, "start_detached", lambda argv, platform: spawned.append((argv, platform))
+    )
+
+    assert start_ollama(r"C:\Ollama\ollama.exe") == r"C:\Ollama\ollama.exe serve"
+    assert spawned == [((r"C:\Ollama\ollama.exe", "serve"), "win32")]
+
+
+def test_start_ollama_cannot_start_a_system_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        ollama_module, "start_plan", lambda path, platform: StartPlan(manual="sudo x")
+    )
+    monkeypatch.setattr(ollama_module, "start_detached", pytest.fail)
+
+    with pytest.raises(
+        EngineUnavailable, match=r"Start it with `sudo x` \(it asks for your password\)"
+    ):
+        start_ollama("/usr/local/bin/ollama")

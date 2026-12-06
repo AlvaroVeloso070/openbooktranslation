@@ -3,8 +3,9 @@ engine setup tasks (an install, an Ollama model download: :func:`task_event_stre
 
 The stream is:
 
-1. a ``snapshot`` message (no ``id``): the job row, its progress counts and whether this server
-   runs it, so a late subscriber catches up at once;
+1. a ``snapshot`` message (no ``id``): the job row, its progress counts, whether this server
+   runs it and, on a new connection, the job's recent ``chunk.completed`` and lifecycle events
+   (:func:`recent_rate_events`), so a late subscriber catches up at once, speed included;
 2. when the request has a ``Last-Event-ID`` from this server run, the job's events after it,
    replayed from the bus's in-memory ring buffer;
 3. live events (``event:`` is the event type, ``id:`` is ``<run>-<seq>``, ``data:`` the event
@@ -21,19 +22,26 @@ covers the gap).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
 from openbooktranslation.engines.install.log import FINISHED, TaskLog
-from openbooktranslation.pipeline.events import TERMINAL_EVENTS, Event, EventBus
+from openbooktranslation.pipeline.events import TERMINAL_EVENTS, Event, EventBus, EventType
 from openbooktranslation.pipeline.jobs import JobManager
 from openbooktranslation.pipeline.runner import progress_counts, progress_data
-from openbooktranslation.server.schemas import JobOut, JobProgressCounts, JobSnapshot
+from openbooktranslation.server.schemas import JobEvent, JobOut, JobProgressCounts, JobSnapshot
 from openbooktranslation.storage.project import Project
 from openbooktranslation.storage.repository import TERMINAL_JOB_STATUSES
 
 HEARTBEAT_INTERVAL = 15.0
 RETRY_MS = 3000
+RECENT_CHUNKS = 32
+"""How many ``chunk.completed`` events a new subscriber gets in its snapshot (the web UI
+measures the speed over the last 24)."""
+RATE_EVENTS: frozenset[EventType] = frozenset(
+    {"chunk.completed", "job.started", "job.paused", "job.resumed"}
+)
+"""The events the speed is measured from: the chunks done, and the pauses to leave out."""
 SleepFn = Callable[[float], Awaitable[None]]
 
 
@@ -64,7 +72,22 @@ def parse_last_event_id(value: str | None, run_id: str) -> int | None:
     return int(seq)
 
 
-async def job_snapshot(project: Project, job_id: int, manager: JobManager) -> JobSnapshot:
+def recent_rate_events(
+    bus: EventBus, *, project: str, job_id: int, chunks: int = RECENT_CHUNKS
+) -> list[Event]:
+    """The job's kept :data:`RATE_EVENTS`, oldest first, from its ``chunks``-th last
+    ``chunk.completed`` on (a pause before that one no longer matters)."""
+    kept, _complete = bus.since(0, project=project, job_id=job_id)
+    events = [event for event in kept if event.type in RATE_EVENTS]
+    starts = [i for i, event in enumerate(events) if event.type == "chunk.completed"]
+    if len(starts) > chunks:
+        events = events[starts[-chunks] :]
+    return events
+
+
+async def job_snapshot(
+    project: Project, job_id: int, manager: JobManager, recent: Sequence[Event] = ()
+) -> JobSnapshot:
     job = await project.repo.get_job(job_id)
     out = JobOut.of(job)
     scope = None if out.scope is None else set(out.scope)
@@ -76,6 +99,7 @@ async def job_snapshot(project: Project, job_id: int, manager: JobManager) -> Jo
         job=out,
         progress=JobProgressCounts(**counts),
         running=running,
+        recent_events=[JobEvent.model_validate(event.model_dump()) for event in recent],
     )
 
 
@@ -97,17 +121,20 @@ async def job_event_stream(
     the shutdown up.
     """
     subscription = bus.subscribe(project=project.slug)
+    after = parse_last_event_id(last_event_id, run_id)
+    # Taken right after subscribing, with no await between: the kept events and the ones queued
+    # for this subscription do not overlap.
+    recent = recent_rate_events(bus, project=project.slug, job_id=job_id) if after is None else []
     getter: asyncio.Future[Event] | None = None
     ticker: asyncio.Future[Any] | None = None
     stop = asyncio.ensure_future((stopping or asyncio.Event()).wait())
     try:
-        snapshot = await job_snapshot(project, job_id, manager)
+        snapshot = await job_snapshot(project, job_id, manager, recent)
         yield f"retry: {RETRY_MS}\n" + sse_message(snapshot.model_dump_json(), event="snapshot")
         if snapshot.job.status in TERMINAL_JOB_STATUSES:
             return
 
         last_seq = 0
-        after = parse_last_event_id(last_event_id, run_id)
         if after is not None:
             replay, _complete = bus.since(after, project=project.slug, job_id=job_id)
             for event in replay:

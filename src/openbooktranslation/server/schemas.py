@@ -67,6 +67,9 @@ class EngineHealthOut(BaseModel):
     message: str | None = None
     hint: str | None = None
     """What to do when the engine is not ready (the engine's hint, else its setup hint)."""
+    can_start: bool = False
+    """Installed but not running, and ``POST /api/engines/{engine_id}/start`` can start it
+    (Ollama)."""
     checked_at: datetime
     cached: bool
     """``True`` when this is a cached result (health is checked at most every 30 s)."""
@@ -614,18 +617,6 @@ class JobProgressCounts(BaseModel):
     total: int
 
 
-class JobSnapshot(BaseModel):
-    """First message of every job event stream (SSE ``event: snapshot``, no ``id``)."""
-
-    project: str
-    job: JobOut
-    progress: JobProgressCounts
-    """Counts over the job's scope."""
-    running: bool
-    """Whether this server runs the job right now (``False`` for a job left ``running`` by
-    another process)."""
-
-
 class JobEvent(BaseModel):
     """Every later message of a job event stream (SSE ``event`` = ``type``, ``id`` = a
     per-server-run id for ``Last-Event-ID``)."""
@@ -636,6 +627,23 @@ class JobEvent(BaseModel):
     job_id: int | None
     at: datetime
     data: dict[str, Any]
+
+
+class JobSnapshot(BaseModel):
+    """First message of every job event stream (SSE ``event: snapshot``, no ``id``)."""
+
+    project: str
+    job: JobOut
+    progress: JobProgressCounts
+    """Counts over the job's scope."""
+    running: bool
+    """Whether this server runs the job right now (``False`` for a job left ``running`` by
+    another process)."""
+    recent_events: list[JobEvent] = Field(default_factory=list[JobEvent])
+    """The job's latest ``chunk.completed``, ``job.started``, ``job.paused`` and
+    ``job.resumed`` events this server still keeps, oldest first, so a new subscriber can show
+    the speed and the time left at once. Empty when the stream resumes with ``Last-Event-ID``
+    (the missed events follow the snapshot instead)."""
 
 
 # ---------------------------------------------------------------- engine setup (E15)
@@ -758,6 +766,19 @@ class LoginOut(BaseModel):
     under ``--engine-override fake``, where nothing is opened."""
     instructions: str
     """What to do in the window."""
+
+
+class StartOut(BaseModel):
+    """The result of ``POST /api/engines/{id}/start``. Whether the engine then answers comes
+    from ``GET /api/engines/{id}/health`` (poll it with ``fresh=true``)."""
+
+    engine: str
+    started: bool
+    """Whether the program was started. ``False``: show ``message`` and ``command``."""
+    command: str
+    """What was started, or the command the user has to run (``sudo systemctl start ollama``
+    for Ollama's Linux service)."""
+    message: str
 
 
 class ModelPullIn(_In):

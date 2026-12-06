@@ -38,7 +38,7 @@ from openbooktranslation.engines.credentials import (
 )
 from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
 from openbooktranslation.engines.install.plan import InstallPlan, plan_install, tool_which
-from openbooktranslation.engines.install.recipes import command_text
+from openbooktranslation.engines.install.recipes import command_text, installer_env, stdin_form
 from openbooktranslation.engines.install.signin import SIGN_IN, sign_in_argv
 from openbooktranslation.engines.install.terminal import open_terminal
 from openbooktranslation.engines.locate import child_env, find_cli
@@ -408,9 +408,11 @@ def _install_line(plan: InstallPlan) -> str | None:
     return f"{first}; source: {plan.recipe.source_url})"
 
 
-def run_installer(argv: list[str], env: dict[str, str]) -> int:
-    """Run an installer in this terminal (its prompts work here) and return its exit code."""
-    return subprocess.run(argv, env=env, check=False).returncode  # noqa: S603 - a recipe argv
+def run_installer(argv: list[str], env: dict[str, str], stdin: str | None = None) -> int:
+    """Run an installer in this terminal and return its exit code. Its prompts work here,
+    unless ``stdin`` (a PowerShell one-liner, see ``stdin_form``) is written to its input."""
+    data = None if stdin is None else stdin.encode("utf-8")
+    return subprocess.run(argv, env=env, input=data, check=False).returncode  # noqa: S603
 
 
 def _setup_engine(engine_id: str) -> EngineInfo:
@@ -460,10 +462,12 @@ def engines_install(
     if not yes and not typer.confirm("Run it now?", default=False):
         typer.echo("Nothing was run.")
         raise typer.Exit(code=EXIT_FAILURE)
-    tool = find_cli(recipe.argv[0], which=shutil.which)
+    command, stdin = stdin_form(recipe.argv)
+    tool = find_cli(command[0], which=shutil.which)
     if tool is None:
-        _fail(f"`{recipe.argv[0]}` was not found")
-    code = run_installer([tool.path, *recipe.argv[1:]], child_env(tool.path))
+        _fail(f"`{command[0]}` was not found")
+    env = installer_env(command, child_env(tool.path))
+    code = run_installer([tool.path, *command[1:]], env, stdin)
     if code != 0:
         _fail(f"the installer failed (exit code {code})", code)
     override = settings.cli_path(engine) if recipe.engine_id == engine else None

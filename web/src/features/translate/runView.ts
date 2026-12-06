@@ -1,8 +1,42 @@
 /** Pure logic of the Translate screen: what the progress panel shows, and the failed paragraphs. */
 import { getT } from '@/i18n'
-import type { BlockOut, EngineOut, JobOut, JobProgressCounts, ProjectOut, UsageSummary } from '@/lib/api/types'
+import type { BlockOut, EngineOut, JobEvent, JobOut, JobProgressCounts, ProjectOut, UsageSummary } from '@/lib/api/types'
+import { createEta, pauseEta, recordChunk, resumeEta, type EtaState } from '@/lib/eta'
 import { blockDocument, formatUsd } from '@/lib/format'
 import type { FailedChunk, PauseDetails } from '@/lib/jobStream'
+
+/** Two estimates over the same chunks: source tokens (time left) and paragraphs (speed). */
+export interface Rates {
+  tokens: EtaState
+  blocks: EtaState
+}
+
+export const freshRates = (): Rates => ({ tokens: createEta(), blocks: createEta() })
+
+/** The rates after one job event: a chunk done adds a sample, a pause and its resume cut the gap out. */
+export function applyRateEvent(rates: Rates, event: JobEvent): Rates {
+  const at = Date.parse(event.at)
+  const data = event.data
+  switch (event.type) {
+    case 'chunk.completed': {
+      const tokens = typeof data.tokens === 'number' ? data.tokens : 0
+      const blocks = Array.isArray(data.block_ids) ? data.block_ids.length : 0
+      return { tokens: recordChunk(rates.tokens, { at, tokens }), blocks: recordChunk(rates.blocks, { at, tokens: blocks }) }
+    }
+    case 'job.paused':
+      return { tokens: pauseEta(rates.tokens, at), blocks: pauseEta(rates.blocks, at) }
+    case 'job.resumed':
+    case 'job.started':
+      return { tokens: resumeEta(rates.tokens, at), blocks: resumeEta(rates.blocks, at) }
+    default:
+      return rates
+  }
+}
+
+/** The rates measured over a run's recent events (a stream snapshot's `recent_events`), oldest first. */
+export function ratesFromEvents(events: readonly JobEvent[]): Rates {
+  return events.reduce(applyRateEvent, freshRates())
+}
 
 /** Source tokens still to translate (the estimate's "work left"). */
 export function remainingTokens(book: ProjectOut): number {

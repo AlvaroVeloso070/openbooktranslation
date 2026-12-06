@@ -7,6 +7,9 @@
  * - {@link useSignIn}: open the vendor's sign-in in a terminal window, then check the engine's
  *   health every 5 seconds (skipping the server's cache) for up to 10 minutes, until it is ready
  *   or the user cancels. The app never sees what happens in the window.
+ * - {@link useStart}: start Ollama when it is installed but not running, then check it every
+ *   second (skipping the cache) for up to 30 seconds, until it answers. {@link startOllama} does
+ *   the same where no card shows it (the engine select), with toasts.
  * - {@link useModelPull}: the recommended Ollama model and its download, with progress.
  *
  * Installs and downloads run in the server: a component that mounts while one runs (the
@@ -14,6 +17,7 @@
  * component and stops when it unmounts.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { getT } from '@/i18n'
 import { ApiError } from '@/lib/api/client'
 import { pollUntil } from '@/lib/poll'
@@ -33,11 +37,16 @@ import {
   type PullFinishedEvent,
   type PullProgressEvent,
   type RecommendedModel,
+  type StartAnswer,
 } from './setupApi'
 
 /** How often the sign-in wait checks the engine, and for how long. */
 export const SIGN_IN_POLL_MS = 5_000
 export const SIGN_IN_LIMIT_MS = 10 * 60_000
+const OLLAMA = 'ollama'
+/** How often the wait after "Start Ollama" checks it, and for how long. */
+export const START_POLL_MS = 1_000
+export const START_LIMIT_MS = 30_000
 /** The installer output kept on screen (the latest lines). */
 const MAX_LINES = 500
 
@@ -221,6 +230,111 @@ export function useSignIn(engineId: string) {
   }
 
   return { phase, login, error, checking, open, checkNow, cancel }
+}
+
+// ---------------------------------------------------------------- start Ollama
+
+export type StartPhase = 'idle' | 'starting' | 'waiting' | 'running' | 'not_started' | 'timed_out'
+
+export function useStart(engineId: string) {
+  const [phase, setPhase] = useState<StartPhase>('idle')
+  const [answer, setAnswer] = useState<StartAnswer | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const stopPoll = useRef<(() => void) | null>(null)
+
+  const stop = useCallback(() => {
+    stopPoll.current?.()
+    stopPoll.current = null
+  }, [])
+  useEffect(() => stop, [stop])
+
+  /**
+   * Whether it answers now (ready, or running without a model: no longer `can_start`). Said
+   * here, as the health that says so already moves the card on and unmounts this flow.
+   */
+  const answers = async () => {
+    const health = await useEngines.getState().check(engineId, 0, true)
+    const running = health !== null && !health.can_start
+    if (running) toast(getT().settings.setup.ollamaStarted)
+    return running
+  }
+
+  const start = async () => {
+    stop()
+    setPhase('starting')
+    setError(null)
+    try {
+      const result = await setupApi.start(engineId, { toast: false })
+      setAnswer(result)
+      if (!result.started) {
+        setPhase('not_started')
+        return
+      }
+      setPhase('waiting')
+      stopPoll.current = pollUntil(answers, {
+        interval: START_POLL_MS,
+        limit: START_LIMIT_MS,
+        onDone: () => {
+          stopPoll.current = null
+          setPhase('running')
+        },
+        onTimeout: () => {
+          stopPoll.current = null
+          setPhase('timed_out')
+        },
+      })
+    } catch (e) {
+      setError(messageOf(e))
+      setPhase('idle')
+    }
+  }
+
+  /** "Check again" after the wait ran out. */
+  const checkNow = async () => {
+    setChecking(true)
+    const running = await answers()
+    setChecking(false)
+    if (running) setPhase('running')
+  }
+
+  return { phase, answer, error, checking, start, checkNow }
+}
+
+/** Whether Ollama answers now (a fresh health check that no longer offers to start it). */
+async function ollamaAnswers(): Promise<boolean> {
+  const health = await useEngines.getState().check(OLLAMA, 0, true)
+  return health !== null && !health.can_start
+}
+
+/**
+ * Start Ollama from a menu that closes on the click (the engine select): ask the server, wait until
+ * Ollama answers (every second, for up to 30 seconds), then fetch its models again. One toast says
+ * how it goes; resolves whether Ollama runs.
+ */
+export async function startOllama(): Promise<boolean> {
+  const t = getT().settings.setup
+  const id = toast.loading(t.startingOllama)
+  try {
+    const result = await setupApi.start(OLLAMA, { toast: false })
+    if (!result.started) {
+      toast.error(result.message, { id, description: result.command || undefined })
+      return false
+    }
+  } catch (e) {
+    toast.error(messageOf(e), { id })
+    return false
+  }
+  const running = await new Promise<boolean>((resolve) => {
+    pollUntil(ollamaAnswers, { interval: START_POLL_MS, limit: START_LIMIT_MS, onDone: () => resolve(true), onTimeout: () => resolve(false) })
+  })
+  if (!running) {
+    toast.error(t.startTimedOut, { id })
+    return false
+  }
+  await useEngines.getState().loadModels(OLLAMA, true)
+  toast.success(t.ollamaStarted, { id, description: getT().translate.select.pickModel })
+  return true
 }
 
 // ---------------------------------------------------------------- Ollama model download

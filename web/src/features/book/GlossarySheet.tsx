@@ -39,7 +39,12 @@ export function GlossarySheet({ book, open, onOpenChange, analysis, jobRunning, 
   const tt = useT().book
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-[44rem] gap-0 sm:max-w-[44rem]" aria-describedby="glossary-sheet-description">
+      {/* About half the screen (the glossary table needs room), never narrower than 44rem nor wider than the window. */}
+      {/* With the sheet's own `data-[side=right]:` variants, or its narrower defaults (`w-3/4`, `sm:max-w-sm`) win. */}
+      <SheetContent
+        className="gap-0 data-[side=right]:w-[min(100vw,max(44rem,48vw))] data-[side=right]:sm:max-w-[min(100vw,max(44rem,48vw))]"
+        aria-describedby="glossary-sheet-description"
+      >
         <SheetHeader className="border-b border-border">
           <SheetTitle>{tt.analysis.title}</SheetTitle>
           <SheetDescription id="glossary-sheet-description">{tt.glossarySheet.description(book.title)}</SheetDescription>

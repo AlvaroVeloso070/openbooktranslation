@@ -6,8 +6,8 @@ import type { EngineHealthOut, EngineOut, HealthStatus, ModelList } from '@/lib/
 import { config } from './fixtures'
 
 /** An engine health answer. */
-export function healthOut(engine: string, status: HealthStatus, message: string | null = null, hint: string | null = null): EngineHealthOut {
-  return { engine, status, message, hint, checked_at: '2026-12-05T10:00:00Z', cached: false }
+export function healthOut(engine: string, status: HealthStatus, message: string | null = null, hint: string | null = null, canStart = false): EngineHealthOut {
+  return { engine, status, message, hint, can_start: canStart, checked_at: '2026-12-05T10:00:00Z', cached: false }
 }
 
 export function recipe(overrides: Partial<InstallRecipe> = {}): InstallRecipe {

@@ -14,9 +14,10 @@ nothing (:mod:`openbooktranslation.server.fake_setup`).
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, Query
@@ -25,13 +26,14 @@ from fastapi.responses import StreamingResponse
 from openbooktranslation.engines.errors import EngineUnavailable
 from openbooktranslation.engines.install.log import TaskLog
 from openbooktranslation.engines.install.plan import InstallPlan, Which, plan_install, tool_which
-from openbooktranslation.engines.install.recipes import InstallRecipe, command_text
+from openbooktranslation.engines.install.recipes import command_text, installer_env, stdin_form
 from openbooktranslation.engines.install.runner import (
     InstallFinishedEvent,
     InstallLineEvent,
     InstallRun,
 )
 from openbooktranslation.engines.install.signin import SIGN_IN, sign_in_argv
+from openbooktranslation.engines.install.start import display, start_detached, start_plan
 from openbooktranslation.engines.install.terminal import open_terminal
 from openbooktranslation.engines.locate import child_env, find_cli
 from openbooktranslation.engines.ollama import (
@@ -58,6 +60,7 @@ from openbooktranslation.server.schemas import (
     ModelPullIn,
     ModelPullOut,
     RecommendedModelOut,
+    StartOut,
 )
 from openbooktranslation.server.security import AppOriginDep
 from openbooktranslation.server.sse import task_event_stream
@@ -70,6 +73,8 @@ router = APIRouter(
         403: {"model": ErrorResponse, "description": "Missing or foreign Origin"},
     },
 )
+
+logger = logging.getLogger(__name__)
 
 OLLAMA = "ollama"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
@@ -95,10 +100,10 @@ def _plan(state: AppState, engine_id: str) -> tuple[InstallPlan, bool]:
     return plan_install(engine_id, setup_platform(), setup_which()), False
 
 
-def _resolve(recipe: InstallRecipe) -> tuple[list[str], dict[str, str]]:
-    """The recipe's command with ``argv[0]`` located (``PATH``, then the standard install
+def _resolve(command: Sequence[str]) -> tuple[list[str], dict[str, str]]:
+    """A recipe's command with ``argv[0]`` located (``PATH``, then the standard install
     folders), and the environment to run it in."""
-    first = recipe.argv[0]
+    first = command[0]
     if os.path.isabs(first):
         path: str | None = first
     else:
@@ -108,7 +113,7 @@ def _resolve(recipe: InstallRecipe) -> tuple[list[str], dict[str, str]]:
         raise ApiError(
             409, "plan_changed", f"`{first}` is no longer available; ask for the plan again"
         )
-    return [path, *recipe.argv[1:]], child_env(path)
+    return [path, *command[1:]], installer_env(command, child_env(path))
 
 
 def _install_out(run: InstallRun) -> InstallOut:
@@ -194,7 +199,11 @@ async def install_engine(engine_id: str, body: InstallIn, state: StateDep) -> In
         raise ApiError(
             409, "install_running", f"an install is already running (for {busy.engine_id})"
         )
-    argv, env = _resolve(recipe)
+    # In the background, a PowerShell one-liner goes in on stdin, off the command line.
+    command, stdin = (
+        (list(recipe.argv), None) if recipe.mode == "terminal" else stdin_form(recipe.argv)
+    )
+    argv, env = _resolve(command)
     if recipe.mode == "terminal":
         started = state.installs.now()
         result = open_terminal(argv, env=env)
@@ -213,7 +222,7 @@ async def install_engine(engine_id: str, body: InstallIn, state: StateDep) -> In
             started_at=started,
             finished_at=started,
         )
-    run = state.installs.start(engine_id, recipe, argv, env=env)
+    run = state.installs.start(engine_id, recipe, argv, env=env, stdin=stdin)
     return _install_out(run)
 
 
@@ -310,6 +319,67 @@ async def login_engine(engine_id: str, state: StateDep) -> LoginOut:
         terminal=result.terminal,
         instructions=entry.instructions,
     )
+
+
+# ---------------------------------------------------------------- start Ollama
+
+
+@router.post("/engines/{engine_id}/start", dependencies=[AppOriginDep])
+async def start_engine(engine_id: str, state: StateDep) -> StartOut:
+    """Start Ollama when it is installed but not running: its own app where there is one,
+    else ``ollama serve``, detached (it keeps running when this app stops).
+
+    Only when the user asks. Poll ``GET /api/engines/ollama/health?fresh=true`` for the
+    result. ``started: false`` with a ``command`` when the user has to start it (Ollama's Linux
+    service needs ``sudo``) or it could not start. 400 ``start_not_supported`` for other
+    engines; 409 ``engine_not_installed`` when ``ollama`` is not found, ``not_local`` when
+    ``OLLAMA_HOST`` points to another computer. Needs the app's ``Origin`` (403).
+    """
+    state.registry.get(engine_id)  # 404 engine_not_found
+    if engine_id != OLLAMA:
+        raise ApiError(400, "start_not_supported", f"{engine_id} has nothing to start")
+    fake = state.fake_setup
+    if fake is not None and fake.simulates(engine_id):
+        return StartOut(
+            engine=engine_id,
+            started=False,
+            command="ollama serve",
+            message="Fake mode: nothing is started.",
+        )
+    engine = ollama_engine(state)
+    if not engine.is_local:
+        raise ApiError(
+            409,
+            "not_local",
+            f"Ollama is set to {engine.base_url} (OLLAMA_HOST), not this computer; start it there",
+        )
+    path = engine.command_path()
+    if path is None:
+        raise ApiError(409, "engine_not_installed", "`ollama` was not found; install it first")
+    platform = setup_platform()
+    plan = start_plan(path, platform)
+    command = display(plan, platform)
+    if not plan.argv:
+        return StartOut(
+            engine=engine_id,
+            started=False,
+            command=command,
+            message="Ollama runs as a system service here. Start it in a terminal with this "
+            "command (it asks for your password).",
+        )
+    try:
+        start_detached(plan.argv, platform)
+    except OSError as exc:
+        return StartOut(
+            engine=engine_id,
+            started=False,
+            command=command,
+            message=f"Could not start Ollama: {exc.strerror or exc}. Start it yourself, "
+            "e.g. with this command.",
+        )
+    logger.info("started Ollama on request: %s", command)
+    state.health.invalidate(engine_id)
+    return StartOut(engine=engine_id, started=True, command=command, message="Ollama is starting.")
 
 
 # ---------------------------------------------------------------- Ollama models (E15-5)

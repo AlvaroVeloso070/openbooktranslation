@@ -12,26 +12,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { getT } from '@/i18n'
 import { ApiError, api, reportError } from '@/lib/api/client'
-import type { JobEvent, JobOut, ProjectOut } from '@/lib/api/types'
-import { createEta, estimate, pauseEta, rate, recordChunk, resumeEta, type EtaState } from '@/lib/eta'
+import type { JobEvent, JobOut, JobSnapshot, ProjectOut } from '@/lib/api/types'
+import { estimate, rate } from '@/lib/eta'
 import { runControls } from '@/lib/run'
 import { TERMINAL_STATUSES } from '@/lib/jobStream'
 import { useJobStream } from '@/lib/useJobStream'
 import { useLibrary } from '@/stores/library'
 import { activityFromEndedJob, activityFromEvent, pushActivity, type ActivityItem } from './activity'
-import { groupFailedBlocks, mergeFailures, overallProgress, remainingBlocks, remainingTokens, type FailedGroup } from './runView'
+import {
+  applyRateEvent,
+  freshRates,
+  groupFailedBlocks,
+  mergeFailures,
+  overallProgress,
+  ratesFromEvents,
+  remainingBlocks,
+  remainingTokens,
+  type FailedGroup,
+  type Rates,
+} from './runView'
 
 const LIFECYCLE = new Set<JobEvent['type']>(['job.started', 'job.paused', 'job.resumed', 'job.completed', 'job.failed', 'job.cancelled', 'stage.completed'])
 const TERMINAL = new Set<JobEvent['type']>(['job.completed', 'job.failed', 'job.cancelled'])
 const REFRESH_MS = 800
-
-/** Two estimates over the same chunks: source tokens (time left) and paragraphs (speed). */
-interface Rates {
-  tokens: EtaState
-  blocks: EtaState
-}
-
-const freshRates = (): Rates => ({ tokens: createEta(), blocks: createEta() })
 
 /** Codes that mean "the job changed meanwhile": the stream or a reload brings the real state. */
 const STALE = new Set(['job_not_running', 'job_not_paused', 'job_running'])
@@ -105,25 +108,15 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
     }
   }, [loadFailures])
 
+  // A screen opened (or reloaded) during a run measures the speed from the run's recent chunks
+  // at once. A stream that resumes after a dropped connection gets none: its missed events follow.
+  const onSnapshot = (snapshot: JobSnapshot) => {
+    const recent = snapshot.recent_events ?? []
+    if (recent.length > 0) setRates(ratesFromEvents(recent))
+  }
+
   const onEvent = (event: JobEvent) => {
-    const at = Date.parse(event.at)
-    const data = event.data
-    switch (event.type) {
-      case 'chunk.completed': {
-        const tokens = typeof data.tokens === 'number' ? data.tokens : 0
-        const blocks = Array.isArray(data.block_ids) ? data.block_ids.length : 0
-        setRates((r) => ({ tokens: recordChunk(r.tokens, { at, tokens }), blocks: recordChunk(r.blocks, { at, tokens: blocks }) }))
-        break
-      }
-      case 'job.paused':
-        setRates((r) => ({ tokens: pauseEta(r.tokens, at), blocks: pauseEta(r.blocks, at) }))
-        break
-      case 'job.resumed':
-      case 'job.started':
-        setRates((r) => ({ tokens: resumeEta(r.tokens, at), blocks: resumeEta(r.blocks, at) }))
-        break
-      default:
-    }
+    setRates((r) => applyRateEvent(r, event))
     const item = activityFromEvent(event)
     if (item) setFeed((f) => pushActivity(f, { ...item, id: ++feedId.current }))
     if (TERMINAL.has(event.type)) {
@@ -137,7 +130,7 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
     }
   }
 
-  const { stream, state } = useJobStream(slug, jobId, { onEvent })
+  const { stream, state } = useJobStream(slug, jobId, { onEvent, onSnapshot })
 
   // A run can end before its stream connects (a short book on a quick engine): the stream then
   // brings only a snapshot with the final status, and no event to bring the project up to date.

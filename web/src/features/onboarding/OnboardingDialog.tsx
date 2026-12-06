@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { InterfaceLanguage } from '@/components/InterfaceLanguage'
 import { Switch } from '@/components/ui/switch'
-import { InstallFlow, ModelDownload, SignInFlow } from '@/features/engineSetup/EngineSetupActions'
+import { InstallFlow, ModelDownload, SignInFlow, StartFlow } from '@/features/engineSetup/EngineSetupActions'
 import { SIGN_IN_ENGINES } from '@/features/engineSetup/setupApi'
 import { ApiKeyField } from '@/features/settings/ApiKeyField'
 import { HEALTH_TEXT } from '@/features/settings/labels'
@@ -33,11 +33,11 @@ import { pickBookFile, useUi } from '@/stores/ui'
 import { CHOICES, nextStep, preselect, STEPS, type StepId } from './steps'
 
 /** The status pill's words for an engine (Ollama's "error" is usually a missing model). */
-function statusText(t: Messages, engineId: string, status: HealthStatus | null, checking: boolean) {
+function statusText(t: Messages, engineId: string, status: HealthStatus | null, checking: boolean, canStart = false) {
   const words = t.onboarding.status
   if (checking) return { label: words.checking, tone: 'text-muted-foreground bg-foreground/[0.06]' }
   if (status === null) return { label: words.notChecked, tone: 'text-faint bg-foreground/[0.04]' }
-  if (engineId === 'ollama' && status === 'error') return { label: words.needsModel, tone: HEALTH_TEXT.auth_required.tone }
+  if (engineId === 'ollama' && status === 'error' && !canStart) return { label: words.needsModel, tone: HEALTH_TEXT.auth_required.tone }
   return HEALTH_TEXT[status]
 }
 
@@ -87,8 +87,8 @@ function Progress({ current }: { current: StepId }) {
 
 function ChoiceCard({ engine, title, text, checked, onPick }: { engine: EngineOut; title: string; text: string; checked: boolean; onPick: () => void }) {
   const t = useT()
-  const { status, checking } = useStatus(engine.id)
-  const pill = statusText(t, engine.id, status, checking)
+  const { status, checking, result } = useStatus(engine.id)
+  const pill = statusText(t, engine.id, status, checking, !!result?.can_start)
   return (
     <label
       className={cn(
@@ -149,9 +149,11 @@ function SignInStep({ engine, onModel }: { engine: EngineOut; onModel: (name: st
   const [signingIn, setSigningIn] = useState(false)
   if (status === 'auth_required' && !signingIn && SIGN_IN_ENGINES.has(engine.id)) setSigningIn(true)
   const [downloading, setDownloading] = useState(false)
-  if (status === 'error' && !downloading && engine.id === 'ollama') setDownloading(true)
+  const canStart = !!result?.can_start
+  if (status === 'error' && !canStart && !downloading && engine.id === 'ollama') setDownloading(true)
   let body: ReactNode
   if (engine.id === 'anthropic-api') body = <ApiKeyField />
+  else if (canStart) body = <StartFlow engine={engine} />
   else if (signingIn && (status === 'auth_required' || status === 'ok')) body = <SignInFlow engine={engine} />
   else if (downloading && (status === 'error' || status === 'ok')) body = <ModelDownload onModel={onModel} />
   else if (status === 'ok')

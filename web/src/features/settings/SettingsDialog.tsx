@@ -46,7 +46,7 @@ export function SettingsDialog() {
                 aria-current={active ? 'page' : undefined}
                 onClick={() => set({ settingsSection: s.id })}
                 className={cn(
-                  'relative flex h-8 items-center gap-2.5 rounded-md px-2 text-[0.92rem] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+                  'relative flex min-h-8 items-center gap-2.5 rounded-md px-2 py-1 text-left text-[0.92rem] leading-tight outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
                   active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -59,13 +59,13 @@ export function SettingsDialog() {
                 )}
                 <span
                   className={cn(
-                    'relative grid size-5 place-items-center rounded-[5px]',
+                    'relative grid size-5 shrink-0 place-items-center rounded-[5px]',
                     active ? 'bg-primary text-primary-foreground' : 'bg-foreground/[0.07] text-muted-foreground',
                   )}
                 >
                   <Icon className="size-3" />
                 </span>
-                <span className="relative">{d.sections[s.id]}</span>
+                <span className="relative min-w-0">{d.sections[s.id]}</span>
               </button>
             )
           })}

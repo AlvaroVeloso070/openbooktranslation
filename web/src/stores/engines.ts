@@ -126,6 +126,7 @@ export const useEngines = create<EnginesState>()((set, get) => {
               status: 'error',
               message: error.message,
               hint: error.hint,
+              can_start: false,
               checked_at: new Date().toISOString(),
               cached: false,
             }
@@ -160,6 +161,15 @@ export function engineReady(entry: HealthEntry | undefined): boolean {
   if (!entry || entry.failed) return true
   const status = entry.result?.status
   return status === undefined || status === 'ok'
+}
+
+/**
+ * Whether the engine select lists an engine: only those set up, so not one a check found not
+ * installed, not signed in or not answering. The book's own engine stays listed (its model is
+ * kept), and so does an Ollama that is installed and can be started from there.
+ */
+export function engineListed(entry: HealthEntry | undefined, current: boolean): boolean {
+  return current || engineReady(entry) || entry?.result?.can_start === true
 }
 
 /** "Claude (your subscription)" → "Claude": the name without its parenthesis, for tight spaces. */

@@ -19,7 +19,13 @@ from openbooktranslation.engines.base import TranslationRequest
 from openbooktranslation.engines.errors import RateLimited
 from openbooktranslation.pipeline.events import EventBus
 from openbooktranslation.pipeline.jobs import JobManager
-from openbooktranslation.server.sse import job_event_stream, parse_last_event_id, sse_message
+from openbooktranslation.server.sse import (
+    RATE_EVENTS,
+    job_event_stream,
+    parse_last_event_id,
+    recent_rate_events,
+    sse_message,
+)
 from openbooktranslation.storage.project import Project
 
 from .conftest import Api, FakeSleep, parse_sse, wait_until_idle
@@ -323,6 +329,8 @@ async def test_last_event_id_replays_the_missed_events(api: Api, tmp_path: Path)
 
     assert resumed.status_code == 200
     assert messages[0]["event"] == "snapshot"
+    # The missed events follow the snapshot, so it carries no recent events of its own.
+    assert payload(messages[0])["recent_events"] == []
     replayed = messages[1 : 1 + len(missed)]
     assert [m["id"] for m in replayed] == [f"{run_id}-{event.seq}" for event in missed]
     assert replayed[-1]["event"] == "job.paused"
@@ -331,6 +339,65 @@ async def test_last_event_id_replays_the_missed_events(api: Api, tmp_path: Path)
     assert live[-1] == "job.completed"
     ids = [m["id"] for m in messages[1:]]
     assert len(ids) == len(set(ids))
+
+
+async def test_a_new_stream_gets_the_recent_chunks_in_its_snapshot(
+    api: Api, tmp_path: Path
+) -> None:
+    project = await api.import_md(tmp_path)
+    gate = Gate(hold=set())
+    gate.fail[2] = RateLimited("limit", retry_after=60)
+    api.engine.hook = gate
+    job = await start(api, project)
+    await wait_until_idle(api, project)
+
+    # A screen opened (or reloaded) while the job is paused: no Last-Event-ID.
+    stream = asyncio.create_task(read_stream(api, events_url(project, job["id"])))
+    await api.sleep.wait_for_calls(1)
+    await api.client.post(f"/api/projects/{project.slug}/jobs/{job['id']}/cancel")
+    messages = await asyncio.wait_for(stream, 10)
+
+    recent = payload(messages[0])["recent_events"]
+    types = [event["type"] for event in recent]
+    assert types[0] == "job.started"
+    assert types[-1] == "job.paused"
+    assert "chunk.completed" in types
+    assert set(types) <= RATE_EVENTS
+    assert {event["job_id"] for event in recent} == {job["id"]}
+    seqs = [event["seq"] for event in recent]
+    assert seqs == sorted(seqs)
+    # They are not sent again as events.
+    assert [m["event"] for m in messages[1:]] == ["job.cancelled"]
+
+
+def test_recent_rate_events_keep_the_last_chunks_of_the_job() -> None:
+    bus = EventBus(history_size=100)
+    bus.publish("job.started", project="book", job_id=1)
+    bus.publish("chunk.completed", project="book", job_id=1, tokens=1)
+    bus.publish("job.paused", project="book", job_id=1)
+    bus.publish("job.resumed", project="book", job_id=1)
+    for tokens in (2, 3):
+        bus.publish("job.progress", project="book", job_id=1, done=tokens)
+        bus.publish("chunk.completed", project="book", job_id=1, tokens=tokens)
+    bus.publish("chunk.completed", project="book", job_id=2, tokens=9)
+    bus.publish("chunk.completed", project="other", job_id=1, tokens=9)
+    bus.publish("job.paused", project="book", job_id=1)
+
+    def kept(chunks: int) -> list[tuple[str, object]]:
+        events = recent_rate_events(bus, project="book", job_id=1, chunks=chunks)
+        return [(event.type, event.data.get("tokens")) for event in events]
+
+    assert kept(10) == [
+        ("job.started", None),
+        ("chunk.completed", 1),
+        ("job.paused", None),
+        ("job.resumed", None),
+        ("chunk.completed", 2),
+        ("chunk.completed", 3),
+        ("job.paused", None),
+    ]
+    assert kept(2) == [("chunk.completed", 2), ("chunk.completed", 3), ("job.paused", None)]
+    assert recent_rate_events(EventBus(), project="book", job_id=1) == []
 
 
 async def test_a_last_event_id_from_another_run_is_ignored(api: Api, tmp_path: Path) -> None:

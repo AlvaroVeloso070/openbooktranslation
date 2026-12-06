@@ -8,7 +8,7 @@ import { jsonResponse } from '@/lib/testing/fixtures'
 import { MockEventSource } from '@/lib/testing/mockEventSource'
 import { credential, healthOut, installOut, installPlan, recipe, settingsOut, settingsRoutes } from '@/lib/testing/settings'
 import { useUi } from '@/stores/ui'
-import { SIGN_IN_LIMIT_MS, SIGN_IN_POLL_MS } from './hooks'
+import { SIGN_IN_LIMIT_MS, SIGN_IN_POLL_MS, START_LIMIT_MS, START_POLL_MS } from './hooks'
 
 let server: ReturnType<typeof mockApi>
 /** The health answers, in order; the last one repeats. */
@@ -394,5 +394,82 @@ describe('Ollama model', () => {
     await user.click(within(card).getByRole('button', { name: 'Download' }))
     expect(await within(card).findByText('gemma4:e4b is already downloading')).toBeInTheDocument()
     expect(within(card).getByLabelText('Download a model')).toBeInTheDocument()
+  })
+})
+
+describe('Start Ollama', () => {
+  const stopped = healthOut('ollama', 'error', 'Ollama is installed (/usr/local/bin/ollama) but not running.', 'Start Ollama, then check again.', true)
+  const started = { engine: 'ollama', started: true, command: '/usr/local/bin/ollama serve', message: 'Ollama is starting.' }
+  const recommendedModel = { name: 'gemma4:e4b', size: '6.6 GB', description: 'Gemma 4 E4B by Google.', installed: false }
+  const fresh = () => server.calls('GET /api/engines/ollama/health').filter((r) => r.url.includes('fresh=true')).length
+
+  it('starts Ollama when it is installed but not running, then waits until it answers', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    healths = { ollama: [stopped, stopped, healthOut('ollama', 'error', 'Ollama is running, but no model is installed.')] }
+    setup({ 'POST /api/engines/ollama/start': started, 'GET /api/engines/ollama/models/recommended': recommendedModel })
+    const { card, user } = await openCard('ollama')
+    expect(within(card).getByText(/The app can open it for you/)).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: 'Install…' })).toBeNull()
+    expect(within(card).queryByLabelText('Download a model')).toBeNull()
+
+    await user.click(within(card).getByRole('button', { name: 'Start Ollama' }))
+    expect(await within(card).findByText('Starting Ollama…')).toBeInTheDocument()
+    expect(server.calls('POST /api/engines/ollama/start')).toHaveLength(1)
+    await act(() => vi.advanceTimersByTimeAsync(START_POLL_MS))
+    expect(fresh()).toBe(1)
+    expect(within(card).getByText('Starting Ollama…')).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(START_POLL_MS))
+
+    expect(await screen.findByText('Ollama is running.')).toBeInTheDocument()
+    expect(await within(card).findByRole('button', { name: 'Download gemma4:e4b' })).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: 'Start Ollama' })).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(START_POLL_MS * 5))
+    expect(fresh()).toBe(2)
+  })
+
+  it('shows the command when the app cannot start it', async () => {
+    healths = { ollama: [stopped] }
+    setup({
+      'POST /api/engines/ollama/start': {
+        engine: 'ollama',
+        started: false,
+        command: 'sudo systemctl start ollama',
+        message: 'Ollama runs as a system service here. Start it in a terminal with this command (it asks for your password).',
+      },
+    })
+    const { card, user } = await openCard('ollama')
+    await user.click(within(card).getByRole('button', { name: 'Start Ollama' }))
+    expect(await within(card).findByText(/Ollama runs as a system service here/)).toBeInTheDocument()
+    expect(within(card).getByLabelText('Command to start Ollama')).toHaveTextContent('sudo systemctl start ollama')
+    expect(within(card).queryByText('Starting Ollama…')).toBeNull()
+    expect(fresh()).toBe(0)
+  })
+
+  it('gives up after 30 seconds, and Check again asks at once', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    healths = { ollama: [stopped] }
+    setup({ 'POST /api/engines/ollama/start': started, 'GET /api/engines/ollama/models/recommended': recommendedModel })
+    const { card, user } = await openCard('ollama')
+    await user.click(within(card).getByRole('button', { name: 'Start Ollama' }))
+    await within(card).findByText('Starting Ollama…')
+    await act(() => vi.advanceTimersByTimeAsync(START_LIMIT_MS))
+    expect(await within(card).findByText(/Ollama did not answer within 30 seconds/)).toBeInTheDocument()
+
+    healths.ollama = [healthOut('ollama', 'ok', 'Ollama is running.')]
+    const group = within(card).getByRole('group', { name: 'Start Ollama' })
+    await user.click(within(group).getByRole('button', { name: 'Check again' }))
+    await waitFor(() => expect(within(card).getByTestId('engine-health')).toHaveTextContent('Ready'))
+  })
+
+  it('says why Ollama could not be started', async () => {
+    healths = { ollama: [stopped] }
+    setup({
+      'POST /api/engines/ollama/start': () =>
+        jsonResponse(409, { error: { code: 'engine_not_installed', message: '`ollama` was not found; install it first' } }),
+    })
+    const { card, user } = await openCard('ollama')
+    await user.click(within(card).getByRole('button', { name: 'Start Ollama' }))
+    expect(await within(card).findByText('`ollama` was not found; install it first')).toBeInTheDocument()
+    expect(toast.error).not.toHaveBeenCalled()
   })
 })
