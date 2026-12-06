@@ -200,6 +200,14 @@ def test_macos_launcher_script_quotes_the_path(home: Path) -> None:
 
 
 def test_macos_install_builds_the_app_bundle(home: Path) -> None:
+    target = home / "probe-target"
+    target.touch()
+    try:
+        (home / "probe-link").symlink_to(target)
+    except OSError:  # pragma: no cover - Windows without Developer Mode or admin rights
+        pytest.skip("this account cannot create symbolic links")
+    (home / "probe-link").unlink()
+    target.unlink()
     (home / "Desktop").mkdir()
     launcher = launcher_in(home)
 

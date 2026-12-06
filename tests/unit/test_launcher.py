@@ -95,9 +95,8 @@ def run_launch(
         serve_fn=serve or FakeServe(),
         alive=alive,
         probe=probe,
-        clock=lambda: NOW,
         client_factory=(recorder or Recorder()).client,
-        **kwargs,
+        **{"clock": lambda: NOW, **kwargs},
     )
     return code, said, opened
 
@@ -422,7 +421,13 @@ async def test_the_recorder_sees_a_consented_check(
     monkeypatch.setattr(updates, "make_client", recorder.client)
     serve = FakeServe()
 
-    await asyncio.to_thread(run_launch, load_settings(data_dir), serve=serve, recorder=recorder)
+    # The API compares with the real clock, so the launcher must check at the real time too.
+    def now() -> datetime:
+        return datetime.now(UTC)
+
+    await asyncio.to_thread(
+        run_launch, load_settings(data_dir), serve=serve, recorder=recorder, clock=now
+    )
     assert len(recorder.requests) == 1
 
     app_ = create_app(load_settings(data_dir), options=serve.calls[0].options)
