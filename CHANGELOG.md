@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-06
+
 ### Added
 
 - **Start Ollama:** when Ollama is installed but not running, its card in Settings → Engines (and the setup assistant) has a **Start Ollama** button. It opens Ollama's own program, which keeps running after you close OpenBookTranslation, and waits until Ollama answers. On Linux, where Ollama runs as a system service that needs your password, it shows the command to run instead.
@@ -24,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Glossary and style:** the panel is now about half the window wide (at least 44rem); it was much narrower than intended, which cramped the glossary table.
 - **Settings (Portuguese and Spanish):** the **Quality** section's name no longer breaks across two lines in the side menu.
 - **Translate:** the speed, the time left and the expected finish no longer go blank after you switch screens or reload the page while a book is translating; they come back at once instead of after a few more paragraphs.
+- **Import:** a long book file name no longer stretches the import sheet past the window; it is cut short, with the full name on hover.
 
 ## [0.1.1] - 2026-12-06
 
@@ -91,6 +94,7 @@ The first release (MVP).
 - The app contacts nothing by itself unless you turn on the update check; then only `pypi.org`, once a day at most.
 - PDF exports are compiled in a temporary folder that holds only the book's checked images, with no Typst packages, so a book cannot make the PDF read other files or the network; book text never becomes Typst markup. SVG images lose their links to other files first.
 
-[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/AlvaroVeloso070/openbooktranslation/releases/tag/v0.1.0
