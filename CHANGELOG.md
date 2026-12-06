@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Ollama:** when Ollama is installed but not running, Settings → Engines says so, instead of offering to install it again.
 - **Glossary and style:** the panel is now about half the window wide (at least 44rem); it was much narrower than intended, which cramped the glossary table.
 - **Settings (Portuguese and Spanish):** the **Quality** section's name no longer breaks across two lines in the side menu.
+- **Translate:** the speed, the time left and the expected finish no longer go blank after you switch screens or reload the page while a book is translating; they come back at once instead of after a few more paragraphs.
 
 ## [0.1.1] - 2026-12-06
 

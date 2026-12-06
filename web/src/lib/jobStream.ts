@@ -105,6 +105,11 @@ export interface JobStreamOptions {
   reconnectDelay?: (attempt: number) => number
   /** Called for every job event after the stream has applied it (e.g. to feed the time-left estimate). */
   onEvent?: (event: JobEvent) => void
+  /**
+   * Called for every snapshot after the stream has applied it. On a new connection it carries the
+   * job's recent chunks (`recent_events`), so the speed can be measured at once.
+   */
+  onSnapshot?: (snapshot: JobSnapshot) => void
 }
 
 export const defaultReconnectDelay = (attempt: number) => Math.min(1000 * 2 ** (attempt - 1), 15000)
@@ -234,6 +239,7 @@ export class JobStream {
           }
         : this.#state.pause,
     })
+    this.#options.onSnapshot?.(snapshot)
     if (TERMINAL_STATUSES.has(snapshot.job.status)) this.#finish()
   }
 

@@ -8861,61 +8861,6 @@
         "type": "object",
         "title": "UsageSummary"
       },
-      "JobProgressCounts": {
-        "properties": {
-          "done": {
-            "title": "Done",
-            "type": "integer"
-          },
-          "failed": {
-            "title": "Failed",
-            "type": "integer"
-          },
-          "pending": {
-            "title": "Pending",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "done",
-          "failed",
-          "pending",
-          "total"
-        ],
-        "title": "JobProgressCounts",
-        "type": "object"
-      },
-      "JobSnapshot": {
-        "description": "First message of every job event stream (SSE ``event: snapshot``, no ``id``).",
-        "properties": {
-          "project": {
-            "title": "Project",
-            "type": "string"
-          },
-          "job": {
-            "$ref": "#/components/schemas/JobOut"
-          },
-          "progress": {
-            "$ref": "#/components/schemas/JobProgressCounts"
-          },
-          "running": {
-            "title": "Running",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "project",
-          "job",
-          "progress",
-          "running"
-        ],
-        "title": "JobSnapshot",
-        "type": "object"
-      },
       "JobEvent": {
         "description": "Every later message of a job event stream (SSE ``event`` = ``type``, ``id`` = a\nper-server-run id for ``Last-Event-ID``).",
         "properties": {
@@ -8977,6 +8922,68 @@
           "data"
         ],
         "title": "JobEvent",
+        "type": "object"
+      },
+      "JobProgressCounts": {
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "failed",
+          "pending",
+          "total"
+        ],
+        "title": "JobProgressCounts",
+        "type": "object"
+      },
+      "JobSnapshot": {
+        "description": "First message of every job event stream (SSE ``event: snapshot``, no ``id``).",
+        "properties": {
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "job": {
+            "$ref": "#/components/schemas/JobOut"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/JobProgressCounts"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "recent_events": {
+            "items": {
+              "$ref": "#/components/schemas/JobEvent"
+            },
+            "title": "Recent Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "job",
+          "progress",
+          "running"
+        ],
+        "title": "JobSnapshot",
         "type": "object"
       },
       "InstallLineEvent": {

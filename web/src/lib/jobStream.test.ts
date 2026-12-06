@@ -265,11 +265,14 @@ describe('JobStream controls', () => {
 describe('useJobStream', () => {
   it('connects while mounted, re-renders on events and closes on unmount', () => {
     const onEvent = vi.fn()
-    const { result, unmount } = renderHook(() => useJobStream('book', 1, { EventSource: asEventSource(MockEventSource), onEvent }))
+    const onSnapshot = vi.fn()
+    const { result, unmount } = renderHook(() => useJobStream('book', 1, { EventSource: asEventSource(MockEventSource), onEvent, onSnapshot }))
     expect(result.current.stream).not.toBeNull()
     expect(MockEventSource.instances).toHaveLength(1)
-    act(() => MockEventSource.last.emit('snapshot', snapshot()))
+    const recent = [event('chunk.completed', { tokens: 10, block_ids: ['0:1'] })]
+    act(() => MockEventSource.last.emit('snapshot', { ...snapshot(), recent_events: recent }))
     expect(result.current.state.running).toBe(true)
+    expect(onSnapshot).toHaveBeenCalledWith(expect.objectContaining({ recent_events: recent }))
     act(() => MockEventSource.last.emit('job.progress', event('job.progress', { ...progress, done: 4, pending: 6 }), 'r-1'))
     expect(result.current.state.progress?.done).toBe(4)
     expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'job.progress' }))

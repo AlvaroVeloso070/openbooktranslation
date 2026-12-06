@@ -2559,29 +2559,6 @@ export interface components {
             /** Cost Usd */
             cost_usd?: number | null;
         };
-        /** JobProgressCounts */
-        JobProgressCounts: {
-            /** Done */
-            done: number;
-            /** Failed */
-            failed: number;
-            /** Pending */
-            pending: number;
-            /** Total */
-            total: number;
-        };
-        /**
-         * JobSnapshot
-         * @description First message of every job event stream (SSE ``event: snapshot``, no ``id``).
-         */
-        JobSnapshot: {
-            /** Project */
-            project: string;
-            job: components["schemas"]["JobOut"];
-            progress: components["schemas"]["JobProgressCounts"];
-            /** Running */
-            running: boolean;
-        };
         /**
          * JobEvent
          * @description Every later message of a job event stream (SSE ``event`` = ``type``, ``id`` = a
@@ -2608,6 +2585,31 @@ export interface components {
             data: {
                 [key: string]: unknown;
             };
+        };
+        /** JobProgressCounts */
+        JobProgressCounts: {
+            /** Done */
+            done: number;
+            /** Failed */
+            failed: number;
+            /** Pending */
+            pending: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * JobSnapshot
+         * @description First message of every job event stream (SSE ``event: snapshot``, no ``id``).
+         */
+        JobSnapshot: {
+            /** Project */
+            project: string;
+            job: components["schemas"]["JobOut"];
+            progress: components["schemas"]["JobProgressCounts"];
+            /** Running */
+            running: boolean;
+            /** Recent Events */
+            recent_events?: components["schemas"]["JobEvent"][];
         };
         /**
          * InstallLineEvent

@@ -617,18 +617,6 @@ class JobProgressCounts(BaseModel):
     total: int
 
 
-class JobSnapshot(BaseModel):
-    """First message of every job event stream (SSE ``event: snapshot``, no ``id``)."""
-
-    project: str
-    job: JobOut
-    progress: JobProgressCounts
-    """Counts over the job's scope."""
-    running: bool
-    """Whether this server runs the job right now (``False`` for a job left ``running`` by
-    another process)."""
-
-
 class JobEvent(BaseModel):
     """Every later message of a job event stream (SSE ``event`` = ``type``, ``id`` = a
     per-server-run id for ``Last-Event-ID``)."""
@@ -639,6 +627,23 @@ class JobEvent(BaseModel):
     job_id: int | None
     at: datetime
     data: dict[str, Any]
+
+
+class JobSnapshot(BaseModel):
+    """First message of every job event stream (SSE ``event: snapshot``, no ``id``)."""
+
+    project: str
+    job: JobOut
+    progress: JobProgressCounts
+    """Counts over the job's scope."""
+    running: bool
+    """Whether this server runs the job right now (``False`` for a job left ``running`` by
+    another process)."""
+    recent_events: list[JobEvent] = Field(default_factory=list[JobEvent])
+    """The job's latest ``chunk.completed``, ``job.started``, ``job.paused`` and
+    ``job.resumed`` events this server still keeps, oldest first, so a new subscriber can show
+    the speed and the time left at once. Empty when the stream resumes with ``Last-Event-ID``
+    (the missed events follow the snapshot instead)."""
 
 
 # ---------------------------------------------------------------- engine setup (E15)
