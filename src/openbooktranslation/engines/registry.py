@@ -163,6 +163,7 @@ _ENGINES: dict[str, EngineInfo] = {
                 reports_usage=True,
                 supports_effort=False,
                 subscription_based=False,
+                analysis_batch_tokens=6000,  # ollama.ANALYSIS_BATCH_TOKENS (not imported here)
             ),
             factory=_ollama,
         ),

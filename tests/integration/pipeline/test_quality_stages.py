@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from openbooktranslation.engines.base import TranslationRequest
 from openbooktranslation.engines.errors import (
     ContentRefused,
+    EngineUnavailable,
     InvalidOutput,
     InvalidOutputReason,
     RateLimited,
@@ -208,6 +209,135 @@ async def test_analysis_with_unusable_terms_still_raises(md_project: Project, an
         await run_analysis(md_project, scripted(*[answer]), md_project.load_pipeline())
     assert info.value.reason is InvalidOutputReason.SCHEMA
     assert (await md_project.repo.project_info()).analyzed_at is None
+
+
+async def chapter_tokens(project: Project) -> list[int]:
+    book = await project.repo.book()
+    return [sum(block.tokens for block in document.blocks) for document in book.documents]
+
+
+def batching(batch_tokens: int, *items: object) -> FakeEngine:
+    """A scripted fake engine that asks for the analysis in batches of ``batch_tokens``."""
+
+    class BatchingEngine(FakeEngine):
+        capabilities = FakeEngine.capabilities.model_copy(
+            update={"analysis_batch_tokens": batch_tokens}
+        )
+
+    return BatchingEngine("scripted", script=cast("list[ScriptItem]", list(items)))
+
+
+async def per_chapter(project: Project, *items: object) -> FakeEngine:
+    """A batching engine whose budget holds one md_project chapter, not two."""
+    return batching(max(await chapter_tokens(project)), *items)
+
+
+def terms(*names: str) -> list[dict[str, str]]:
+    return [{"term": name, "translation": name.upper(), "kind": "name"} for name in names]
+
+
+async def test_a_batching_engine_analyzes_chapter_by_chapter(md_project: Project) -> None:
+    md_project.save_glossary([GlossaryEntry(term="Alpha", translation="Alfa")])
+    engine = await per_chapter(
+        md_project,
+        {"terms": terms("Beta", "Gamma"), "style_notes": ""},
+        {"terms": terms("gamma", "Delta"), "style_notes": "Second batch notes."},
+    )
+
+    outcome = await run_analysis(
+        md_project, engine, md_project.load_pipeline(), clock=lambda: FIXED_NOW
+    )
+
+    assert outcome.batches == 2
+    assert outcome.proposed == 4
+    assert [e.term for e in outcome.added] == ["Beta", "Gamma", "Delta"]
+    assert [e.term for e in md_project.load_glossary()] == ["Alpha", "Beta", "Gamma", "Delta"]
+    assert outcome.style_notes == "Second batch notes."
+    assert (await md_project.repo.project_info()).analyzed_at == FIXED_NOW
+    first, second = json_payload(engine, 0), json_payload(engine, 1)
+    assert [c["title"] for c in first["chapters"]] == ["One"]
+    assert [c["title"] for c in second["chapters"]] == ["Two"]
+    assert first["known_terms"] == ["Alpha"]
+    assert second["known_terms"] == ["Alpha", "Beta", "Gamma"]
+    assert engine.json_calls[0][0] == engine.json_calls[1][0]  # the same system prompt
+
+
+async def test_style_notes_come_from_the_first_batch_that_has_them(md_project: Project) -> None:
+    engine = await per_chapter(
+        md_project,
+        {"terms": [], "style_notes": "  First.  "},
+        {"terms": [], "style_notes": "Second."},
+    )
+
+    outcome = await run_analysis(md_project, engine, md_project.load_pipeline())
+
+    assert outcome.style_notes == "First."
+    assert md_project.load_pipeline().stages.analyze.style_notes == "First."
+
+
+async def test_an_invalid_batch_is_skipped_when_another_succeeds(
+    md_project: Project, caplog: pytest.LogCaptureFixture
+) -> None:
+    engine = await per_chapter(
+        md_project, "not JSON at all", {"terms": terms("Delta"), "style_notes": "Plain."}
+    )
+
+    with caplog.at_level("WARNING", logger="openbooktranslation.pipeline.stages.analyze"):
+        outcome = await run_analysis(md_project, engine, md_project.load_pipeline())
+
+    assert [e.term for e in md_project.load_glossary()] == ["Delta"]
+    assert outcome.batches == 2
+    assert outcome.style_notes == "Plain."
+    assert "batch 1/2 skipped" in caplog.text
+
+
+async def test_every_batch_invalid_raises_and_changes_nothing(md_project: Project) -> None:
+    engine = await per_chapter(md_project, "not JSON", "[]")
+    before = md_project.paths.pipeline.read_text(encoding="utf-8")
+
+    with pytest.raises(InvalidOutput):
+        await run_analysis(md_project, engine, md_project.load_pipeline())
+
+    assert len(engine.json_calls) == 2
+    assert md_project.load_glossary() == []
+    assert md_project.paths.pipeline.read_text(encoding="utf-8") == before
+    assert (await md_project.repo.project_info()).analyzed_at is None
+
+
+async def test_an_engine_error_in_a_later_batch_saves_nothing(md_project: Project) -> None:
+    engine = await per_chapter(
+        md_project,
+        {"terms": terms("Beta"), "style_notes": "Notes."},
+        EngineUnavailable("Ollama stopped"),
+    )
+    before = md_project.paths.pipeline.read_text(encoding="utf-8")
+
+    with pytest.raises(EngineUnavailable):
+        await run_analysis(md_project, engine, md_project.load_pipeline())
+
+    assert md_project.load_glossary() == []
+    assert md_project.paths.pipeline.read_text(encoding="utf-8") == before
+    assert (await md_project.repo.project_info()).analyzed_at is None
+
+
+async def test_batch_tokens_in_the_config_overrides_the_engine(md_project: Project) -> None:
+    config = set_stages(md_project, analyze={"batch_tokens": 500})
+    engine = batching(1, {"terms": terms("Beta"), "style_notes": ""})
+
+    outcome = await run_analysis(md_project, engine, config)
+
+    assert outcome.batches == 1
+    assert len(engine.json_calls) == 1
+    assert [c["title"] for c in json_payload(engine)["chapters"]] == ["One", "Two"]
+
+
+async def test_an_engine_without_batching_sends_one_request(md_project: Project) -> None:
+    engine = scripted(*[ANALYSIS])
+
+    outcome = await run_analysis(md_project, engine, md_project.load_pipeline())
+
+    assert outcome.batches == 1
+    assert len(engine.json_calls) == 1
 
 
 def test_the_analysis_schema_still_requires_both_fields() -> None:

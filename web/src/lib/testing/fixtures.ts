@@ -120,7 +120,7 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
     target_language: 'pt-BR',
     engine: { id: 'claude-subscription', model: 'claude-opus-5-5', effort: 'medium', concurrency: 1 },
     stages: {
-      analyze: { enabled: false, sample_tokens: 600, max_total_tokens: 24000, style_notes: '' },
+      analyze: { enabled: false, sample_tokens: 600, max_total_tokens: 24000, batch_tokens: null, style_notes: '' },
       translate: {
         chunk_tokens: 1500,
         max_retries: 2,

@@ -167,7 +167,7 @@ describe('Glossary and style sheet', () => {
       [`POST ${BASE}/analyze`]: () => {
         entries = [...GLOSSARY, { term: 'Crow', translation: 'Corvo', note: '', kind: 'name', source: 'analyze' }]
         stored = { ...STORED, stages: { ...STORED.stages, analyze: { ...STORED.stages.analyze, style_notes: 'Plain prose.' } } }
-        return { added: [entries[2]], proposed: 3, style_notes: 'Plain prose.', sampled_blocks: 4, sampled_tokens: 300 }
+        return { added: [entries[2]], proposed: 3, style_notes: 'Plain prose.', sampled_blocks: 4, sampled_tokens: 300, batches: 1 }
       },
     })
     const { sheet } = await openSheet()
@@ -185,7 +185,7 @@ describe('Glossary and style sheet', () => {
   it('saves the changes first with "Save and analyze"', async () => {
     const server = api({
       [`PUT ${BASE}/glossary`]: async (r: Request) => (await r.json()) as unknown,
-      [`POST ${BASE}/analyze`]: { added: [], proposed: 2, style_notes: '', sampled_blocks: 4, sampled_tokens: 300 },
+      [`POST ${BASE}/analyze`]: { added: [], proposed: 2, style_notes: '', sampled_blocks: 4, sampled_tokens: 300, batches: 1 },
     })
     const { sheet } = await openSheet()
     // Toasts of earlier tests may still be on screen.

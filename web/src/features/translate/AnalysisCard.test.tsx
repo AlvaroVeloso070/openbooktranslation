@@ -90,7 +90,7 @@ describe('Glossary and style card', () => {
       [`POST ${BASE}/analyze`]: () => {
         entries = [GLOSSARY[0]]
         book = project({ analyzed_at: '2026-12-05T14:32:00Z' })
-        return { added: [GLOSSARY[0]], proposed: 1, style_notes: '', sampled_blocks: 4, sampled_tokens: 300 }
+        return { added: [GLOSSARY[0]], proposed: 1, style_notes: '', sampled_blocks: 4, sampled_tokens: 300, batches: 1 }
       },
     })
     const { card } = await openCard()

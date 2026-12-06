@@ -101,6 +101,10 @@ class EngineCapabilities(BaseModel):
     reports_usage: bool
     supports_effort: bool
     subscription_based: bool
+    analysis_batch_tokens: int | None = None
+    """Split the book analysis into calls of about this many sample tokens (small local models
+    find more terms in shorter prompts); ``None``: one call. ``stages.analyze.batch_tokens``
+    overrides it."""
 
 
 class HealthStatus(StrEnum):

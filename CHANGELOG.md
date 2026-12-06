@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **PDF import without the extra:** PDFs now import in every install, with a built-in reader ([pypdfium2](https://github.com/pypdfium2-team/pypdfium2), a few MB). It takes the chapters from the PDF's bookmarks (or from the heading sizes), joins paragraphs across columns and pages and words split by a hyphen, keeps lists, code and inline styles, drops running headers and page numbers, moves footnotes to the end of their chapter, and turns figures (pictures and drawings with a "Figure N" caption) into pictures. A 400-page book converts in about 15 seconds. The `pdf` extra (docling) is now optional: when it is installed it is used instead, and it adds OCR for scanned PDFs and better tables. `OBT_PDF_READER=basic|docling` chooses the reader ([ADR 0016](docs/adr/0016-built-in-pdf-reader-pypdfium2.md)).
 
+### Changed
+
+- **More glossary terms with Ollama:** the book analysis now sends a local model several shorter requests (about 6000 tokens of the book each) instead of one long one, so small models such as Gemma 4 E4B find many more names and terms. Each request is told the terms already found. Other engines still send one request; `stages.analyze.batch_tokens` in `pipeline.yaml` sets the size for any engine.
+
 ## [0.1.2] - 2026-12-06
 
 ### Added

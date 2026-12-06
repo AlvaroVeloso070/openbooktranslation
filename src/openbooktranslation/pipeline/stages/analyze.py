@@ -2,15 +2,21 @@
 
 1. :func:`sample_blocks` picks, deterministically, the headings and the opening blocks of each
    chapter (``stages.analyze.sample_tokens`` per chapter, ``max_total_tokens`` overall).
-2. One ``engine.complete_json`` call returns :class:`AnalysisResult`:
-   ``{terms: [{term, translation, note, kind}], style_notes}``.
-3. New terms are merged into ``glossary.yaml`` (marked ``source: analyze``); existing entries
+2. :func:`batch_samples` splits the sample into batches of about ``stages.analyze.batch_tokens``
+   (default: the engine's ``analysis_batch_tokens``; ``None``: one batch). Small local models
+   find many more terms in several short prompts than in one long one.
+3. One ``engine.complete_json`` call per batch, in order, returns :class:`AnalysisResult`:
+   ``{terms: [{term, translation, note, kind}], style_notes}``. Each call's ``known_terms``
+   includes the terms found by the earlier batches. A batch whose answer is invalid is skipped
+   when another batch succeeds; the style notes are the first non-empty ones.
+4. New terms are merged into ``glossary.yaml`` (marked ``source: analyze``); existing entries
    are never changed. The style notes replace ``stages.analyze.style_notes`` in
    ``pipeline.yaml``; the translate prompt includes them.
-4. ``project.analyzed_at`` is recorded, so a job with analyze enabled does not run it again.
+5. ``project.analyzed_at`` is recorded, so a job with analyze enabled does not run it again.
 
-Engine errors propagate; the caller decides (the API answers with an error, a job goes on
-without the analysis, except for rate limits and sign-in problems, which pause it).
+Engine errors propagate, and nothing is saved; the caller decides (the API answers with an
+error, a job goes on without the analysis, except for rate limits and sign-in problems, which
+pause it).
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from typing import cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from openbooktranslation.engines.base import Engine
+from openbooktranslation.engines.errors import InvalidOutput
 from openbooktranslation.model import Block, Book
 from openbooktranslation.pipeline.config import MAX_STYLE_NOTES_CHARS, PipelineConfig
 from openbooktranslation.pipeline.glossary import GlossaryEntry, TermKind, merge_glossary
@@ -88,11 +95,13 @@ class AnalysisOutcome:
     added: list[GlossaryEntry] = field(default_factory=list[GlossaryEntry])
     """Glossary entries that were new (``source: analyze``)."""
     proposed: int = 0
-    """Terms the engine proposed (including those already in the glossary)."""
+    """Terms the engine proposed, over every batch (including those already in the glossary)."""
     style_notes: str = ""
     """The style notes now in ``pipeline.yaml``."""
     sampled_blocks: int = 0
     sampled_tokens: int = 0
+    batches: int = 0
+    """Engine calls the sample was split into (``0``: nothing to analyze)."""
 
 
 def sample_blocks[B: Block](
@@ -121,6 +130,46 @@ def sample_blocks[B: Block](
             if block.kind == "heading":
                 picked.append(block)
     return picked
+
+
+def batch_samples[B: Block](samples: Sequence[B], batch_tokens: int | None) -> list[list[B]]:
+    """``samples`` split into batches of at most ``batch_tokens`` (estimated), in order.
+
+    Whole chapters (consecutive blocks of one document) go together while they fit; a chapter
+    larger than the budget is split between its blocks. A block larger than the budget is a
+    batch of its own. ``None`` means one batch. Pure and deterministic.
+    """
+    if not samples:
+        return []
+    if batch_tokens is None:
+        return [list(samples)]
+    chapters: list[list[B]] = []
+    for block in samples:
+        if chapters and chapters[-1][-1].document_href == block.document_href:
+            chapters[-1].append(block)
+        else:
+            chapters.append([block])
+    batches: list[list[B]] = []
+    current: list[B] = []
+    used = 0
+    for blocks in chapters:
+        size = sum(block.tokens for block in blocks)
+        if current and used + size > batch_tokens:
+            batches.append(current)
+            current, used = [], 0
+        if size <= batch_tokens:
+            current.extend(blocks)
+            used += size
+            continue
+        for block in blocks:  # an oversized chapter: split between its blocks
+            if current and used + block.tokens > batch_tokens:
+                batches.append(current)
+                current, used = [], 0
+            current.append(block)
+            used += block.tokens
+    if current:
+        batches.append(current)
+    return batches
 
 
 def _plain(text: str) -> str:
@@ -183,18 +232,63 @@ async def run_analysis(
         style_prompt=config.stages.translate.style_prompt,
         max_terms=MAX_TERMS,
     )
-    user = render_analyze_user(book, samples, [entry.term for entry in glossary])
     tokens = sum(block.tokens for block in samples)
-    logger.info("analyzing %s: %d block(s), ~%d tokens", project.slug, len(samples), tokens)
-    result = await engine.complete_json(
-        system, user, AnalysisResult, model=config.engine.model, effort=config.engine.effort
+    batch_tokens = settings.batch_tokens or engine.capabilities.analysis_batch_tokens
+    batches = batch_samples(samples, batch_tokens)
+    logger.info(
+        "analyzing %s: %d block(s), ~%d tokens, %d batch(es)",
+        project.slug,
+        len(samples),
+        tokens,
+        len(batches),
     )
+    known = [entry.term for entry in glossary]
+    seen = {term.casefold() for term in known}
+    proposed: list[GlossaryEntry] = []
+    proposed_count = 0
+    notes = ""
+    first_error: InvalidOutput | None = None
+    succeeded = 0
+    for number, batch in enumerate(batches, start=1):
+        user = render_analyze_user(book, batch, known)
+        try:
+            result = await engine.complete_json(
+                system, user, AnalysisResult, model=config.engine.model, effort=config.engine.effort
+            )
+        except InvalidOutput as exc:
+            if len(batches) == 1:
+                raise
+            logger.warning(
+                "analysis of %s: batch %d/%d skipped (%s)", project.slug, number, len(batches), exc
+            )
+            first_error = first_error or exc
+            continue
+        succeeded += 1
+        entries = to_entries(result)
+        proposed_count += len(result.terms)
+        proposed.extend(entries)
+        for entry in entries:
+            if entry.term.casefold() not in seen:
+                seen.add(entry.term.casefold())
+                known.append(entry.term)
+        notes = notes or result.style_notes.strip()
+        logger.info(
+            "analysis of %s: batch %d/%d, %d block(s), ~%d tokens, %d term(s)",
+            project.slug,
+            number,
+            len(batches),
+            len(batch),
+            sum(block.tokens for block in batch),
+            len(result.terms),
+        )
+    if first_error is not None and not succeeded:
+        raise first_error
 
     # Re-read both files: the user may have edited them while the engine was working.
-    merged, added = merge_glossary(project.load_glossary(), to_entries(result))
+    merged, added = merge_glossary(project.load_glossary(), proposed)
     if added:
         project.save_glossary(merged)
-    notes = result.style_notes.strip()[:MAX_STYLE_NOTES_CHARS]
+    notes = notes[:MAX_STYLE_NOTES_CHARS]
     current = project.load_pipeline()
     if notes and notes != current.stages.analyze.style_notes:
         analyze = current.stages.analyze.model_copy(update={"style_notes": notes})
@@ -204,8 +298,9 @@ async def run_analysis(
     logger.info("analysis of %s: %d new glossary entries", project.slug, len(added))
     return AnalysisOutcome(
         added=added,
-        proposed=len(result.terms),
+        proposed=proposed_count,
         style_notes=notes or current.stages.analyze.style_notes,
         sampled_blocks=len(samples),
         sampled_tokens=tokens,
+        batches=len(batches),
     )

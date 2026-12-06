@@ -1052,6 +1052,8 @@ export interface components {
             sampled_blocks: number;
             /** Sampled Tokens */
             sampled_tokens: number;
+            /** Batches */
+            batches: number;
         };
         /**
          * AnalyzeStage
@@ -1073,6 +1075,8 @@ export interface components {
              * @default 24000
              */
             max_total_tokens: number;
+            /** Batch Tokens */
+            batch_tokens?: number | null;
             /**
              * Style Notes
              * @default
@@ -1304,6 +1308,8 @@ export interface components {
             supports_effort: boolean;
             /** Subscription Based */
             subscription_based: boolean;
+            /** Analysis Batch Tokens */
+            analysis_batch_tokens?: number | null;
         };
         /**
          * EngineConfig

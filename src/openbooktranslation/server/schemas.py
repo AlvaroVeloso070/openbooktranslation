@@ -458,6 +458,8 @@ class AnalyzeOut(BaseModel):
     """Saved as ``stages.analyze.style_notes`` when not empty."""
     sampled_blocks: int
     sampled_tokens: int
+    batches: int
+    """Engine requests the sample was split into (``stages.analyze.batch_tokens``)."""
 
 
 class QAOut(BaseModel):

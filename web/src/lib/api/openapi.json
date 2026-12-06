@@ -5296,6 +5296,10 @@
           "sampled_tokens": {
             "type": "integer",
             "title": "Sampled Tokens"
+          },
+          "batches": {
+            "type": "integer",
+            "title": "Batches"
           }
         },
         "type": "object",
@@ -5304,7 +5308,8 @@
           "proposed",
           "style_notes",
           "sampled_blocks",
-          "sampled_tokens"
+          "sampled_tokens",
+          "batches"
         ],
         "title": "AnalyzeOut"
       },
@@ -5328,6 +5333,19 @@
             "minimum": 100.0,
             "title": "Max Total Tokens",
             "default": 24000
+          },
+          "batch_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 150000.0,
+                "minimum": 500.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Tokens"
           },
           "style_notes": {
             "type": "string",
@@ -5974,6 +5992,17 @@
           "subscription_based": {
             "type": "boolean",
             "title": "Subscription Based"
+          },
+          "analysis_batch_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Batch Tokens"
           }
         },
         "type": "object",
