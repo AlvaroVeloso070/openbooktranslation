@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Interface in Portuguese and Spanish:** the web UI is now available in English, Portuguese (Brazil) and Spanish. Pick the language on the setup assistant's welcome step or in **Settings → Appearance → Interface language**; the change is immediate and kept in this browser. Until you choose, it follows your browser's language. Dates, numbers and language names follow it too. Messages from the server, the CLI and the logs stay in English.
+
 ### Changed
 
 - **Ollama:** the suggested model is now `gemma4:e4b` (about 6.6 GB), checked on a whole book; it was `gemma3:4b`.
