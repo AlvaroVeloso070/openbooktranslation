@@ -1,10 +1,13 @@
 /**
- * Per-book settings in an inspector sheet: everything the MVP's Configure screen had. Languages,
- * engine, preset, chunking, style prompt, output format, the quality stages (analysis with its
- * style notes and "Run analysis now", checks, LLM review and its scope), bilingual headings, the PDF
- * page size, the e-reader settings of EPUB exports, and the glossary. Saves `pipeline.yaml`
+ * Per-book settings in an inspector sheet: languages, engine, preset, chunking, style prompt, the
+ * quality stages (analysis with its style notes and "Run analysis now", checks, LLM review and its
+ * scope), bilingual headings and the glossary. The output format, the PDF page size and the
+ * e-reader options are chosen on the Export page. Saves `pipeline.yaml`
  * (`PUT /api/projects/{slug}/pipeline`) and the glossary (`PUT .../glossary`); the server's
  * validation errors appear next to their fields.
+ *
+ * The preset list is the presets with the app's `pipeline_defaults` applied, as the server does
+ * when a book is added, so a book added as "Careful" shows "Careful" here.
  */
 import { AlertCircle, Loader2, Sparkles } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
@@ -21,17 +24,27 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { EngineModelSelect } from '@/features/translate/EngineModelSelect'
 import { ApiError, api, reportError } from '@/lib/api/client'
-import type { PdfPageSize, PipelineConfig, PresetOut, ProjectOut } from '@/lib/api/types'
-import { applyPreset, cleanGlossary, clone, fieldId, glossaryPath, isFormField, mapFieldErrors, matchingPreset, sameData } from '@/lib/configForm'
-import { formatDateTime, formatLabel, PDF_PAGE_SIZE_LABEL } from '@/lib/format'
+import type { PipelineConfig, PresetOut, ProjectOut } from '@/lib/api/types'
+import {
+  applyPreset,
+  cleanGlossary,
+  clone,
+  fieldId,
+  glossaryPath,
+  isFormField,
+  mapFieldErrors,
+  matchingPreset,
+  presetsWithDefaults,
+  sameData,
+} from '@/lib/configForm'
+import { formatDateTime } from '@/lib/format'
 import { languageName } from '@/lib/languages'
 import { cn } from '@/lib/utils'
+import { PRESET_NAME } from '@/features/settings/labels'
+import { useAppSettings } from '@/stores/appSettings'
 import { useEngines } from '@/stores/engines'
 import { GlossaryEditor } from './GlossaryEditor'
 import { cellId, toRows, type GlossaryRow } from './glossaryRows'
-
-/** How the built-in presets are named (as in the import sheet). */
-const PRESET_NAME: Record<string, string> = { fast: 'Quick', quality: 'Careful' }
 
 interface Props {
   book: ProjectOut
@@ -69,12 +82,13 @@ interface Loaded {
 function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut; jobRunning: boolean; onSaved: Props['onSaved']; onClose: () => void }) {
   const [form, setForm] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [preset, setPreset] = useState('')
+  const [pickedPreset, setPreset] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [otherErrors, setOtherErrors] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
   const engines = useEngines((s) => s.engines)
+  const appSettings = useAppSettings((s) => s.settings)
 
   const load = async () => {
     const [pipeline, glossary, presets] = await Promise.all([
@@ -83,7 +97,6 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
       api.presets({ toast: false }).catch(() => [] as PresetOut[]),
     ])
     setForm({ config: clone(pipeline), saved: clone(pipeline), rows: toRows(glossary.entries), savedGlossary: cleanGlossary(glossary.entries), presets })
-    setPreset((p) => p || (matchingPreset(pipeline, presets, book.output_formats) ?? presets[0]?.name ?? ''))
     return pipeline
   }
 
@@ -92,6 +105,8 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
   useEffect(() => {
     // eslint-disable-next-line react/set-state-in-effect
     loadOnce.current().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : String(error)))
+    // The app's pipeline defaults, which new books get over their preset.
+    void useAppSettings.getState().load()
   }, [])
 
   if (loadError)
@@ -110,10 +125,17 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
 
   const { config, rows } = form
   const dirty = !sameData(config, form.saved) || !sameData(cleanGlossary(rows.map((r) => r.entry)), form.savedGlossary)
-  const activePreset = matchingPreset(config, form.presets, book.output_formats)
+  const presets = presetsWithDefaults(form.presets, appSettings?.pipeline_defaults)
+  const activePreset = matchingPreset(config, presets)
+  // Until one is picked: the preset the saved settings match (the one the book was added with),
+  // else the default one for new books.
+  const defaultPreset = appSettings?.default_preset
+  const preset =
+    pickedPreset ??
+    matchingPreset(form.saved, presets) ??
+    (defaultPreset && presets.some((p) => p.name === defaultPreset) ? defaultPreset : (presets[0]?.name ?? ''))
   const engine = engines.find((e) => e.id === config.engine.id)
   const supportsEffort = engine?.capabilities.supports_effort ?? true
-  const hasEpubOutput = book.output_formats.some((f) => f === 'epub' || f === 'bilingual-epub')
   const err = (path: string) => errors[path]
 
   /** Change the configuration with a draft function (on a copy). */
@@ -189,18 +211,17 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
   }
 
   const applySelectedPreset = () => {
-    const chosen = form.presets.find((p) => p.name === preset)
+    const chosen = presets.find((p) => p.name === preset)
     if (!chosen) return
-    setForm((f) => (f ? { ...f, config: applyPreset(f.config, chosen, book.output_formats) } : f))
+    setForm((f) => (f ? { ...f, config: applyPreset(f.config, chosen) } : f))
     toast(`Applied the “${PRESET_NAME[chosen.name] ?? chosen.name}” preset`, {
-      description: 'Your languages, style notes and glossary are kept. Save to keep it.',
+      description: 'Your languages, engine, style notes and glossary are kept. Save to keep it.',
     })
   }
 
   const translate = config.stages.translate
   const review = config.stages.review
   const analyzeStage = config.stages.analyze
-  const ereader = config.output.ereader
 
   return (
     <>
@@ -299,7 +320,7 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent position="popper">
-                    {form.presets.map((p) => (
+                    {presets.map((p) => (
                       <SelectItem key={p.name} value={p.name}>
                         {PRESET_NAME[p.name] ?? p.name}
                       </SelectItem>
@@ -312,7 +333,7 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
               </div>
               <p className="text-xs text-muted-foreground">
                 {activePreset ? `These settings match the “${PRESET_NAME[activePreset] ?? activePreset}” preset.` : 'Custom settings.'} Applying a preset keeps
-                your languages, style notes and glossary.
+                your languages, engine, style notes and glossary.
               </p>
             </div>
           )}
@@ -348,20 +369,6 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
               />
             </Field>
           </div>
-          <Field label="Output format" path="output.format" error={err('output.format')} inline>
-            <Select value={config.output.format} onValueChange={(v) => edit((d) => void (d.output.format = v as typeof d.output.format))}>
-              <SelectTrigger id={fieldId('output.format')} className="min-w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                {book.output_formats.map((f) => (
-                  <SelectItem key={f} value={f}>
-                    {formatLabel(f)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
           {book.output_formats.includes('bilingual-epub') && (
             <Field label="Bilingual EPUB headings" path="output.bilingual.headings" error={err('output.bilingual.headings')} inline>
               <Select
@@ -374,22 +381,6 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
                 <SelectContent position="popper">
                   <SelectItem value="both">Original / translation</SelectItem>
                   <SelectItem value="translation">Translation only</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-          )}
-          {book.output_formats.includes('pdf') && (
-            <Field label="PDF page size" path="output.pdf.page_size" error={err('output.pdf.page_size')} inline>
-              <Select value={config.output.pdf.page_size} onValueChange={(v) => edit((d) => void (d.output.pdf.page_size = v as PdfPageSize))}>
-                <SelectTrigger id={fieldId('output.pdf.page_size')} className="min-w-44">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  {(Object.keys(PDF_PAGE_SIZE_LABEL) as PdfPageSize[]).map((s) => (
-                    <SelectItem key={s} value={s}>
-                      {PDF_PAGE_SIZE_LABEL[s]}
-                    </SelectItem>
-                  ))}
                 </SelectContent>
               </Select>
             </Field>
@@ -479,46 +470,6 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
             </span>
           </div>
         </Section>
-
-        {hasEpubOutput && (
-          <Section title="E-readers">
-            <Toggle
-              path="output.ereader.enabled"
-              label="Optimize EPUB exports for Kindle and Kobo"
-              hint="A cover that fills the screen, complete navigation and metadata, and EPUB 2 books upgraded to EPUB 3."
-              checked={ereader.enabled}
-              onChange={(on) => edit((d) => void (d.output.ereader.enabled = on))}
-            />
-            <Toggle
-              path="output.ereader.page_numbers"
-              label="Add page numbers"
-              hint="E-readers show “Page x of y” instead of locations. Pages are counted from the translated text."
-              checked={ereader.page_numbers === 'synthetic'}
-              disabled={!ereader.enabled}
-              onChange={(on) => edit((d) => void (d.output.ereader.page_numbers = on ? 'synthetic' : 'off'))}
-            />
-            {ereader.enabled && ereader.page_numbers === 'synthetic' && (
-              <Field
-                label="Characters per page"
-                path="output.ereader.chars_per_page"
-                error={err('output.ereader.chars_per_page')}
-                hint="1850 matches the page size Kindle uses."
-                inline
-              >
-                <NumberInput
-                  id={fieldId('output.ereader.chars_per_page')}
-                  className="w-28"
-                  value={ereader.chars_per_page}
-                  min={500}
-                  max={10000}
-                  step={50}
-                  invalid={!!err('output.ereader.chars_per_page')}
-                  onChange={(v) => edit((d) => void (d.output.ereader.chars_per_page = v))}
-                />
-              </Field>
-            )}
-          </Section>
-        )}
 
         <Section title="Glossary" description="Names and terms the engine must translate the same way throughout the book.">
           <GlossaryEditor

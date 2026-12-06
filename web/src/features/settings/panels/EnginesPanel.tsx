@@ -2,8 +2,8 @@
  * Engines: one card per engine with its status (checked on demand), the actions that set it up,
  * its models and which one new books use (`default_engine`/`default_model`). The setup actions
  * (`EngineSetupActions`, E15-6) install the vendor's tool after showing its command, open the
- * vendor's sign-in in a terminal window, download an Ollama model, and show the commands to run by
- * hand; OpenBookTranslation never handles the credentials of subscription and CLI engines
+ * vendor's sign-in in a terminal window, download Ollama models (the suggested one, or any by
+ * name), and show the commands to run by hand; OpenBookTranslation never handles the credentials of subscription and CLI engines
  * (ADR 0002, ADR 0012). The Anthropic API card holds the API key field. "Set up an engine…"
  * opens the first-run assistant again.
  */

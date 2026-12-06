@@ -95,4 +95,4 @@ async def test_a_silent_ollama_times_out() -> None:
 
 
 def test_the_recommended_model_is_a_small_tagged_model() -> None:
-    assert RECOMMENDED_MODEL == "gemma3:4b"
+    assert RECOMMENDED_MODEL == "gemma4:e4b"

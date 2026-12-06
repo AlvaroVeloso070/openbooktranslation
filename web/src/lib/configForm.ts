@@ -1,5 +1,6 @@
 /** Pure logic of the Configure form: presets, dirty tracking and server field errors. */
-import type { FieldError, GlossaryEntry, OutputFormat, PipelineConfig, PresetOut } from '@/lib/api/types'
+import type { FieldError, GlossaryEntry, PipelineConfig, PresetOut } from '@/lib/api/types'
+import { mergeDeep, type Json } from '@/lib/pipelineDefaults'
 
 /** Field paths (as the server names them in `fields[].path`) that the form shows inputs for. */
 export const FORM_FIELDS = [
@@ -17,12 +18,7 @@ export const FORM_FIELDS = [
   'stages.review.enabled',
   'stages.review.llm_pass',
   'stages.review.llm_scope',
-  'output.format',
   'output.bilingual.headings',
-  'output.pdf.page_size',
-  'output.ereader.enabled',
-  'output.ereader.page_numbers',
-  'output.ereader.chars_per_page',
 ] as const
 
 export type FormField = (typeof FORM_FIELDS)[number]
@@ -74,11 +70,11 @@ export function sameData(a: unknown, b: unknown): boolean {
 }
 
 /**
- * `current` with a preset's settings applied. The languages stay the project's; an output
- * format the book cannot be written in falls back to the current one, output sections the
- * preset leaves out stay, and the analysis's style notes stay.
+ * `current` with a preset's settings applied. What belongs to the book stays: the languages,
+ * the engine and model (chosen per book, or the app's default engine at import), the whole
+ * `output` section (set when exporting) and the analysis's style notes.
  */
-export function applyPreset(current: PipelineConfig, preset: PresetOut, outputFormats: readonly OutputFormat[]): PipelineConfig {
+export function applyPreset(current: PipelineConfig, preset: PresetOut): PipelineConfig {
   const config = clone(preset.config) as Partial<PipelineConfig>
   const next: PipelineConfig = {
     ...clone(current),
@@ -87,22 +83,28 @@ export function applyPreset(current: PipelineConfig, preset: PresetOut, outputFo
     source_language: current.source_language,
     target_language: current.target_language,
   } as PipelineConfig
-  // Output sections the preset leaves out keep their current values.
-  next.output = { ...clone(current.output), ...config.output }
-  const format = next.output.format
-  if (!format || !outputFormats.includes(format)) {
-    next.output = { ...next.output, format: current.output.format }
-  }
+  next.engine = { ...clone(current.engine), ...config.engine, id: current.engine.id, model: current.engine.model }
+  next.output = clone(current.output)
   // The analysis's style notes describe this book, like the glossary: a preset keeps them.
   const notes = current.stages.analyze?.style_notes ?? ''
   next.stages = { ...next.stages, analyze: { ...next.stages.analyze, style_notes: notes } }
   return next
 }
 
-/** The preset whose settings equal the configuration's (ignoring languages), if any. */
-export function matchingPreset(config: PipelineConfig, presets: readonly PresetOut[], outputFormats: readonly OutputFormat[]): string | null {
+/**
+ * The presets as new books get them: each with the app's `pipeline_defaults` applied over it,
+ * as the server does at import. So "Careful" means the same in a book's settings as when the
+ * book was added.
+ */
+export function presetsWithDefaults(presets: readonly PresetOut[], defaults: Json | null | undefined): PresetOut[] {
+  if (!defaults || Object.keys(defaults).length === 0) return [...presets]
+  return presets.map((p) => ({ ...p, config: mergeDeep(p.config as Json, defaults) }))
+}
+
+/** The preset whose settings equal the configuration's (ignoring what belongs to the book), if any. */
+export function matchingPreset(config: PipelineConfig, presets: readonly PresetOut[]): string | null {
   for (const preset of presets) {
-    if (sameData(applyPreset(config, preset, outputFormats), config)) return preset.name
+    if (sameData(applyPreset(config, preset), config)) return preset.name
   }
   return null
 }

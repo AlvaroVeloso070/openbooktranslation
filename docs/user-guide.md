@@ -205,7 +205,7 @@ Each chunk is one headless `gemini` run in an empty temporary folder, with no to
 Translates with a model running on your own computer, through [Ollama](https://ollama.com). Nothing leaves your machine, and there is nothing to pay; the quality depends on the model you pick and the speed on your hardware.
 
 1. Install Ollama and start it (the app, or `ollama serve`): **Install…** on its card (or `obt engines install ollama`), or by hand `curl -fsSL https://ollama.com/install.sh | sh` on macOS and Linux (it asks for your password) and `irm https://ollama.com/install.ps1 | iex` in PowerShell on Windows; see [ollama.com/download](https://ollama.com/download).
-2. Download a model: **Download gemma3:4b** on the card (about 3.4 GB; the suggested first model), or `ollama pull <model>` by hand. Larger models translate better but need more memory.
+2. Download a model: **Download gemma4:e4b** on the card (about 6.6 GB; the suggested first model), or any other model by typing its name (for example `qwen3:8b`) under **Download a model** and clicking **Download** (the card links to the [Ollama library](https://ollama.com/library), where the available models are listed); the card shows the progress and can cancel it. `ollama pull <model>` by hand works too. Larger models translate better but need more memory.
 3. In **Settings → Engines**, open **Ollama (local models)** and choose one of the models you have installed (or type its name, `gemma3`, `qwen3:14b`…, when Ollama is not running). **Check now** checks that Ollama answers.
 
 OpenBookTranslation talks to `http://127.0.0.1:11434`; set `OLLAMA_HOST` (as for the `ollama` command) if your Ollama listens elsewhere. It asks for a 16k-token context window so that a chunk and its answer fit. Keep *Parallel requests* at 1 unless your Ollama is set up to serve several requests at once.
@@ -270,13 +270,15 @@ Click **Start translation**. The screen shows live progress for the book and for
 Click **Book settings** in the toolbar for everything else about this book:
 
 - **Languages:** the original language (`auto` reads it from the book) and the language to translate into.
-- **Translation:** apply a preset, the chunk size (how much text goes into one request), how many previous paragraphs are sent along for context, parallel requests, the output format, and free-form **style instructions** (for example "keep the archaic tone; translate idioms naturally").
+- **Translation:** apply a preset, the chunk size (how much text goes into one request), how many previous paragraphs are sent along for context, parallel requests, and free-form **style instructions** (for example "keep the archaic tone; translate idioms naturally").
 - **Quality:** see [Quality stages](#quality-stages) below. The **Bilingual EPUB headings** setting (EPUB books) chooses "Original / Translation" or the translation only for headings and the table of contents.
-- **E-readers:** whether EPUB exports are optimized for Kindle and Kobo, with page numbers (see [Reading on Kindle and Kobo](#reading-on-kindle-and-kobo)).
 - **Glossary:** terms and how to translate them (names, places, invented words). Entries are sent only with the parts of the book where the term occurs. Entries proposed by the analysis are marked **From the analysis**. Import and export the glossary as CSV.
 
-Click **Save**; **Discard** drops unsaved changes.
+The preset shown is the one the book was added with (**Quick** or **Careful**, with your defaults from Settings) as long as its settings still match it. Applying a preset keeps the book's languages, engine and model, style notes and glossary.
 
+The output format, the PDF page size and the e-reader options (Kindle, Kobo, page numbers) are chosen on the **Export** screen.
+
+Click **Save**; **Discard** drops unsaved changes.
 ### Quality stages
 
 The `quality` preset (**Careful**) turns these on; each one is a switch in the **Quality** section of the book settings (and, for new books, in **Settings → Quality checks**).
@@ -440,7 +442,7 @@ Run `obt doctor`, or click **Check now** in **Settings → Engines** (the engine
 | Codex CLI: `not_installed` / `auth_required` | `obt engines install codex-cli`; then `obt engines login codex-cli --open` (or `codex login`) and sign in yourself |
 | Gemini CLI: `auth_required` | Set `GEMINI_API_KEY` (a paid key) before starting `obt serve`, or sign in with a Code Assist Standard/Enterprise license by running `gemini`. Google AI Pro/Ultra sign-ins no longer work with the Gemini CLI |
 | Ollama: `not_installed` | Start Ollama (the app, or `ollama serve`); set `OLLAMA_HOST` if it listens somewhere else |
-| Ollama: no model installed, or a model is missing | `ollama pull <model>` (for example `gemma3:4b`), then set that name as the engine's model |
+| Ollama: no model installed, or a model is missing | `ollama pull <model>` (for example `gemma4:e4b`), or **Download a model** on its card in Settings → Engines, then set that name as the engine's model |
 | `obt engines install` failed | Read its output; the vendor's own instructions (the `Source:` link) always work by hand. npm installs that fail with `EACCES` need a Node.js installed for your user (nvm, Homebrew) rather than the system's |
 | `error` with a message | Usually a network problem or a vendor outage. Try again later |
 

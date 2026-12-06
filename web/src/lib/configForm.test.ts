@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PresetOut } from '@/lib/api/types'
 import { config } from '@/lib/testing/fixtures'
-import { applyPreset, fieldId, glossaryPath, isFormField, mapFieldErrors, matchingPreset } from './configForm'
+import { applyPreset, fieldId, glossaryPath, isFormField, mapFieldErrors, matchingPreset, presetsWithDefaults } from './configForm'
 
 const fast: PresetOut = {
   name: 'fast',
@@ -47,7 +47,7 @@ describe('server validation errors', () => {
 describe('presets', () => {
   it('apply the preset but keep the languages', () => {
     const current = config({ source_language: 'en', target_language: 'de' })
-    const next = applyPreset(current, fast, ['epub'])
+    const next = applyPreset(current, fast)
     expect(next.engine.effort).toBe('low')
     expect(next.stages.translate.chunk_tokens).toBe(2000)
     expect(next.stages.translate.style_prompt).toBe('')
@@ -57,31 +57,50 @@ describe('presets', () => {
     expect(current.engine.effort).toBe('medium')
   })
 
-  it('keep an output format the book can be written in', () => {
+  it("keep the book's output settings (they are set when exporting)", () => {
     const md = config({ output: { ...config().output, format: 'md' } })
-    const next = applyPreset(md, fast, ['md'])
-    expect(next.output.format).toBe('md')
+    md.output.ereader.chars_per_page = 2400
+    const next = applyPreset(md, fast)
+    expect(next.output).toEqual(md.output)
   })
 
-  it('keep the output sections the preset leaves out', () => {
+  it("keep the book's engine and model, but take the preset's effort", () => {
     const current = config()
-    current.output.ereader.chars_per_page = 2400
-    const next = applyPreset(current, fast, ['epub'])
-    expect(next.output.ereader.chars_per_page).toBe(2400)
-    expect(next.output.bilingual).toEqual(current.output.bilingual)
+    current.engine = { ...current.engine, id: 'ollama', model: 'gemma4:e4b', effort: 'high' }
+    const next = applyPreset(current, fast)
+    expect(next.engine).toMatchObject({ id: 'ollama', model: 'gemma4:e4b', effort: 'low', concurrency: 1 })
   })
 
   it("keep the analysis's style notes", () => {
     const current = config()
     current.stages.analyze.style_notes = 'A wry narrator.'
-    const next = applyPreset(current, fast, ['epub'])
+    const next = applyPreset(current, fast)
     expect(next.stages.analyze.style_notes).toBe('A wry narrator.')
     expect(next.stages.analyze.enabled).toBe(false)
-    expect(matchingPreset(next, [fast], ['epub'])).toBe('fast')
+    expect(matchingPreset(next, [fast])).toBe('fast')
   })
 
   it('recognise the preset a configuration matches', () => {
-    expect(matchingPreset(config(), [fast], ['epub'])).toBeNull()
-    expect(matchingPreset(applyPreset(config(), fast, ['epub']), [fast], ['epub'])).toBe('fast')
+    expect(matchingPreset(config(), [fast])).toBeNull()
+    expect(matchingPreset(applyPreset(config(), fast), [fast])).toBe('fast')
+  })
+
+  it('recognise a preset whatever engine, model and output the book has', () => {
+    const careful: PresetOut = { name: 'quality', config: { ...fast.config, engine: { ...(fast.config.engine as object), effort: 'high' } } }
+    const book = applyPreset(config(), careful)
+    book.engine = { ...book.engine, id: 'ollama', model: 'gemma4:e4b' }
+    book.output = { ...book.output, format: 'docx', ereader: { ...book.output.ereader, enabled: true } }
+    expect(matchingPreset(book, [fast, careful])).toBe('quality')
+  })
+
+  it("apply the app's pipeline defaults over the presets, as new books get them", () => {
+    const defaults = { engine: { concurrency: 4 }, stages: { translate: { chunk_tokens: 1500 } } }
+    const [withDefaults] = presetsWithDefaults([fast], defaults)
+    expect(withDefaults.config).toMatchObject({ engine: { effort: 'low', concurrency: 4 }, stages: { translate: { chunk_tokens: 1500, max_retries: 2 } } })
+    expect(fast.config).toMatchObject({ engine: { concurrency: 1 } })
+    expect(presetsWithDefaults([fast], null)).toEqual([fast])
+    const book = applyPreset(config(), withDefaults)
+    expect(matchingPreset(book, [fast])).toBeNull()
+    expect(matchingPreset(book, [withDefaults])).toBe('fast')
   })
 })

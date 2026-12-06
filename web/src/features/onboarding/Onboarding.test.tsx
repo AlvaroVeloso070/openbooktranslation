@@ -181,7 +181,7 @@ describe('the steps', () => {
     healths = { 'claude-subscription': ['not_installed'], 'anthropic-api': ['auth_required'], ollama: [healthOut('ollama', 'error', 'No model.')] }
     setup(
       { updates: { auto: false, last_check: null } },
-      { 'GET /api/engines/ollama/models/recommended': { name: 'gemma3:4b', size: '3.4 GB', description: 'Small.', installed: true } },
+      { 'GET /api/engines/ollama/models/recommended': { name: 'gemma4:e4b', size: '6.6 GB', description: 'Small.', installed: true } },
     )
     const { user } = renderApp('/')
     const dialog = await assistant()
@@ -197,12 +197,12 @@ describe('the steps', () => {
     await waitFor(() => expect(within(dialog).getByTestId('choice-ollama')).toHaveTextContent('Needs a model'))
     await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
     expect(await within(dialog).findByRole('heading', { name: 'Download a model' })).toBeInTheDocument()
-    expect(await within(dialog).findByText(/gemma3:4b is downloaded/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/gemma4:e4b is downloaded/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Skip this step' }))
     // The downloaded model becomes the default one with Ollama.
     expect(await within(dialog).findByText(/Ollama is not ready yet/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Finish' }))
-    await waitFor(async () => expect(await puts()).toEqual([{ onboarding_completed: true, default_engine: 'ollama', default_model: 'gemma3:4b' }]))
+    await waitFor(async () => expect(await puts()).toEqual([{ onboarding_completed: true, default_engine: 'ollama', default_model: 'gemma4:e4b' }]))
   })
 
   it('can skip everything, and Add a book opens the file picker', async () => {

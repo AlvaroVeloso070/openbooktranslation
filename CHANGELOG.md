@@ -6,8 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Ollama:** the suggested model is now `gemma4:e4b` (about 6.6 GB), checked on a whole book; it was `gemma3:4b`.
+- **Ollama:** Settings → Engines can download any model by name (**Download a model**, e.g. `qwen3:8b`), with progress and **Cancel download**, not only the suggested one.
+- **Book settings:** the output format, the PDF page size and the e-reader options are no longer shown there; they are chosen on the Export screen.
+
 ### Fixed
 
+- **Book settings:** a book added as **Careful** showed **Quick** as its preset. The preset is now recognised whatever engine, model and output options the book got, with the app's defaults from Settings applied as when the book was added; applying a preset keeps the book's engine and model instead of switching to Claude.
 - **Ollama:** the book analysis no longer fails with "the prompt is longer than the context length": the context window (`num_ctx`) now grows with the request, up to the model's own limit, and a request that cannot fit says which setting to lower.
 - **Analysis:** an answer with a missing `style_notes` field, or with a few malformed terms, no longer throws away the whole analysis; the valid terms are kept.
 - **Translation with small models:** when some blocks of a chunk lose their formatting marks (placeholders), the valid blocks are saved and only the broken ones are retried, with the reason they were rejected; nested marks around the same text (`<span><em>word</em></span>`) are sent as one; and marks a model invents are removed instead of failing the chunk.

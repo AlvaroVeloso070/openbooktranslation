@@ -292,7 +292,7 @@ describe('Sign in', () => {
 })
 
 describe('Ollama model', () => {
-  const recommended = { name: 'gemma3:4b', size: '3.4 GB', description: 'A small model for many languages.', installed: false }
+  const recommended = { name: 'gemma4:e4b', size: '6.6 GB', description: 'A small model for many languages.', installed: false }
 
   it('downloads the recommended model with progress', async () => {
     healths = { ollama: [healthOut('ollama', 'error', 'Ollama is running, but no model is installed.'), 'ok'] }
@@ -300,22 +300,22 @@ describe('Ollama model', () => {
     setup({
       'GET /api/engines/ollama/models/recommended': () => ({ ...recommended, installed: have }),
       'POST /api/engines/ollama/models/pull': () =>
-        jsonResponse(202, { id: 'p1', name: 'gemma3:4b', status: 'running', message: null, started_at: '2026-12-05T10:00:00Z', finished_at: null }),
+        jsonResponse(202, { id: 'p1', name: 'gemma4:e4b', status: 'running', message: null, started_at: '2026-12-05T10:00:00Z', finished_at: null }),
     })
     const { card, user } = await openCard('ollama')
     expect(within(card).getByText('Ollama is running, but no model is installed.')).toBeInTheDocument()
-    await user.click(await within(card).findByRole('button', { name: 'Download gemma3:4b' }))
-    expect(await server.calls('POST /api/engines/ollama/models/pull')[0].json()).toEqual({ name: 'gemma3:4b' })
-    const bar = await within(card).findByRole('progressbar', { name: 'Downloading gemma3:4b' })
+    await user.click(await within(card).findByRole('button', { name: 'Download gemma4:e4b' }))
+    expect(await server.calls('POST /api/engines/ollama/models/pull')[0].json()).toEqual({ name: 'gemma4:e4b' })
+    const bar = await within(card).findByRole('progressbar', { name: 'Downloading gemma4:e4b' })
     expect(MockEventSource.last.url).toBe('/api/engines/ollama/models/pull/events')
     emit('progress', { seq: 1, status: 'pulling sha256:abc', digest: 'sha256:abc', total: 1000, completed: 250 })
     expect(bar).toHaveAttribute('aria-valuenow', '25')
     expect(within(card).getByText(/pulling sha256:abc · 25%/)).toBeInTheDocument()
 
     have = true
-    emit('finished', { seq: 2, status: 'succeeded', message: 'Downloaded gemma3:4b.' })
+    emit('finished', { seq: 2, status: 'succeeded', message: 'Downloaded gemma4:e4b.' })
     await waitFor(() => expect(within(card).getByTestId('engine-health')).toHaveTextContent('Ready'))
-    expect(await within(card).findByText(/gemma3:4b is downloaded/)).toBeInTheDocument()
+    expect(await within(card).findByText(/gemma4:e4b is downloaded/)).toBeInTheDocument()
     expect(server.calls('GET /api/engines/ollama/models').length).toBeGreaterThan(1)
   })
 
@@ -325,10 +325,10 @@ describe('Ollama model', () => {
     setup({
       'GET /api/engines/ollama/models/recommended': () => answers[0],
       'POST /api/engines/ollama/models/pull': () =>
-        jsonResponse(202, { id: 'p1', name: 'gemma3:4b', status: 'running', message: null, started_at: '2026-12-05T10:00:00Z', finished_at: null }),
+        jsonResponse(202, { id: 'p1', name: 'gemma4:e4b', status: 'running', message: null, started_at: '2026-12-05T10:00:00Z', finished_at: null }),
       'DELETE /api/engines/ollama/models/pull': {
         id: 'p1',
-        name: 'gemma3:4b',
+        name: 'gemma4:e4b',
         status: 'running',
         message: null,
         started_at: '2026-12-05T10:00:00Z',
@@ -339,11 +339,60 @@ describe('Ollama model', () => {
     expect(await within(card).findByText(/Ollama is not running, so it cannot download a model/)).toBeInTheDocument()
     answers[0] = recommended
     await user.click(within(card).getAllByRole('button', { name: 'Check again' })[0])
-    await user.click(await within(card).findByRole('button', { name: 'Download gemma3:4b' }))
+    await user.click(await within(card).findByRole('button', { name: 'Download gemma4:e4b' }))
     await user.click(await within(card).findByRole('button', { name: 'Cancel download' }))
     expect(server.calls('DELETE /api/engines/ollama/models/pull')).toHaveLength(1)
     emit('finished', { seq: 1, status: 'cancelled', message: 'The download was cancelled.' })
     expect(await within(card).findByText('The download was cancelled.')).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: 'Download gemma3:4b' })).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Download gemma4:e4b' })).toBeInTheDocument()
+  })
+
+  it('downloads any model by name once Ollama is ready', async () => {
+    healths = { ollama: ['ok'] }
+    setup({
+      'GET /api/engines/ollama/models/recommended': { ...recommended, installed: true },
+      'POST /api/engines/ollama/models/pull': () =>
+        jsonResponse(202, { id: 'p2', name: 'qwen3:8b', status: 'running', message: null, started_at: '2026-12-05T10:00:00Z', finished_at: null }),
+    })
+    const { card, user } = await openCard('ollama')
+    expect(await within(card).findByText(/The recommended model,/)).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: 'Download gemma4:e4b' })).not.toBeInTheDocument()
+    const library = within(card).getByRole('link', { name: /See the available models on ollama\.com/ })
+    expect(library).toHaveAttribute('href', 'https://ollama.com/library')
+    expect(library).toHaveAttribute('target', '_blank')
+    const field = within(card).getByLabelText('Download a model')
+    const download = within(card).getByRole('button', { name: 'Download' })
+    expect(download).toBeDisabled()
+    await user.type(field, 'bad name!')
+    expect(download).toBeDisabled()
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(within(card).getByText(/Not a model name/)).toBeInTheDocument()
+    // The link stays while the name is being fixed.
+    expect(within(card).getByRole('link', { name: /See the available models on ollama\.com/ })).toBeInTheDocument()
+    await user.clear(field)
+    await user.type(field, ' qwen3:8b {Enter}')
+    expect(await server.calls('POST /api/engines/ollama/models/pull')[0].json()).toEqual({ name: 'qwen3:8b' })
+    const bar = await within(card).findByRole('progressbar', { name: 'Downloading qwen3:8b' })
+    emit('progress', { seq: 1, status: 'pulling sha256:def', digest: 'sha256:def', total: 200, completed: 100 })
+    expect(bar).toHaveAttribute('aria-valuenow', '50')
+    const before = server.calls('GET /api/engines/ollama/models').length
+    emit('finished', { seq: 2, status: 'succeeded', message: 'Downloaded qwen3:8b.' })
+    expect(await within(card).findByText(/qwen3:8b is downloaded/)).toBeInTheDocument()
+    await waitFor(() => expect(server.calls('GET /api/engines/ollama/models').length).toBeGreaterThan(before))
+    // Another download can start right away.
+    expect(within(card).getByLabelText('Download a model')).toHaveValue('')
+  })
+
+  it('shows why a download could not start', async () => {
+    healths = { ollama: ['ok'] }
+    setup({
+      'GET /api/engines/ollama/models/recommended': { ...recommended, installed: true },
+      'POST /api/engines/ollama/models/pull': () => jsonResponse(409, { error: { code: 'pull_running', message: 'gemma4:e4b is already downloading' } }),
+    })
+    const { card, user } = await openCard('ollama')
+    await user.type(await within(card).findByLabelText('Download a model'), 'llama3.2:3b')
+    await user.click(within(card).getByRole('button', { name: 'Download' }))
+    expect(await within(card).findByText('gemma4:e4b is already downloading')).toBeInTheDocument()
+    expect(within(card).getByLabelText('Download a model')).toBeInTheDocument()
   })
 })

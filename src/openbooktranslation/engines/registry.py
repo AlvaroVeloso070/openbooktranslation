@@ -154,8 +154,8 @@ _ENGINES: dict[str, EngineInfo] = {
             display_name="Ollama (local models)",
             subscription_based=False,
             setup_hint=(
-                "Install and start Ollama, pull a model (e.g. `ollama pull gemma3`) and set the "
-                "engine's model to its name. Runs on your computer; set OLLAMA_HOST if Ollama "
+                "Install and start Ollama, pull a model (e.g. `ollama pull gemma4:e4b`) and set "
+                "the engine's model to its name. Runs on your computer; set OLLAMA_HOST if Ollama "
                 "does not listen on http://127.0.0.1:11434."
             ),
             capabilities=EngineCapabilities(

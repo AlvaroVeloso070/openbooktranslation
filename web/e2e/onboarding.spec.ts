@@ -135,10 +135,10 @@ test('reopened from the command palette: a ready engine is preselected, and Olla
   await dialog.getByRole('button', { name: 'Continue' }).click()
 
   await expect(dialog.getByRole('heading', { name: 'Download a model' })).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Download gemma3:4b' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Download gemma4:e4b' })).toBeVisible()
   await check('model (offer)')
-  await dialog.getByRole('button', { name: 'Download gemma3:4b' }).click()
-  await expect(dialog.getByText(/gemma3:4b is downloaded/)).toBeVisible()
+  await dialog.getByRole('button', { name: 'Download gemma4:e4b' }).click()
+  await expect(dialog.getByText(/gemma4:e4b is downloaded/)).toBeVisible()
   await check('model (downloaded)')
   await dialog.getByRole('button', { name: 'Continue' }).click()
 
@@ -146,7 +146,7 @@ test('reopened from the command palette: a ready engine is preselected, and Olla
   await expect(dialog.getByRole('heading', { name: 'You’re all set' })).toBeVisible()
   await dialog.getByRole('button', { name: 'Finish' }).click()
   await expect(dialog).toBeHidden()
-  expect(await settings(page)).toMatchObject({ default_engine: 'ollama', default_model: 'gemma3:4b' })
+  expect(await settings(page)).toMatchObject({ default_engine: 'ollama', default_model: 'gemma4:e4b' })
 
   expect(found, 'serious or critical accessibility violations').toEqual([])
 })

@@ -5,6 +5,7 @@ import type { GlossaryEntry, PipelineConfig } from '@/lib/api/types'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { config, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { MockEventSource } from '@/lib/testing/mockEventSource'
+import { settingsOut } from '@/lib/testing/settings'
 
 const BASE = '/api/projects/three-fables'
 
@@ -64,12 +65,8 @@ describe('Book settings', () => {
     expect(within(sheet).getByLabelText('Style instructions')).toHaveValue('archaic')
     expect(within(sheet).getByRole('switch', { name: 'Analyze the book first' })).not.toBeChecked()
     expect(within(sheet).getByRole('switch', { name: 'Let the engine correct its translation' })).toBeDisabled()
-    expect(within(sheet).getByRole('switch', { name: 'Add page numbers' })).toBeChecked()
-    expect(within(sheet).getByLabelText('Characters per page')).toHaveValue(1850)
     // Bilingual headings only for books that can be written as bilingual EPUB.
     expect(within(sheet).getByLabelText('Bilingual EPUB headings')).toBeInTheDocument()
-    // The PDF page size only for books that can be written as PDF.
-    expect(within(sheet).queryByLabelText('PDF page size')).not.toBeInTheDocument()
     expect(within(sheet).getByText(/Custom settings\./)).toBeInTheDocument()
 
     const glossary = within(sheet).getByRole('table', { name: 'Glossary' })
@@ -189,35 +186,67 @@ describe('Book settings', () => {
     expect(within(sheet).getByText(/Save your changes first\./)).toBeInTheDocument()
   })
 
-  it('sets the PDF page size for books that can be written as PDF', async () => {
+  it('leaves the output format, the PDF page size and the e-reader options to the Export page', async () => {
+    const saved = config()
+    saved.output = { ...saved.output, format: 'pdf', pdf: { page_size: '6x9in', toc: false } }
     const server = api({
       [`GET ${BASE}`]: project({ output_formats: ['epub', 'bilingual-epub', 'pdf'] }),
+      [`GET ${BASE}/pipeline`]: saved,
       [`PUT ${BASE}/pipeline`]: async (r: Request) => (await r.json()) as unknown,
       [`PUT ${BASE}/glossary`]: async (r: Request) => (await r.json()) as unknown,
     })
-    const { sheet, user } = await openSheet()
-    await user.click(within(sheet).getByRole('combobox', { name: 'Output format' }))
-    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['EPUB', 'Bilingual EPUB', 'PDF'])
-    await user.click(screen.getByRole('option', { name: 'PDF' }))
-    const size = within(sheet).getByRole('combobox', { name: 'PDF page size' })
-    expect(size).toHaveTextContent('A5')
-    await user.click(size)
-    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['A5', 'A4', 'US Letter', '6 × 9 in'])
-    await user.click(screen.getByRole('option', { name: '6 × 9 in' }))
+    const { sheet } = await openSheet()
+    expect(within(sheet).queryByRole('combobox', { name: 'Output format' })).not.toBeInTheDocument()
+    expect(within(sheet).queryByLabelText('PDF page size')).not.toBeInTheDocument()
+    expect(within(sheet).queryByRole('heading', { name: 'E-readers' })).not.toBeInTheDocument()
+    expect(within(sheet).queryByRole('switch', { name: 'Optimize EPUB exports for Kindle and Kobo' })).not.toBeInTheDocument()
+    expect(within(sheet).queryByRole('switch', { name: 'Add page numbers' })).not.toBeInTheDocument()
+    // Saving keeps them as they are.
+    fireEvent.change(within(sheet).getByLabelText('Style instructions'), { target: { value: 'plain' } })
     fireEvent.click(saveButton())
     await waitFor(() => expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(1))
     const pipeline = (await server.calls(`PUT ${BASE}/pipeline`)[0].json()) as PipelineConfig
-    expect(pipeline.output.format).toBe('pdf')
-    expect(pipeline.output.pdf).toEqual({ page_size: '6x9in', toc: true })
+    expect(pipeline.output).toEqual(saved.output)
   })
 
-  it('turns the e-reader settings off for books that are not EPUB', async () => {
+  it('shows no bilingual headings for books that cannot be written as bilingual EPUB', async () => {
     api({
       [`GET ${BASE}`]: project({ source_format: 'txt', output_formats: ['txt'] }),
       [`GET ${BASE}/pipeline`]: config({ output: { ...config().output, format: 'txt' } }),
     })
     const { sheet } = await openSheet()
-    expect(within(sheet).queryByRole('switch', { name: 'Optimize EPUB exports for Kindle and Kobo' })).not.toBeInTheDocument()
     expect(within(sheet).queryByLabelText('Bilingual EPUB headings')).not.toBeInTheDocument()
+  })
+
+  it('shows the preset the book was added with, whatever engine and defaults it got', async () => {
+    // As the server writes a book added as "Careful" with Ollama as the default engine, the
+    // app's pipeline defaults and the e-reader pass on.
+    const added = config({
+      ...quality,
+      engine: { ...quality.engine, id: 'ollama', model: 'gemma4:e4b', concurrency: 2 },
+      output: { ...quality.output, format: 'epub', ereader: { ...quality.output.ereader, enabled: true } },
+    })
+    api({
+      [`GET ${BASE}/pipeline`]: added,
+      'GET /api/settings': settingsOut({ default_engine: 'ollama', default_model: 'gemma4:e4b', pipeline_defaults: { engine: { concurrency: 2 } } }),
+    })
+    const { sheet, user } = await openSheet()
+    await waitFor(() => expect(within(sheet).getByRole('combobox', { name: 'Preset' })).toHaveTextContent('Careful'))
+    expect(within(sheet).getByText(/These settings match the “Careful” preset\./)).toBeInTheDocument()
+
+    // Applying another preset keeps the engine and the model.
+    await user.click(within(sheet).getByRole('combobox', { name: 'Preset' }))
+    await user.click(await screen.findByRole('option', { name: 'Quick' }))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Apply preset' }))
+    expect(within(sheet).getByRole('switch', { name: 'Analyze the book first' })).not.toBeChecked()
+    expect(within(sheet).getByText(/These settings match the “Quick” preset\./)).toBeInTheDocument()
+    expect(within(sheet).getByText('2')).toBeInTheDocument() // parallel requests from the app's defaults
+  })
+
+  it('starts from the default preset for new books when the settings match none', async () => {
+    api({ 'GET /api/settings': settingsOut({ default_preset: 'quality' }) })
+    const { sheet } = await openSheet()
+    expect(within(sheet).getByText(/Custom settings\./)).toBeInTheDocument()
+    await waitFor(() => expect(within(sheet).getByRole('combobox', { name: 'Preset' })).toHaveTextContent('Careful'))
   })
 })

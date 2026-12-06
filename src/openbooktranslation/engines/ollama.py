@@ -65,7 +65,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
 DEFAULT_PORT = 11434
-EXAMPLE_MODEL = "gemma3"
+EXAMPLE_MODEL = "gemma4:e4b"
 INSTALL_HINT = (
     "Install Ollama (https://ollama.com), start it (the app, or `ollama serve`) and pull a "
     f"model, e.g. `ollama pull {EXAMPLE_MODEL}`. Set OLLAMA_HOST if it does not listen on "
@@ -101,13 +101,14 @@ PULL_READ_TIMEOUT_SECONDS = 600.0
 """Longest silence accepted while a model downloads (Ollama sends progress continuously)."""
 _SHOWN_MODELS = 5
 
-RECOMMENDED_MODEL = "gemma3:4b"
-"""The model the app offers to download first: Google's Gemma 3 4B (about 3.4 GB, a 128K
-context, trained on over 140 languages), small enough for most laptops. Chosen from
-https://ollama.com/library/gemma3 on 2026-12-05."""
-RECOMMENDED_MODEL_SIZE = "3.4 GB"
+RECOMMENDED_MODEL = "gemma4:e4b"
+"""The model the app offers to download first: Google's Gemma 4 E4B (about 6.6 GB for the
+Q4_K_M build Ollama serves, a 128K context, many languages), small enough for most laptops and
+checked live on a whole book (analysis and translation). Chosen from
+https://ollama.com/library/gemma4 on 2026-12-05."""
+RECOMMENDED_MODEL_SIZE = "6.6 GB"
 RECOMMENDED_MODEL_DESCRIPTION = (
-    "Gemma 3 4B by Google: a small multilingual model that runs on most computers."
+    "Gemma 4 E4B by Google: a small multilingual model that runs on most computers."
 )
 
 

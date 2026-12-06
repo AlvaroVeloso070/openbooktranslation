@@ -8,7 +8,8 @@
  * - {@link SignInFlow}: "Open sign-in window" (the vendor's sign-in in a terminal window), then
  *   "Waiting for you to sign in…" while the engine is checked every 5 seconds, with Check again
  *   and Cancel. Without a terminal, the command to run is shown instead.
- * - {@link ModelDownload}: the recommended Ollama model and its download, with progress.
+ * - {@link ModelDownload}: the recommended Ollama model and its download, with progress; in the
+ *   Engines panel also any other model, by name.
  * - {@link EngineSetupActions}: what an Engines card offers for the engine's state: Install…,
  *   sign in, the model download, Check again, Show command (the textual fallback: the vendor's
  *   documented command and the setup hint) and "Use a different location…".
@@ -16,10 +17,11 @@
  * Nothing here handles a credential: the vendor's own tool signs the user in.
  */
 import { Check, ClipboardCopy, Download, ExternalLink, Loader2, LogIn, RotateCcw, Square } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import type { EngineHealthOut, EngineOut } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { shortEngineName, useEngines } from '@/stores/engines'
@@ -353,10 +355,101 @@ export function SignInFlow({ engine, onReady }: { engine: EngineOut; onReady?: (
 const percent = (done: number | null | undefined, total: number | null | undefined) =>
   total && done !== null && done !== undefined ? Math.min(100, Math.round((done / total) * 100)) : null
 
-/** Download the recommended Ollama model (E15-5). `onModel` gets its name once Ollama has it. */
-export function ModelDownload({ onModel }: { onModel?: (name: string) => void }) {
+/** What Ollama accepts as a model name (the server checks the same, `server/model_pull.py`). */
+export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._\-/:]{0,199}$/
+
+const OLLAMA_LIBRARY = 'https://ollama.com/library'
+
+/** A running download: the bar, Ollama's status and the percentage, and Cancel. */
+function PullProgressView({ pull, name }: { pull: ReturnType<typeof useModelPull>; name: string }) {
+  const { phase, progress } = pull
+  const value = percent(progress?.completed, progress?.total)
+  return (
+    <div className="space-y-2">
+      <Waiting>Downloading {name}…</Waiting>
+      <div
+        role="progressbar"
+        aria-label={`Downloading ${name}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={value ?? undefined}
+        className="h-1.5 overflow-hidden rounded-full bg-foreground/[0.08]"
+      >
+        <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${value ?? 0}%` }} />
+      </div>
+      <p className="text-[0.8rem] text-muted-foreground tabular">
+        {progress?.status ?? 'Starting'}
+        {value !== null && ` · ${value}%`}
+      </p>
+      <div className="flex justify-end">
+        <Button size="sm" variant="outline" onClick={() => void pull.cancel()} disabled={phase === 'cancelling'}>
+          {phase === 'cancelling' ? <Loader2 className="animate-spin" /> : <Square />} Cancel download
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** Any model by name: "Download a model" with a field, and a link to the Ollama library to pick one. */
+function PullForm({ onStart }: { onStart: (name: string) => void }) {
+  const id = useId()
+  const [typed, setTyped] = useState('')
+  const name = typed.trim()
+  const valid = MODEL_NAME.test(name)
+  return (
+    <form
+      className="space-y-1.5"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (valid) onStart(name)
+      }}
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <label htmlFor={id} className="text-[0.88rem]">
+          Download a model
+        </label>
+        {/* Always shown: where to find the names (and sizes) of the models Ollama offers. */}
+        <span className="text-[0.8rem]">
+          <SourceLink href={OLLAMA_LIBRARY}>See the available models on ollama.com</SourceLink>
+        </span>
+      </div>
+      <div className="flex gap-2">
+        <Input
+          id={id}
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          placeholder="qwen3:8b"
+          spellCheck={false}
+          autoComplete="off"
+          aria-invalid={(name !== '' && !valid) || undefined}
+          className="h-8 flex-1 font-mono text-[0.82rem]"
+        />
+        <Button type="submit" size="sm" variant="outline" disabled={!valid}>
+          <Download /> Download
+        </Button>
+      </div>
+      <p className="text-[0.8rem] text-muted-foreground">
+        {name !== '' && !valid ? (
+          'Not a model name: use letters, digits and . _ - / : only.'
+        ) : (
+          <>
+            Type the name of a model from the library, with its tag (for example <Cmd>qwen3:8b</Cmd>). Larger models translate better but need more memory.
+          </>
+        )}
+      </p>
+    </form>
+  )
+}
+
+/**
+ * Download an Ollama model (E15-5). Without `custom` (the first-run assistant), only the
+ * recommended model is offered and `onModel` gets its name once Ollama has it. With `custom`
+ * (Settings → Engines), any model can be downloaded by name as well, one after another.
+ */
+export function ModelDownload({ onModel, custom = false }: { onModel?: (name: string) => void; custom?: boolean }) {
   const pull = useModelPull()
-  const { recommended, phase, progress } = pull
+  const { recommended, phase } = pull
   const checking = useEngines((s) => !!s.health.ollama?.checking)
   const installed = recommended?.installed === true
   const onModelRef = useRef(onModel)
@@ -368,14 +461,21 @@ export function ModelDownload({ onModel }: { onModel?: (name: string) => void })
     if (ready) onModelRef.current?.(ready)
   }, [ready])
 
+  if (phase === 'running' || phase === 'starting' || phase === 'cancelling') {
+    return <PullProgressView pull={pull} name={pull.name ?? recommended?.name ?? 'the model'} />
+  }
+
   if (pull.recommendedError)
     return (
-      <Alert>
-        <p>The recommended model could not be loaded. {pull.recommendedError}</p>
-        <Button size="sm" variant="outline" className="mt-2" onClick={() => void pull.loadRecommended()}>
-          Try again
-        </Button>
-      </Alert>
+      <div className="space-y-3">
+        <Alert>
+          <p>The recommended model could not be loaded. {pull.recommendedError}</p>
+          <Button size="sm" variant="outline" className="mt-2" onClick={() => void pull.loadRecommended()}>
+            Try again
+          </Button>
+        </Alert>
+        {custom && <PullForm onStart={(name) => void pull.start(name)} />}
+      </div>
     )
   if (!recommended)
     return (
@@ -383,37 +483,6 @@ export function ModelDownload({ onModel }: { onModel?: (name: string) => void })
         <Loader2 className="size-4 animate-spin" aria-label="Loading the recommended model" />
       </div>
     )
-
-  const name = pull.name ?? recommended.name
-  if (phase === 'running' || phase === 'starting' || phase === 'cancelling') {
-    const value = percent(progress?.completed, progress?.total)
-    return (
-      <div className="space-y-2">
-        <Waiting>Downloading {name}…</Waiting>
-        <div
-          role="progressbar"
-          aria-label={`Downloading ${name}`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={value ?? undefined}
-          className="h-1.5 overflow-hidden rounded-full bg-foreground/[0.08]"
-        >
-          <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${value ?? 0}%` }} />
-        </div>
-        <p className="text-[0.8rem] text-muted-foreground tabular">
-          {progress?.status ?? 'Starting'}
-          {value !== null && ` · ${value}%`}
-        </p>
-        <div className="flex justify-end">
-          <Button size="sm" variant="outline" onClick={() => void pull.cancel()} disabled={phase === 'cancelling'}>
-            {phase === 'cancelling' ? <Loader2 className="animate-spin" /> : <Square />} Cancel download
-          </Button>
-        </div>
-      </div>
-    )
-  }
-
-  if (installed || phase === 'succeeded') return <Done>{name} is downloaded. Ollama is ready to translate with it.</Done>
 
   if (recommended.installed === null)
     return (
@@ -435,17 +504,53 @@ export function ModelDownload({ onModel }: { onModel?: (name: string) => void })
       </div>
     )
 
+  const name = pull.name ?? recommended.name
+  const stopped = (phase === 'failed' || phase === 'cancelled') && (
+    <Alert tone={phase === 'failed' ? 'danger' : 'warn'}>{pull.message ?? 'The download stopped.'}</Alert>
+  )
+
+  if (!custom) {
+    if (installed || phase === 'succeeded') return <Done>{name} is downloaded. Ollama is ready to translate with it.</Done>
+    return (
+      <div className="space-y-3 text-[0.88rem] leading-relaxed">
+        <p>
+          Ollama needs a model to translate with. We suggest <Cmd>{recommended.name}</Cmd> (about {recommended.size}): {recommended.description}
+        </p>
+        {stopped}
+        <div className="flex justify-end">
+          <Button size="sm" onClick={() => void pull.start(recommended.name)}>
+            <Download /> Download {recommended.name}
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  // Settings → Engines: the last download's outcome, the recommended model, then any model.
+  const offerRecommended = !installed && !(phase === 'succeeded' && pull.name === recommended.name)
   return (
     <div className="space-y-3 text-[0.88rem] leading-relaxed">
-      <p>
-        Ollama needs a model to translate with. We suggest <Cmd>{recommended.name}</Cmd> (about {recommended.size}): {recommended.description}
-      </p>
-      {(phase === 'failed' || phase === 'cancelled') && <Alert tone={phase === 'failed' ? 'danger' : 'warn'}>{pull.message ?? 'The download stopped.'}</Alert>}
-      <div className="flex justify-end">
-        <Button size="sm" onClick={() => void pull.start(recommended.name)}>
-          <Download /> Download {recommended.name}
-        </Button>
-      </div>
+      {phase === 'succeeded' && <Done>{name} is downloaded. Choose it as the model below to translate with it.</Done>}
+      {stopped}
+      {offerRecommended ? (
+        <div className="space-y-2">
+          <p>
+            We suggest <Cmd>{recommended.name}</Cmd> (about {recommended.size}): {recommended.description}
+          </p>
+          <div className="flex justify-end">
+            <Button size="sm" onClick={() => void pull.start(recommended.name)}>
+              <Download /> Download {recommended.name}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        installed && (
+          <p className="text-[0.8rem] text-muted-foreground">
+            The recommended model, <Cmd>{recommended.name}</Cmd>, is installed.
+          </p>
+        )
+      )}
+      <PullForm onStart={(model) => void pull.start(model)} />
     </div>
   )
 }
@@ -500,9 +605,6 @@ export function EngineSetupActions({ engine, panel }: { engine: EngineOut; panel
   // Once shown, the sign-in stays (it says "Signed in" when the engine turns ready).
   const [signingIn, setSigningIn] = useState(false)
   if (status === 'auth_required' && !signingIn && SIGN_IN_ENGINES.has(engine.id)) setSigningIn(true)
-  // The same for Ollama's model download ("downloaded" once it is ready).
-  const [downloading, setDownloading] = useState(false)
-  if (status === 'error' && !downloading && engine.id === 'ollama') setDownloading(true)
   const apiKey = engine.id === 'anthropic-api'
 
   const check = async () => {
@@ -519,7 +621,8 @@ export function EngineSetupActions({ engine, panel }: { engine: EngineOut; panel
         </Alert>
       )}
       {signingIn && (status === 'auth_required' || status === 'ok') && <SignInFlow engine={engine} onReady={() => toast(`${engine.display_name} is ready`)} />}
-      {downloading && (status === 'error' || status === 'ok') && <ModelDownload />}
+      {/* Ollama runs (with or without a model): download the recommended model or any other. */}
+      {engine.id === 'ollama' && (status === 'error' || status === 'ok') && <ModelDownload custom />}
       <div className={cn('flex flex-wrap items-center gap-2', status === null && !apiKey && 'justify-between')}>
         {status === null && !apiKey && <p className="text-[0.85rem] text-muted-foreground">Not checked yet.</p>}
         <div className="flex flex-wrap items-center gap-2">
