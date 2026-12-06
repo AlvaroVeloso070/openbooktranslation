@@ -136,9 +136,11 @@ function ImportForm({ file }: { file: File }) {
       </DialogHeader>
       <div className="space-y-5">
         <div className="flex items-center gap-3 rounded-lg bg-foreground/[0.04] px-3 py-2.5">
-          <FileText className="size-5 text-muted-foreground" />
+          <FileText className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0">
-            <p className="truncate text-sm">{file.name}</p>
+            <p className="truncate text-sm" title={file.name}>
+              {file.name}
+            </p>
             <p className="text-xs text-muted-foreground">{formatBytes(file.size)}</p>
           </div>
         </div>
