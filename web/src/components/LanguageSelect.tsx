@@ -2,10 +2,14 @@ import { Check, ChevronsUpDown } from 'lucide-react'
 import { useState } from 'react'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { LANGUAGE_OPTIONS, languageName } from '@/lib/languages'
+import { useT } from '@/i18n'
+import { languageName, languageOptions } from '@/lib/languages'
 import { cn } from '@/lib/utils'
 
-/** A searchable language picker. `allowAuto` adds "Detect automatically" for source languages. */
+/**
+ * A searchable language picker, with the languages named in the interface language. `allowAuto`
+ * adds "Detect automatically" for source languages.
+ */
 export function LanguageSelect({
   value,
   onChange,
@@ -20,7 +24,8 @@ export function LanguageSelect({
   className?: string
 }) {
   const [open, setOpen] = useState(false)
-  const label = value === 'auto' ? 'Detect automatically' : languageName(value)
+  const t = useT().shell.languageSelect
+  const label = value === 'auto' ? t.detect : languageName(value)
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -40,17 +45,17 @@ export function LanguageSelect({
       </PopoverTrigger>
       <PopoverContent className="w-64 p-0" align="start">
         <Command>
-          <CommandInput placeholder="Search languages" />
+          <CommandInput placeholder={t.search} />
           <CommandList>
-            <CommandEmpty>No language by that name.</CommandEmpty>
+            <CommandEmpty>{t.empty}</CommandEmpty>
             <CommandGroup>
               {allowAuto && (
-                <CommandItem value="auto Detect automatically" onSelect={() => (onChange('auto'), setOpen(false))}>
-                  Detect automatically
+                <CommandItem value={`auto ${t.detect}`} onSelect={() => (onChange('auto'), setOpen(false))}>
+                  {t.detect}
                   {value === 'auto' && <Check className="ml-auto" />}
                 </CommandItem>
               )}
-              {LANGUAGE_OPTIONS.map((o) => (
+              {languageOptions().map((o) => (
                 <CommandItem key={o.tag} value={`${o.tag} ${o.name}`} onSelect={() => (onChange(o.tag), setOpen(false))}>
                   <span className="truncate">{o.name}</span>
                   <span className="ml-auto text-xs text-faint">{o.tag}</span>

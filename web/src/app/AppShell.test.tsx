@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useLocale } from '@/i18n'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { counts, job, project, summary } from '@/lib/testing/fixtures'
 import { useUi } from '@/stores/ui'
@@ -71,5 +72,28 @@ describe('Shell', () => {
   it('shows a page for unknown addresses', async () => {
     renderApp('/nowhere')
     expect(await screen.findByRole('heading', { name: 'There is nothing at this address' })).toBeInTheDocument()
+  })
+
+  it('speaks the interface language, and follows a change at once', async () => {
+    useLocale.setState({ locale: 'pt' })
+    const { user } = renderApp('/books/three-fables')
+    const nav = screen.getByRole('navigation', { name: 'Principal' })
+    expect(within(nav).getByRole('link', { name: /Biblioteca/ })).toBeInTheDocument()
+    const group = await screen.findByRole('group', { name: 'Este livro' })
+    expect(within(group).getByRole('link', { name: 'Revisão' })).toBeInTheDocument()
+    expect(within(nav).getByRole('link', { name: /Moby Dick.*Pausado/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Configurações' })).toBeInTheDocument()
+
+    await user.keyboard('{Control>}k{/Control}')
+    const palette = await screen.findByRole('dialog', { name: 'Buscar' })
+    expect(within(palette).getByRole('option', { name: /Adicionar um livro/ })).toBeInTheDocument()
+    expect(within(palette).getByRole('option', { name: /Pré-visualização/ })).toBeInTheDocument()
+
+    act(() => useLocale.setState({ locale: 'es' }))
+    expect(within(palette).getByRole('option', { name: /Añadir un libro/ })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    const libro = screen.getByRole('group', { name: 'Este libro' })
+    expect(within(libro).getByRole('link', { name: 'Vista previa' })).toBeInTheDocument()
   })
 })

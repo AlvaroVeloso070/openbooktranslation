@@ -7,12 +7,14 @@ import { BookOpenCheck, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { useT } from '@/i18n'
 import { useUi, type Stopped } from '@/stores/ui'
 import { quitNow } from './quit'
 
 export function QuitDialog() {
   const open = useUi((s) => s.quitConfirmOpen)
   const [busy, setBusy] = useState(false)
+  const t = useT()
   const close = () => useUi.getState().set({ quitConfirmOpen: false })
   const confirm = async () => {
     setBusy(true)
@@ -23,17 +25,15 @@ export function QuitDialog() {
     <Dialog open={open} onOpenChange={(o) => !o && !busy && close()}>
       <DialogContent className="sm:max-w-md" showCloseButton={false}>
         <DialogHeader>
-          <DialogTitle>Quit while a book is being translated?</DialogTitle>
-          <DialogDescription>
-            The translation stops now. Nothing already translated is lost: it continues from where it stopped when you open the book again.
-          </DialogDescription>
+          <DialogTitle>{t.shell.quit.title}</DialogTitle>
+          <DialogDescription>{t.shell.quit.description}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="ghost" onClick={close} disabled={busy}>
-            Cancel
+            {t.common.cancel}
           </Button>
           <Button variant="destructive" onClick={() => void confirm()} disabled={busy}>
-            {busy && <Loader2 className="animate-spin" />} Quit
+            {busy && <Loader2 className="animate-spin" />} {t.shell.quit.quit}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -44,18 +44,13 @@ export function QuitDialog() {
 /** What the tab shows once the server has stopped (quit) or is being updated. */
 export function StoppedScreen({ stopped }: { stopped: Stopped }) {
   const update = stopped.reason === 'update'
+  const t = useT().shell.quit
   return (
     <main className="grid h-full place-items-center bg-background px-6" role="main">
       <div className="max-w-md text-center">
         <BookOpenCheck className="mx-auto size-10 text-primary" strokeWidth={1.4} />
-        <h1 className="mt-4 font-book text-2xl">
-          {update ? `Updating${stopped.version ? ` to ${stopped.version}` : ''}…` : 'OpenBookTranslation has stopped'}
-        </h1>
-        <p className="mt-2 text-[0.92rem] leading-relaxed text-muted-foreground">
-          {update
-            ? 'The app closed to install the new version and opens again in a new tab when it is done. You can close this tab.'
-            : 'You can close this tab. To open the app again, click OpenBookTranslation in your app menu, or run obt launch.'}
-        </p>
+        <h1 className="mt-4 font-book text-2xl">{update ? t.updating(stopped.version) : t.stopped}</h1>
+        <p className="mt-2 text-[0.92rem] leading-relaxed text-muted-foreground">{update ? t.updatingBody : t.stoppedBody}</p>
       </div>
     </main>
   )

@@ -5,6 +5,7 @@
  */
 import { useEffect } from 'react'
 import { toast } from 'sonner'
+import { getT } from '@/i18n'
 import { useUi } from '@/stores/ui'
 import { systemApi, type UpdateOut } from './systemApi'
 
@@ -24,17 +25,15 @@ function seen(key: string, value: string): boolean {
 }
 
 export function announce(status: UpdateOut): void {
+  const t = getT().shell.update
   const outcome = status.after_update
   if (outcome && !seen(NOTICE_KEY, outcome.at ?? `${outcome.old_version}>${outcome.new_version}`)) {
-    if (outcome.ok) toast.success(`Updated to ${outcome.new_version ?? status.current}`)
-    else
-      toast.error('The update did not work', {
-        description: `${outcome.error ?? 'Unknown error'}. Still on ${status.current}; the details are in logs/update.log in the data folder.`,
-      })
+    if (outcome.ok) toast.success(t.updatedTo(outcome.new_version ?? status.current))
+    else toast.error(t.failed, { description: t.failedDetails(outcome.error ?? t.unknownError, status.current) })
   }
   if (status.auto && status.latest && !status.can_apply && !seen(AVAILABLE_KEY, status.latest)) {
-    toast(`OpenBookTranslation ${status.latest} is available`, {
-      action: { label: 'Details', onClick: () => useUi.getState().openSettings('about') },
+    toast(t.available(status.latest), {
+      action: { label: t.details, onClick: () => useUi.getState().openSettings('about') },
     })
   }
 }

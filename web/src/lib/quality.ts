@@ -2,37 +2,25 @@
  * Quality stages in the UI (E07): labels of the QA checks, the lines about a run's quality
  * stages and the word diff of a review correction.
  */
+import { getT, localized } from '@/i18n'
 import type { CheckName } from '@/lib/api/types'
 
-export const CHECK_LABELS: Record<CheckName, string> = {
-  placeholders: 'Formatting',
-  length_ratio: 'Length',
-  untranslated: 'Untranslated',
-  glossary: 'Glossary',
-  artifacts: 'Stray markup',
-}
+export const CHECK_LABELS: Record<CheckName, string> = localized((t) => t.lib.checks)
 
 const num = (value: unknown): number => (typeof value === 'number' ? value : 0)
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** One line about a quality stage of a run (from its `stage.*` events). */
 export function stageText(stage: 'analyze' | 'review', status: 'running' | 'completed' | 'failed', data: Record<string, unknown>, revisedSoFar = 0): string {
+  const t = getT().lib.stage
   if (stage === 'analyze') {
-    if (status === 'running') return 'Analyzing the book for names, terms and style…'
-    if (status === 'failed') {
-      const error = typeof data.error === 'string' ? data.error : 'unknown error'
-      return `The analysis failed (${error}); the translation went on without it.`
-    }
-    return `Analysis: ${plural(num(data.added), 'new glossary entry', 'new glossary entries')}.`
+    if (status === 'running') return t.analyzing
+    if (status === 'failed') return t.analysisFailed(typeof data.error === 'string' ? data.error : t.unknownError)
+    return t.analysisDone(num(data.added))
   }
-  if (status === 'running') {
-    const corrected = revisedSoFar ? ` (${plural(revisedSoFar, 'block', 'blocks')} corrected so far)` : ''
-    return data.llm_pass ? `Reviewing the translation${corrected}…` : 'Checking the translation…'
-  }
-  if (status === 'failed') return 'The review stopped early.'
-  const findings = `${plural(num(data.findings), 'finding', 'findings')} in ${plural(num(data.flagged), 'block', 'blocks')}`
-  if (!data.llm_pass) return `Checks: ${findings}.`
-  return `Checks: ${findings}; the engine corrected ${plural(num(data.revised), 'block', 'blocks')}.`
+  if (status === 'running') return data.llm_pass ? t.reviewing(revisedSoFar) : t.checking
+  if (status === 'failed') return t.reviewFailed
+  if (!data.llm_pass) return t.checksDone(num(data.findings), num(data.flagged))
+  return t.checksRevised(num(data.findings), num(data.flagged), num(data.revised))
 }
 
 export interface DiffPart {

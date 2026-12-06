@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { useBook } from '@/features/book/useBook'
+import { getT, useT } from '@/i18n'
 import { api } from '@/lib/api/client'
 import type { ExportFileOut } from '@/lib/api/types'
 import { latestExport, previewFormat, readableExports } from './files'
@@ -20,6 +21,7 @@ export const EXPORT_PARAM = 'export'
 
 export function PreviewPage() {
   const { book } = useBook()
+  const t = useT()
   const [params, setParams] = useSearchParams()
   const requested = params.get(EXPORT_PARAM)
   const [exports, setExports] = useState<{ slug: string; list: ExportFileOut[] } | null>(null)
@@ -42,7 +44,9 @@ export function PreviewPage() {
   const current = named ?? (list ? latestExport(list, book.source_format) : null)
 
   useEffect(() => {
-    if (list && requested && !named) toast.error(`There is no export named “${requested}”.`, { description: 'Showing the latest export instead.' })
+    if (!list || !requested || named) return
+    const p = getT().preview
+    toast.error(p.noExportNamed(requested), { description: p.showingLatest })
   }, [list, requested, named])
 
   const choose = (name: string) =>
@@ -58,7 +62,7 @@ export function PreviewPage() {
     setBuilding(true)
     try {
       const report = await api.buildExport(book.slug, previewFormat(book.output_formats))
-      toast.success(`Built ${report.name}.`)
+      toast.success(getT().preview.built(report.name))
       setExports({ slug: book.slug, list: await fetchExports() })
       choose(report.name)
     } catch {
@@ -71,7 +75,7 @@ export function PreviewPage() {
   if (!list)
     return (
       <div className="grid h-full place-items-center text-muted-foreground" role="status">
-        <Loader2 className="size-5 animate-spin" aria-label="Loading the preview" />
+        <Loader2 className="size-5 animate-spin" aria-label={t.preview.loading} />
       </div>
     )
 

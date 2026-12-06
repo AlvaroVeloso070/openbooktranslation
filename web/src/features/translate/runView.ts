@@ -1,4 +1,5 @@
 /** Pure logic of the Translate screen: what the progress panel shows, and the failed paragraphs. */
+import { getT } from '@/i18n'
 import type { BlockOut, EngineOut, JobOut, JobProgressCounts, ProjectOut, UsageSummary } from '@/lib/api/types'
 import { blockDocument, formatUsd } from '@/lib/format'
 import type { FailedChunk, PauseDetails } from '@/lib/jobStream'
@@ -71,42 +72,25 @@ export function runPhase(job: JobOut | null, running: boolean, pause: PauseDetai
   return 'not_started'
 }
 
-const paragraphs = (n: number) => (n === 1 ? '1 paragraph' : `${n.toLocaleString('en')} paragraphs`)
-
-/** The status line under the percentage. */
+/** The status line under the percentage, in the current language. */
 export function phaseText(phase: RunPhase, book: ProjectOut, failed: number): string {
+  const t = getT().translate.phases
   switch (phase) {
     case 'running': {
       const idx = currentChapter(book)
       const doc = book.documents.find((d) => d.idx === idx)
-      return doc ? `Translating ${chapterTitle(book, doc.idx)}` : 'Finishing up'
+      return doc ? t.running(chapterTitle(book, doc.idx)) : t.finishingUp
     }
-    case 'starting':
-      return 'Starting'
-    case 'rate_limited':
-      return 'Waiting for the rate limit'
-    case 'auth_required':
-      return 'Waiting for you to sign in'
-    case 'paused':
-      return 'Paused'
-    case 'job_failed':
-      return 'Stopped by an error'
-    case 'interrupted':
-      return 'Interrupted'
-    case 'done':
-      return 'Translated'
     case 'needs_retry':
-      return `${paragraphs(failed)} ${failed === 1 ? 'needs' : 'need'} another try`
-    case 'stopped':
-      return 'Stopped'
-    case 'not_started':
-      return 'Not started'
+      return t.needsRetry(failed)
+    default:
+      return t[phase]
   }
 }
 
-/** A chapter's title, or "Part N" for an untitled one. */
+/** A chapter's title, or "Part N" (in the current language) for an untitled one. */
 export function chapterTitle(book: ProjectOut, idx: number): string {
-  return book.documents.find((d) => d.idx === idx)?.title?.trim() || `Part ${idx + 1}`
+  return book.documents.find((d) => d.idx === idx)?.title?.trim() || getT().translate.part(idx + 1)
 }
 
 /** Paragraphs that failed for the same reason in the same chapter: one Retry. */
@@ -121,7 +105,7 @@ export interface FailedGroup {
 export function groupFailedBlocks(blocks: readonly Pick<BlockOut, 'id' | 'document_idx' | 'error'>[]): FailedGroup[] {
   const groups = new Map<string, FailedGroup>()
   for (const block of blocks) {
-    const error = block.error ?? 'The translation failed.'
+    const error = block.error ?? getT().translate.translationFailed
     const key = `${block.document_idx}:${error}`
     const group = groups.get(key) ?? { key, doc: block.document_idx, error, blockIds: [] }
     group.blockIds.push(block.id)
@@ -146,10 +130,11 @@ export function mergeFailures(live: readonly FailedChunk[], stored: readonly Fai
   return [...stored, ...fresh]
 }
 
-/** The cost line: dollars when the engine reports them, else what the engine is. */
+/** The cost line: dollars when the engine reports them, else what the engine is (in the current language). */
 export function costText(usage: UsageSummary, engine: EngineOut | undefined): string {
   if (usage.cost_usd !== null && usage.cost_usd !== undefined) return formatUsd(usage.cost_usd)
-  if (engine?.subscription_based) return 'Included in your plan'
-  if (engine?.id === 'ollama' || engine?.id === 'fake') return 'Free'
-  return 'Not reported'
+  const t = getT().translate.cost
+  if (engine?.subscription_based) return t.included
+  if (engine?.id === 'ollama' || engine?.id === 'fake') return t.free
+  return t.notReported
 }

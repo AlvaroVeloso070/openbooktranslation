@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { getT, useT } from '@/i18n'
 import { ApiError } from '@/lib/api/client'
 import { useEngines } from '@/stores/engines'
 import { Alert, Cmd } from './parts'
@@ -34,25 +35,29 @@ function problemOf(error: unknown): Problem {
 }
 
 function SourceLine({ status }: { status: CredentialStatus }) {
-  const where = status.backend ?? 'the system keychain'
+  const k = useT().settings.apiKey
+  const backend = status.backend ?? null
   if (status.source === 'environment')
     return (
       <p>
-        Using <Cmd>ANTHROPIC_API_KEY</Cmd> from the environment the app was started in. It wins over a saved key
-        {status.stored ? `, so the key saved in ${where} is not used while it is set.` : '.'}
+        {k.env.before} <Cmd>ANTHROPIC_API_KEY</Cmd> {k.env.after}
+        {status.stored ? k.envStoredIgnored(backend) : '.'}
       </p>
     )
-  if (status.source === 'keychain') return <p>Using the key saved in {where}.</p>
+  if (status.source === 'keychain') return <p>{k.usingSaved(backend)}</p>
   if (status.source === 'sdk')
     return (
       <p>
-        No key is saved. The Anthropic SDK looks for its own sign-in, for example from <Cmd>ant auth login</Cmd>.
+        {k.sdk.before} <Cmd>ant auth login</Cmd>
+        {k.sdk.after}
       </p>
     )
-  return <p>No key was found.</p>
+  return <p>{k.none}</p>
 }
 
 export function ApiKeyField() {
+  const t = useT()
+  const k = t.settings.apiKey
   const [status, setStatus] = useState<CredentialStatus | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [value, setValue] = useState('')
@@ -90,7 +95,7 @@ export function ApiKeyField() {
     setReveal(false)
     setTested(false)
     if (!KEY_SHAPE.test(key)) {
-      setProblem({ message: 'This does not look like an API key: it should be 20 to 400 characters, without spaces. Anthropic keys start with “sk-ant-”.' })
+      setProblem({ message: getT().settings.apiKey.badShape })
       return
     }
     setProblem(null)
@@ -99,7 +104,7 @@ export function ApiKeyField() {
       await settingsApi.saveKey(ENGINE, key, { toast: false })
       useEngines.getState().forget(ENGINE)
       setReplacing(false)
-      toast('API key saved', { description: `It is kept in ${status?.backend ?? 'the system keychain'}, not in the app’s files.` })
+      toast(getT().settings.apiKey.saved, { description: getT().settings.apiKey.savedWhere(status?.backend ?? null) })
     } catch (error) {
       setProblem(problemOf(error))
     } finally {
@@ -123,7 +128,7 @@ export function ApiKeyField() {
     try {
       await settingsApi.deleteKey(ENGINE, { toast: false })
       useEngines.getState().forget(ENGINE)
-      toast('API key removed from the keychain')
+      toast(getT().settings.apiKey.removed)
     } catch (error) {
       setProblem(problemOf(error))
     } finally {
@@ -138,21 +143,23 @@ export function ApiKeyField() {
       setValue(text.trim())
       setProblem(null)
     } catch {
-      setProblem({ message: 'The browser did not allow reading the clipboard. Click the field and paste with Ctrl+V (⌘V on a Mac).' })
+      setProblem({ message: getT().settings.apiKey.pasteFailed })
     }
   }
 
   if (!status)
     return loadError ? (
       <Alert>
-        <p>The key’s status could not be read. {loadError}</p>
+        <p>
+          {k.statusFailed} {loadError}
+        </p>
         <Button size="sm" variant="outline" className="mt-2" onClick={() => void refresh()}>
-          Try again
+          {t.common.retry}
         </Button>
       </Alert>
     ) : (
       <div className="flex items-center gap-2 text-[0.85rem] text-muted-foreground" role="status">
-        <Loader2 className="size-3.5 animate-spin" /> Reading the key’s status…
+        <Loader2 className="size-3.5 animate-spin" /> {k.reading}
       </div>
     )
 
@@ -170,10 +177,10 @@ export function ApiKeyField() {
         <div className="flex items-center gap-3 rounded-lg border border-border bg-foreground/[0.025] px-3 py-2.5">
           <KeyRound className="size-4 text-muted-foreground" />
           <div className="min-w-0 flex-1">
-            <p className="font-mono text-[0.85rem] tracking-wide" aria-label={`Saved key ending in ${status.last4 ?? 'unknown'}`}>
+            <p className="font-mono text-[0.85rem] tracking-wide" aria-label={k.savedEnding(status.last4 ?? null)}>
               ••••••••••••{status.last4}
             </p>
-            <p className="text-xs text-muted-foreground">Saved in {status.backend ?? 'the system keychain'}</p>
+            <p className="text-xs text-muted-foreground">{k.savedIn(status.backend ?? null)}</p>
           </div>
         </div>
       ) : (
@@ -195,7 +202,7 @@ export function ApiKeyField() {
                 spellCheck={false}
                 autoCapitalize="off"
                 disabled={!canSave || !!busy}
-                aria-label="Anthropic API key"
+                aria-label={k.label}
                 aria-invalid={!!problem}
                 className="pr-16 font-mono text-[0.85rem]"
               />
@@ -205,8 +212,8 @@ export function ApiKeyField() {
                   onClick={() => void paste()}
                   disabled={!canSave || !!busy}
                   className="grid size-6 place-items-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
-                  aria-label="Paste key"
-                  title="Paste"
+                  aria-label={k.pasteKey}
+                  title={k.paste}
                 >
                   <ClipboardPaste className="size-3.5" />
                 </button>
@@ -215,7 +222,7 @@ export function ApiKeyField() {
                   onClick={() => setReveal((r) => !r)}
                   disabled={!canSave}
                   className="grid size-6 place-items-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
-                  aria-label={reveal ? 'Hide key' : 'Show key'}
+                  aria-label={reveal ? k.hide : k.show}
                   aria-pressed={reveal}
                 >
                   {reveal ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
@@ -223,20 +230,20 @@ export function ApiKeyField() {
               </div>
             </div>
             <Button onClick={() => void save()} disabled={!canSave || !value.trim() || !!busy}>
-              {busy === 'save' && <Loader2 className="animate-spin" />} Save to keychain
+              {busy === 'save' && <Loader2 className="animate-spin" />} {k.save}
             </Button>
             {replacing && (
               <Button variant="ghost" onClick={() => (setReplacing(false), setValue(''), setProblem(null))} disabled={!!busy}>
-                Cancel
+                {t.common.cancel}
               </Button>
             )}
           </div>
           {!canSave && (
             <Alert tone="info">
               <p>
-                There is no secure keychain on this system{' '}
-                <span className="text-muted-foreground">(on Linux, start a Secret Service such as GNOME Keyring or KWallet)</span>, so the key cannot be saved
-                here. Instead, set <Cmd>ANTHROPIC_API_KEY</Cmd> in the environment that starts OpenBookTranslation, or sign in with <Cmd>ant auth login</Cmd>.
+                {k.noKeychain.before} <span className="text-muted-foreground">{k.noKeychain.linux}</span>
+                {k.noKeychain.middle} <Cmd>ANTHROPIC_API_KEY</Cmd> {k.noKeychain.or} <Cmd>ant auth login</Cmd>
+                {k.noKeychain.end}
               </p>
             </Alert>
           )}
@@ -245,16 +252,16 @@ export function ApiKeyField() {
 
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => void test()} disabled={!!busy}>
-          {busy === 'test' && <Loader2 className="animate-spin" />} Test connection
+          {busy === 'test' && <Loader2 className="animate-spin" />} {k.test}
         </Button>
         {showStored && canSave && (
           <Button size="sm" variant="ghost" onClick={() => (setReplacing(true), setTested(false))} disabled={!!busy}>
-            Replace key
+            {k.replace}
           </Button>
         )}
         {status.stored && (
           <Button size="sm" variant="ghost" className="ml-auto text-destructive hover:text-destructive" onClick={() => void remove()} disabled={!!busy}>
-            {busy === 'remove' && <Loader2 className="animate-spin" />} Remove
+            {busy === 'remove' && <Loader2 className="animate-spin" />} {k.remove}
           </Button>
         )}
       </div>
@@ -262,11 +269,11 @@ export function ApiKeyField() {
       {result &&
         (result.status === 'ok' ? (
           <p className="flex items-center gap-1.5 text-[0.85rem] text-ok" role="status">
-            <Check className="size-3.5" /> Connected. The Anthropic API engine is ready.
+            <Check className="size-3.5" /> {k.connected}
           </p>
         ) : (
           <Alert tone="warn">
-            <p>{result.message ?? 'The engine is not ready.'}</p>
+            <p>{result.message ?? k.notReady}</p>
             {result.hint && <p className="mt-1 text-muted-foreground">{result.hint}</p>}
           </Alert>
         ))}
@@ -280,8 +287,7 @@ export function ApiKeyField() {
 
       {canSave && (
         <p className="text-xs leading-relaxed text-muted-foreground">
-          The key is kept in {status.backend ?? 'the system keychain'}, not in the app’s files, and is sent only to Anthropic. If <Cmd>ANTHROPIC_API_KEY</Cmd>{' '}
-          is set when the app starts, that one is used instead.
+          {k.keptIn.before(status.backend ?? null)} <Cmd>ANTHROPIC_API_KEY</Cmd> {k.keptIn.after}
         </p>
       )}
     </div>

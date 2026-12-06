@@ -13,10 +13,22 @@ import { NotFound, RouteError } from './RouteError'
 
 // The library is the first screen; a book's screens load on first use, each in its own chunk
 // (the reader brings foliate-js along).
-const TranslatePage = lazyPage(() => import('@/features/translate/TranslatePage').then((m) => m.TranslatePage), 'Loading the book')
-const ReviewPage = lazyPage(() => import('@/features/review/ReviewPage').then((m) => m.ReviewPage), 'Loading the review')
-const PreviewPage = lazyPage(() => import('@/features/preview/PreviewPage').then((m) => m.PreviewPage), 'Loading the preview')
-const ExportPage = lazyPage(() => import('@/features/export/ExportPage').then((m) => m.ExportPage), 'Loading the export')
+const TranslatePage = lazyPage(
+  () => import('@/features/translate/TranslatePage').then((m) => m.TranslatePage),
+  (t) => t.shell.loading.book,
+)
+const ReviewPage = lazyPage(
+  () => import('@/features/review/ReviewPage').then((m) => m.ReviewPage),
+  (t) => t.shell.loading.review,
+)
+const PreviewPage = lazyPage(
+  () => import('@/features/preview/PreviewPage').then((m) => m.PreviewPage),
+  (t) => t.shell.loading.preview,
+)
+const ExportPage = lazyPage(
+  () => import('@/features/export/ExportPage').then((m) => m.ExportPage),
+  (t) => t.shell.loading.export,
+)
 
 export const routes: RouteObject[] = [
   {

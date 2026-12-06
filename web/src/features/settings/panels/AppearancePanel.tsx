@@ -1,23 +1,21 @@
+import { InterfaceLanguage } from '@/components/InterfaceLanguage'
 import { Segmented } from '@/components/Segmented'
 import { Switch } from '@/components/ui/switch'
+import { useT } from '@/i18n'
 import { switchTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { useAppearance, type Accent, type ThemeMode } from '@/stores/appearance'
 import { Group, Row } from '../parts'
 
-const THEMES: { id: ThemeMode; name: string }[] = [
-  { id: 'dark', name: 'Graphite' },
-  { id: 'light', name: 'Paper' },
-  { id: 'system', name: 'Match system' },
-]
+const THEMES: ThemeMode[] = ['dark', 'light', 'system']
 
-const ACCENTS: { id: Accent; name: string; hue: number }[] = [
-  { id: 'violet', name: 'Violet', hue: 285 },
-  { id: 'blue', name: 'Blue', hue: 245 },
-  { id: 'teal', name: 'Teal', hue: 185 },
-  { id: 'green', name: 'Green', hue: 150 },
-  { id: 'amber', name: 'Amber', hue: 70 },
-  { id: 'rose', name: 'Rose', hue: 10 },
+const ACCENTS: { id: Accent; hue: number }[] = [
+  { id: 'violet', hue: 285 },
+  { id: 'blue', hue: 245 },
+  { id: 'teal', hue: 185 },
+  { id: 'green', hue: 150 },
+  { id: 'amber', hue: 70 },
+  { id: 'rose', hue: 10 },
 ]
 
 function ThemePreview({ mode }: { mode: 'dark' | 'light' }) {
@@ -43,29 +41,36 @@ function ThemePreview({ mode }: { mode: 'dark' | 'light' }) {
 
 export function AppearancePanel() {
   const s = useAppearance()
+  const t = useT()
+  const a = t.settings.appearance
   return (
     <>
+      <Group>
+        <Row label={t.common.interfaceLanguage} id="interface-language-label" hint={t.common.interfaceLanguageHint}>
+          <InterfaceLanguage />
+        </Row>
+      </Group>
       <section>
         <h3 className="text-[0.92rem] font-semibold" id="theme-label">
-          Theme
+          {a.theme}
         </h3>
         <div className="mt-3 grid grid-cols-3 gap-3" role="radiogroup" aria-labelledby="theme-label">
-          {THEMES.map((t) => (
+          {THEMES.map((id) => (
             <button
-              key={t.id}
+              key={id}
               type="button"
               role="radio"
-              aria-checked={s.theme === t.id}
-              onClick={() => switchTheme(t.id)}
+              aria-checked={s.theme === id}
+              onClick={() => switchTheme(id)}
               className="group rounded-lg text-center outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <div
                 className={cn(
                   'aspect-[16/10] overflow-hidden rounded-lg p-0.5 ring-2 transition-shadow',
-                  s.theme === t.id ? 'ring-primary' : 'ring-transparent group-hover:ring-foreground/15',
+                  s.theme === id ? 'ring-primary' : 'ring-transparent group-hover:ring-foreground/15',
                 )}
               >
-                {t.id === 'system' ? (
+                {id === 'system' ? (
                   <div className="relative h-full w-full">
                     <div className="absolute inset-0 [clip-path:polygon(0_0,100%_0,0_100%)]">
                       <ThemePreview mode="dark" />
@@ -75,52 +80,48 @@ export function AppearancePanel() {
                     </div>
                   </div>
                 ) : (
-                  <ThemePreview mode={t.id} />
+                  <ThemePreview mode={id} />
                 )}
               </div>
-              <p className={cn('mt-2 text-[0.85rem]', s.theme === t.id ? 'text-foreground' : 'text-muted-foreground')}>{t.name}</p>
+              <p className={cn('mt-2 text-[0.85rem]', s.theme === id ? 'text-foreground' : 'text-muted-foreground')}>{a.themes[id]}</p>
             </button>
           ))}
         </div>
       </section>
       <Group>
-        <Row label="Accent colour" id="accent-label">
+        <Row label={a.accent} id="accent-label">
           <div className="flex gap-2" role="radiogroup" aria-labelledby="accent-label">
-            {ACCENTS.map((a) => (
+            {ACCENTS.map((c) => (
               <button
-                key={a.id}
+                key={c.id}
                 type="button"
                 role="radio"
-                aria-checked={s.accent === a.id}
-                aria-label={a.name}
-                title={a.name}
-                onClick={() => s.set({ accent: a.id })}
+                aria-checked={s.accent === c.id}
+                aria-label={a.accents[c.id]}
+                title={a.accents[c.id]}
+                onClick={() => s.set({ accent: c.id })}
                 className={cn(
                   'size-5 rounded-full outline-none ring-offset-2 ring-offset-popover transition-[box-shadow,transform] hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring',
-                  s.accent === a.id && 'ring-2 ring-foreground/40',
+                  s.accent === c.id && 'ring-2 ring-foreground/40',
                 )}
-                style={{ background: `oklch(0.66 0.1 ${a.hue})` }}
+                style={{ background: `oklch(0.66 0.1 ${c.hue})` }}
               />
             ))}
           </div>
         </Row>
-        <Row label="Interface size">
+        <Row label={a.scale}>
           <Segmented
-            aria-label="Interface size"
+            aria-label={a.scale}
             value={s.scale}
             onValueChange={(v) => s.set({ scale: v })}
-            items={[
-              { value: 'small', label: 'Small' },
-              { value: 'medium', label: 'Medium' },
-              { value: 'large', label: 'Large' },
-            ]}
+            items={(['small', 'medium', 'large'] as const).map((v) => ({ value: v, label: a.scales[v] }))}
           />
         </Row>
-        <Row label="Reduce motion" htmlFor="reduce-motion" hint="Turns off transitions. Your system setting is respected either way.">
+        <Row label={a.reduceMotion} htmlFor="reduce-motion" hint={a.reduceMotionHint}>
           <Switch id="reduce-motion" checked={s.reduceMotion} onCheckedChange={(v) => s.set({ reduceMotion: v })} />
         </Row>
       </Group>
-      <p className="text-[0.8rem] text-muted-foreground">Appearance is kept in this browser.</p>
+      <p className="text-[0.8rem] text-muted-foreground">{a.keptInBrowser}</p>
     </>
   )
 }

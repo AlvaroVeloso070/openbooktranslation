@@ -23,6 +23,7 @@ import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { EngineModelSelect } from '@/features/translate/EngineModelSelect'
+import { getT, useT } from '@/i18n'
 import { ApiError, api, reportError } from '@/lib/api/client'
 import type { PipelineConfig, PresetOut, ProjectOut } from '@/lib/api/types'
 import {
@@ -57,12 +58,13 @@ interface Props {
 }
 
 export function BookSettingsSheet({ book, open, onOpenChange, jobRunning, onSaved }: Props) {
+  const t = useT().book.settings
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-[34rem] gap-0 sm:max-w-[34rem]" aria-describedby="book-settings-description">
         <SheetHeader className="border-b border-border">
-          <SheetTitle>Book settings</SheetTitle>
-          <SheetDescription id="book-settings-description">These apply to “{book.title}” only. Defaults for new books are in Settings.</SheetDescription>
+          <SheetTitle>{t.title}</SheetTitle>
+          <SheetDescription id="book-settings-description">{t.description(book.title)}</SheetDescription>
         </SheetHeader>
         {/* Mounted while open: every opening starts from the saved settings. */}
         {open && <SettingsForm book={book} jobRunning={jobRunning} onSaved={onSaved} onClose={() => onOpenChange(false)} />}
@@ -88,6 +90,9 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
   const [saving, setSaving] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
   const engines = useEngines((s) => s.engines)
+  // Re-renders with the language: the preset names and the dates follow it.
+  const tt = useT()
+  const t = tt.book.settings
   const appSettings = useAppSettings((s) => s.settings)
 
   const load = async () => {
@@ -113,13 +118,13 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
     return (
       <div role="alert" className="m-4 flex gap-2.5 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[0.85rem]">
         <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
-        <p>The settings could not be loaded: {loadError}</p>
+        <p>{t.loadFailed(loadError)}</p>
       </div>
     )
   if (!form)
     return (
       <div className="grid flex-1 place-items-center text-muted-foreground" role="status">
-        <Loader2 className="size-5 animate-spin" aria-label="Loading the settings" />
+        <Loader2 className="size-5 animate-spin" aria-label={t.loading} />
       </div>
     )
 
@@ -153,7 +158,7 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
       const mapped = mapFieldErrors(fields, (path) => isFormField(path) || path.startsWith('glossary.'))
       setErrors(mapped.byField)
       setOtherErrors(mapped.other)
-      toast.error('Some settings need fixing before they can be saved.')
+      toast.error(getT().book.settings.needsFixing)
       const first = Object.keys(mapped.byField)[0]
       if (first) {
         const match = /^glossary\.(\d+)\.(\w+)$/.exec(first)
@@ -190,7 +195,8 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
     }
     setSaving(false)
     onSaved(stored)
-    toast('Book settings saved', { description: 'Chunks that start from now on use them.' })
+    const done = getT().book.settings
+    toast(done.saved, { description: done.savedText })
   }
 
   const analyze = async () => {
@@ -199,9 +205,9 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
       const result = await api.analyze(book.slug)
       const pipeline = await load()
       onSaved(pipeline)
-      const added = result.added.length
-      toast(`Analysis done: ${added} new glossary ${added === 1 ? 'entry' : 'entries'}`, {
-        description: result.style_notes ? 'The style notes were updated too. Check both before translating.' : `${result.proposed} proposed.`,
+      const done = getT().book.settings
+      toast(done.analysisDone(result.added.length), {
+        description: result.style_notes ? done.styleNotesUpdated : done.proposed(result.proposed),
       })
     } catch {
       // The toast carries the server's message (rate limit, sign-in, a running job, ...).
@@ -214,9 +220,8 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
     const chosen = presets.find((p) => p.name === preset)
     if (!chosen) return
     setForm((f) => (f ? { ...f, config: applyPreset(f.config, chosen) } : f))
-    toast(`Applied the “${PRESET_NAME[chosen.name] ?? chosen.name}” preset`, {
-      description: 'Your languages, engine, style notes and glossary are kept. Save to keep it.',
-    })
+    const done = getT().book.settings
+    toast(done.presetApplied(PRESET_NAME[chosen.name] ?? chosen.name), { description: done.presetAppliedText })
   }
 
   const translate = config.stages.translate
@@ -234,12 +239,12 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
           void save()
         }}
       >
-        <Section title="Languages">
+        <Section title={t.sections.languages}>
           <Field
-            label="Translate from"
+            label={t.translateFrom}
             path="source_language"
             error={err('source_language')}
-            hint={book.book_language ? `The book says ${languageName(book.book_language)}.` : 'Leave it on detect to let the engine find out.'}
+            hint={book.book_language ? t.bookSays(languageName(book.book_language)) : t.leaveDetect}
             inline
           >
             <LanguageSelect
@@ -249,13 +254,13 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
               allowAuto
             />
           </Field>
-          <Field label="Translate into" path="target_language" error={err('target_language')} inline>
+          <Field label={t.translateInto} path="target_language" error={err('target_language')} inline>
             <LanguageSelect id={fieldId('target_language')} value={config.target_language} onChange={(v) => edit((d) => void (d.target_language = v))} />
           </Field>
         </Section>
 
-        <Section title="Engine">
-          <Field label="Engine and model" path="engine.model" error={err('engine.id') ?? err('engine.model')}>
+        <Section title={t.sections.engine}>
+          <Field label={t.engineAndModel} path="engine.model" error={err('engine.id') ?? err('engine.model')}>
             <EngineModelSelect
               id={fieldId('engine.model')}
               className="w-full"
@@ -270,35 +275,30 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
             />
           </Field>
           <Field
-            label="Effort"
+            label={t.effort}
             path="engine.effort"
             error={err('engine.effort')}
-            hint={supportsEffort ? 'Higher is slower and more careful.' : `${engine?.display_name ?? 'This engine'} has no effort setting.`}
+            hint={supportsEffort ? t.effortHint : t.noEffort(engine?.display_name ?? t.thisEngine)}
             inline
           >
             <Segmented
-              aria-label="Effort"
+              aria-label={t.effort}
               value={config.engine.effort}
               disabled={!supportsEffort}
               onValueChange={(v) => edit((d) => void (d.engine.effort = v))}
               items={[
-                { value: 'low', label: 'Low' },
-                { value: 'medium', label: 'Medium' },
-                { value: 'high', label: 'High' },
+                { value: 'low', label: t.efforts.low },
+                { value: 'medium', label: t.efforts.medium },
+                { value: 'high', label: t.efforts.high },
               ]}
             />
           </Field>
-          <Field
-            label="Parallel requests"
-            path="engine.concurrency"
-            error={err('engine.concurrency')}
-            hint="More is faster but reaches rate limits sooner. Keep 1 or 2 with a subscription."
-          >
+          <Field label={t.parallel} path="engine.concurrency" error={err('engine.concurrency')} hint={t.parallelHint}>
             <div className="flex items-center gap-3">
               <Slider
                 id={fieldId('engine.concurrency')}
                 className="flex-1"
-                aria-label="Parallel requests"
+                aria-label={t.parallel}
                 min={1}
                 max={16}
                 step={1}
@@ -310,10 +310,10 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
           </Field>
         </Section>
 
-        <Section title="Translation">
+        <Section title={t.sections.translation}>
           {form.presets.length > 0 && (
             <div className="space-y-2">
-              <Label htmlFor="book-preset">Preset</Label>
+              <Label htmlFor="book-preset">{t.preset}</Label>
               <div className="flex gap-2">
                 <Select value={preset} onValueChange={setPreset}>
                   <SelectTrigger id="book-preset" className="flex-1">
@@ -328,22 +328,16 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
                   </SelectContent>
                 </Select>
                 <Button type="button" variant="outline" onClick={applySelectedPreset} disabled={!preset}>
-                  Apply preset
+                  {t.applyPreset}
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">
-                {activePreset ? `These settings match the “${PRESET_NAME[activePreset] ?? activePreset}” preset.` : 'Custom settings.'} Applying a preset keeps
-                your languages, engine, style notes and glossary.
+                {activePreset ? t.matchesPreset(PRESET_NAME[activePreset] ?? activePreset) : t.custom} {t.applyKeeps}
               </p>
             </div>
           )}
           <div className="grid grid-cols-2 gap-4">
-            <Field
-              label="Chunk size (tokens)"
-              path="stages.translate.chunk_tokens"
-              error={err('stages.translate.chunk_tokens')}
-              hint="How much text goes into one request."
-            >
+            <Field label={t.chunkSize} path="stages.translate.chunk_tokens" error={err('stages.translate.chunk_tokens')} hint={t.chunkHint}>
               <NumberInput
                 id={fieldId('stages.translate.chunk_tokens')}
                 value={translate.chunk_tokens}
@@ -354,10 +348,10 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
               />
             </Field>
             <Field
-              label="Context paragraphs"
+              label={t.context}
               path="stages.translate.context.previous_blocks"
               error={err('stages.translate.context.previous_blocks')}
-              hint="Earlier paragraphs sent along for continuity."
+              hint={t.contextHint}
             >
               <NumberInput
                 id={fieldId('stages.translate.context.previous_blocks')}
@@ -370,7 +364,7 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
             </Field>
           </div>
           {book.output_formats.includes('bilingual-epub') && (
-            <Field label="Bilingual EPUB headings" path="output.bilingual.headings" error={err('output.bilingual.headings')} inline>
+            <Field label={t.bilingualHeadings} path="output.bilingual.headings" error={err('output.bilingual.headings')} inline>
               <Select
                 value={config.output.bilingual.headings}
                 onValueChange={(v) => edit((d) => void (d.output.bilingual.headings = v as 'both' | 'translation'))}
@@ -379,18 +373,13 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
-                  <SelectItem value="both">Original / translation</SelectItem>
-                  <SelectItem value="translation">Translation only</SelectItem>
+                  <SelectItem value="both">{t.headings.both}</SelectItem>
+                  <SelectItem value="translation">{t.headings.translation}</SelectItem>
                 </SelectContent>
               </Select>
             </Field>
           )}
-          <Field
-            label="Style instructions"
-            path="stages.translate.style_prompt"
-            error={err('stages.translate.style_prompt')}
-            hint="Optional. Sent with every request."
-          >
+          <Field label={t.style} path="stages.translate.style_prompt" error={err('stages.translate.style_prompt')} hint={t.styleHint}>
             <Textarea
               id={fieldId('stages.translate.style_prompt')}
               rows={3}
@@ -398,53 +387,48 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
               aria-invalid={!!err('stages.translate.style_prompt') || undefined}
               value={translate.style_prompt}
               onChange={(e) => edit((d) => void (d.stages.translate.style_prompt = e.target.value))}
-              placeholder="For example: keep the period feel; translate idioms naturally."
+              placeholder={t.stylePlaceholder}
             />
           </Field>
         </Section>
 
-        <Section title="Quality">
+        <Section title={t.sections.quality}>
           <Toggle
             path="stages.analyze.enabled"
-            label="Analyze the book first"
-            hint="One request over the headings and chapter openings proposes glossary terms and style notes before the first run."
+            label={t.analyzeFirst}
+            hint={t.analyzeHint}
             checked={analyzeStage.enabled}
             onChange={(on) => edit((d) => void (d.stages.analyze.enabled = on))}
           />
           <Toggle
             path="stages.review.enabled"
-            label="Check the translation"
-            hint="Free checks after each run: formatting markers, length, untranslated text, glossary terms and stray markup."
+            label={t.check}
+            hint={t.checkHint}
             checked={review.enabled}
             onChange={(on) => edit((d) => void (d.stages.review.enabled = on))}
           />
           <Toggle
             path="stages.review.llm_pass"
-            label="Let the engine correct its translation"
-            hint="An extra pass of requests after the checks. It never touches your edits."
+            label={t.llmPass}
+            hint={t.llmPassHint}
             checked={review.llm_pass}
             disabled={!review.enabled}
             onChange={(on) => edit((d) => void (d.stages.review.llm_pass = on))}
           />
           {review.enabled && review.llm_pass && (
-            <Field label="Paragraphs to send" path="stages.review.llm_scope" error={err('stages.review.llm_scope')} inline>
+            <Field label={t.llmScope} path="stages.review.llm_scope" error={err('stages.review.llm_scope')} inline>
               <Select value={review.llm_scope} onValueChange={(v) => edit((d) => void (d.stages.review.llm_scope = v as 'findings' | 'all'))}>
                 <SelectTrigger id={fieldId('stages.review.llm_scope')} className="min-w-52">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
-                  <SelectItem value="findings">Only those the checks flagged</SelectItem>
-                  <SelectItem value="all">All of them (more requests)</SelectItem>
+                  <SelectItem value="findings">{t.scopes.findings}</SelectItem>
+                  <SelectItem value="all">{t.scopes.all}</SelectItem>
                 </SelectContent>
               </Select>
             </Field>
           )}
-          <Field
-            label="Style notes"
-            path="stages.analyze.style_notes"
-            error={err('stages.analyze.style_notes')}
-            hint="Written by the analysis (you can edit them) and sent with every request."
-          >
+          <Field label={t.styleNotes} path="stages.analyze.style_notes" error={err('stages.analyze.style_notes')} hint={t.styleNotesHint}>
             <Textarea
               id={fieldId('stages.analyze.style_notes')}
               rows={3}
@@ -456,22 +440,16 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
           </Field>
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" variant="outline" size="sm" onClick={() => void analyze()} disabled={dirty || analyzing || jobRunning}>
-              {analyzing ? <Loader2 className="animate-spin" /> : <Sparkles />} Run analysis now
+              {analyzing ? <Loader2 className="animate-spin" /> : <Sparkles />} {t.runAnalysis}
             </Button>
             <span className="text-xs text-muted-foreground">
-              {jobRunning
-                ? 'Available when the translation is not running.'
-                : dirty
-                  ? 'Save your changes first.'
-                  : book.analyzed_at
-                    ? `Last analyzed ${formatDateTime(book.analyzed_at)}.`
-                    : 'Not analyzed yet.'}{' '}
-              Existing glossary entries are kept.
+              {jobRunning ? t.analysisWaits : dirty ? t.saveFirst : book.analyzed_at ? t.lastAnalyzed(formatDateTime(book.analyzed_at)) : t.notAnalyzed}{' '}
+              {t.entriesKept}
             </span>
           </div>
         </Section>
 
-        <Section title="Glossary" description="Names and terms the engine must translate the same way throughout the book.">
+        <Section title={t.sections.glossary} description={t.glossaryText}>
           <GlossaryEditor
             rows={rows}
             onChange={(next) => setForm((f) => (f ? { ...f, rows: next } : f))}
@@ -482,7 +460,7 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
 
         {otherErrors.length > 0 && (
           <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[0.85rem]">
-            <p className="font-medium">These settings could not be saved</p>
+            <p className="font-medium">{t.couldNotSave}</p>
             <ul className="mt-1 list-disc pl-5">
               {otherErrors.map((m) => (
                 <li key={m}>{m}</li>
@@ -493,13 +471,13 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
       </form>
       <SheetFooter className="flex-row items-center justify-end border-t border-border">
         <p className="mr-auto text-xs text-muted-foreground" aria-live="polite">
-          {dirty ? 'Unsaved changes' : 'All changes saved'}
+          {dirty ? t.unsaved : t.allSaved}
         </p>
         <Button type="button" variant="ghost" onClick={onClose}>
-          {dirty ? 'Discard' : 'Close'}
+          {dirty ? t.discard : tt.common.close}
         </Button>
         <Button type="submit" form="book-settings-form" disabled={!dirty || saving}>
-          {saving && <Loader2 className="animate-spin" />} Save
+          {saving && <Loader2 className="animate-spin" />} {tt.common.save}
         </Button>
       </SheetFooter>
     </>

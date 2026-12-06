@@ -32,9 +32,10 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
   - a reader: one page, two pages, or the original next to the translation
   - export for any reading app, Kindle or Kobo, or as a PDF, with your own cover
   - one settings window: themes, engines (and the Anthropic API key, kept in your OS keychain), defaults for new books
+  - the interface in English, Portuguese or Spanish
 
 ### Later
-- A translated user interface (i18n)
+- More interface languages
 
 ---
 

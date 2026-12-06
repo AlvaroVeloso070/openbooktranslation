@@ -16,6 +16,7 @@
 | [0012](0012-guided-engine-setup.md) | Guided installation (official vendor installers, on explicit click) and sign-in (terminal window) of engine tools | Accepted |
 | [0013](0013-pdf-export-with-typst.md) | PDF export with Typst (`typst` core dependency), rendered from the translated EPUB | Accepted |
 | [0014](0014-translated-title-and-export-file-names.md) | The engine suggests the title and authors in the target language (editable, stored per language); exports are named `<Title> - <Authors>.<ext>` | Accepted |
+| [0015](0015-web-ui-translations.md) | The web UI in English, Portuguese and Spanish: typed message catalogs (no i18n library), the language kept in the browser | Accepted |
 
 ## Format
 

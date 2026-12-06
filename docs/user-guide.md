@@ -79,7 +79,7 @@ Click **OpenBookTranslation** in your app menu (or on the desktop). The app star
 
 The first time the app opens, a short **setup assistant** gets one engine ready. Every step has **Skip this step**, and closing the window (or **Not now**) ends it; it does not open by itself again. Reopen it at any time with **Set up an engine…** in **Settings → Engines** or in the command palette (⌘/Ctrl+K).
 
-1. **Welcome**: what the app does, and that the translating is done by an AI service you already use.
+1. **Welcome**: the language of the app (English, Português or Español; it starts in your browser's language and changes at once), what the app does, and that the translating is done by an AI service you already use.
 2. **Which AI do you already use?** Pick a card: *Claude Pro or Max* (your Claude subscription), *ChatGPT* (the Codex CLI), *A Google account* (the Gemini CLI), *Free and offline* (Ollama) or *An Anthropic API key*. Each card shows whether that engine already works on this computer; one that is **Ready** is selected for you.
 3. **Install** (only when its tool is missing): the exact command, who publishes it and the page that documents it. Nothing runs until you click **Install**; then you see the installer's output as it runs, with **Cancel install**. Installers that need your password open in a terminal window instead, where you answer them yourself.
 4. **Sign in** (only when it is not ready yet): **Open sign-in window** opens the vendor's own sign-in in a terminal window (for Claude, type `/login` there). The assistant says "Waiting for you to sign in…" and checks every 5 seconds, for up to 10 minutes, until the engine is ready; **Check again** checks at once. For an API key, this step is the key field; for Ollama, it downloads a first model.
@@ -365,7 +365,7 @@ Send the `.epub` file to your Kindle with [Send to Kindle](https://www.amazon.co
 
 The gear at the bottom of the sidebar (or ⌘/Ctrl+,) opens one window for everything that is not about a single book. Changes are saved as you make them.
 
-- **Appearance:** the theme (Graphite, dark; Paper, light; or follow the system), the accent colour, the interface size and **Reduce motion**. Kept in this browser.
+- **Appearance:** the **Interface language** (English, Português or Español: the language of the app, not of your books), the theme (Graphite, dark; Paper, light; or follow the system), the accent colour, the interface size and **Reduce motion**. Kept in this browser.
 - **Engines:** one card per engine, with how to set it up and its models. **Check now** checks it (a check may send one tiny request with your plan, so nothing is checked by itself); **Use for new books** makes it the default. The Claude, Codex and Gemini cards have **Use a different location…** for a tool the app does not find by itself (see [Engine health](#engine-health)). The **Anthropic API** card holds the [API key](#anthropic-api-key) field. The sidebar's footer shows the default engine and its last check.
 - **Translation**, **Quality checks** and **E-readers:** what new books get: the language to translate into, the approach (Quick or Careful), engine, model, effort, parallel requests, chunk size and context, the quality stages, the e-reader options. A book you already added keeps its own settings (change them in its **Book settings**).
 - **Advanced:** the library folder, the address and the port (shown with where they come from; change them with the command-line options), how much detail the log has, and the largest book you can add.

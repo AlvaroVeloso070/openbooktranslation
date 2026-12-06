@@ -11,6 +11,7 @@
  * file and how far into it, which both the EPUB views (a section's path) and the side-by-side view
  * (a document's `href`, the same path) understand, with the fraction of the book as the fallback.
  */
+import { getT } from '@/i18n'
 
 export interface RelocateDetail {
   fraction?: number
@@ -71,11 +72,12 @@ function clamp(n: number, min: number, max: number): number {
 
 export function formatMinutes(min: number | null, where: 'chapter' | 'book'): string | null {
   if (min === null) return null
-  if (min < 1) return where === 'chapter' ? 'Last page of the chapter' : 'Almost done'
-  if (min < 60) return `${min} min left in ${where === 'chapter' ? 'chapter' : 'book'}`
+  const t = getT().lib.reading
+  if (min < 1) return where === 'chapter' ? t.lastPageOfChapter : t.almostDone
   const h = Math.floor(min / 60)
   const m = min % 60
-  return `${h} h ${m ? `${m} min ` : ''}left in ${where === 'chapter' ? 'chapter' : 'book'}`
+  const duration = min < 60 ? `${min} min` : m ? `${h} h ${m} min` : `${h} h`
+  return where === 'chapter' ? t.leftInChapter(duration) : t.leftInBook(duration)
 }
 
 /** A place in the book that every layout understands. */

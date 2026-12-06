@@ -8,6 +8,7 @@ import { LanguageSelect } from '@/components/LanguageSelect'
 import { Segmented } from '@/components/Segmented'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
+import { useT } from '@/i18n'
 import { defaultTargetLanguage, languageName } from '@/lib/languages'
 import { schemaField } from '@/lib/pipelineDefaults'
 import { defaultEngine, FALLBACK_PRESET, useAppSettings } from '@/stores/appSettings'
@@ -21,10 +22,11 @@ type Effort = 'low' | 'medium' | 'high'
 const PIPELINE_PATHS = ['engine.effort', 'engine.concurrency', 'stages.translate.chunk_tokens', 'stages.translate.context.previous_blocks']
 
 export function TranslationPanel() {
+  const t = useT()
   const panel = useSettingsPanel()
   return (
     <>
-      <Lead>Defaults for books you add from now on. Each book can change them in its own settings.</Lead>
+      <Lead>{t.settings.translation.lead}</Lead>
       <SettingsGate panel={panel}>
         <TranslationForm panel={panel} />
       </SettingsGate>
@@ -33,6 +35,7 @@ export function TranslationPanel() {
 }
 
 function TranslationForm({ panel }: { panel: SettingsPanel }) {
+  const tr = useT().settings.translation
   const settings = panel.settings!
   const presets = useAppSettings((s) => s.presets)
   const engines = useEngines((s) => s.engines)
@@ -58,9 +61,9 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
     <>
       <Group>
         <Row
-          label="Translate into"
+          label={tr.target}
           htmlFor="def-target"
-          hint={settings.default_target_language ? undefined : `Not set yet: books added without a language go to ${languageName(defaultTargetLanguage())}.`}
+          hint={settings.default_target_language ? undefined : tr.targetUnset(languageName(defaultTargetLanguage()))}
           error={panel.error('default_target_language')}
         >
           <LanguageSelect
@@ -69,37 +72,32 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
             onChange={(tag) => void panel.save({ default_target_language: tag }, ['default_target_language'])}
           />
         </Row>
-        <Row
-          label="Approach"
-          id="def-preset-label"
-          hint="Careful reads the book first and checks every chapter. Quick goes straight through."
-          error={panel.error('default_preset')}
-        >
+        <Row label={tr.approach} id="def-preset-label" hint={tr.approachHint} error={panel.error('default_preset')}>
           <Segmented
-            aria-label="Approach"
+            aria-label={tr.approach}
             value={preset}
             onValueChange={(v) => void panel.save({ default_preset: v }, ['default_preset'])}
             items={presetNames.map((name) => ({ value: name, label: presetName(name) }))}
           />
         </Row>
-        <Row label="Engine and model" hint={[engineName, current.model && modelName(models, current.model)].filter(Boolean).join(' · ')}>
+        <Row label={tr.engineModel} hint={[engineName, current.model && modelName(models, current.model)].filter(Boolean).join(' · ')}>
           <Button size="sm" variant="outline" onClick={() => useUi.getState().set({ settingsSection: 'engines', settingsEngine: current.id })}>
-            Change…
+            {tr.change}
           </Button>
         </Row>
-        <Row label="Effort" hint="How long the model thinks before translating. Higher is slower and more careful." error={problem('engine.effort')}>
+        <Row label={tr.effort} hint={tr.effortHint} error={problem('engine.effort')}>
           <Segmented<Effort>
-            aria-label="Effort"
+            aria-label={tr.effort}
             value={(panel.effective('engine.effort') as Effort | undefined) ?? 'medium'}
             onValueChange={(v) => void panel.setDefault('engine.effort', v)}
             items={[
-              { value: 'low', label: 'Low' },
-              { value: 'medium', label: 'Medium' },
-              { value: 'high', label: 'High' },
+              { value: 'low', label: tr.efforts.low },
+              { value: 'medium', label: tr.efforts.medium },
+              { value: 'high', label: tr.efforts.high },
             ]}
           />
         </Row>
-        <Row label="Parallel requests" id="def-concurrency-label" hint="More is faster but reaches rate limits sooner." error={problem('engine.concurrency')}>
+        <Row label={tr.concurrency} id="def-concurrency-label" hint={tr.concurrencyHint} error={problem('engine.concurrency')}>
           <div className="flex w-48 items-center gap-3">
             <Slider
               aria-labelledby="def-concurrency-label"
@@ -116,8 +114,8 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
           </div>
         </Row>
       </Group>
-      <Group title="Chunks" description="How the book is cut into requests. The defaults suit most books.">
-        <Row label="Chunk size" hint="Tokens of source text per request." htmlFor="def-chunk" error={problem('stages.translate.chunk_tokens')}>
+      <Group title={tr.chunks} description={tr.chunksDescription}>
+        <Row label={tr.chunkSize} hint={tr.chunkSizeHint} htmlFor="def-chunk" error={problem('stages.translate.chunk_tokens')}>
           <div className="flex items-center gap-2">
             <NumberField
               id="def-chunk"
@@ -128,15 +126,10 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
               onProblem={(p) => setProblems((x) => ({ ...x, 'stages.translate.chunk_tokens': p }))}
               onCommit={(v) => void panel.setDefault('stages.translate.chunk_tokens', v)}
             />
-            <span className="text-[0.82rem] text-muted-foreground">tokens</span>
+            <span className="text-[0.82rem] text-muted-foreground">{tr.tokens}</span>
           </div>
         </Row>
-        <Row
-          label="Context"
-          hint="Earlier paragraphs sent along so the tone carries over."
-          htmlFor="def-context"
-          error={problem('stages.translate.context.previous_blocks')}
-        >
+        <Row label={tr.context} hint={tr.contextHint} htmlFor="def-context" error={problem('stages.translate.context.previous_blocks')}>
           <div className="flex items-center gap-2">
             <NumberField
               id="def-context"
@@ -147,7 +140,7 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
               onProblem={(p) => setProblems((x) => ({ ...x, 'stages.translate.context.previous_blocks': p }))}
               onCommit={(v) => void panel.setDefault('stages.translate.context.previous_blocks', v)}
             />
-            <span className="text-[0.82rem] text-muted-foreground">paragraphs</span>
+            <span className="text-[0.82rem] text-muted-foreground">{tr.paragraphs}</span>
           </div>
         </Row>
       </Group>

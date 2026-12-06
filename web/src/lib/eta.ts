@@ -6,6 +6,7 @@
  * reflected within a few chunks. Paused time (the user's pause or a provider rate limit) is cut
  * out of the window, so it never drags the rate down.
  */
+import { getT } from '@/i18n'
 
 export interface EtaSample {
   /** When the chunk completed, in ms since the epoch (the event's `at`). */
@@ -83,20 +84,21 @@ export function estimate(state: EtaState, remainingTokens: number, now: number, 
 
 /** "about 2 h 15 min", "about 12 min", "less than a minute". */
 export function formatRemaining(ms: number | null): string {
-  if (ms === null) return 'Estimating time left…'
-  if (ms <= 0) return 'Finishing'
+  const t = getT().lib.remaining
+  if (ms === null) return t.estimating
+  if (ms <= 0) return t.finishing
   const minutes = Math.round(ms / 60_000)
-  if (minutes < 1) return 'Less than a minute left'
-  if (minutes < 60) return `About ${minutes} min left`
+  if (minutes < 1) return t.underAMinute
+  if (minutes < 60) return t.about(`${minutes} min`)
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
   if (hours >= 24) {
     const days = Math.floor(hours / 24)
     const h = hours % 24
-    return h ? `About ${days} d ${h} h left` : `About ${days} d left`
+    return t.about(h ? `${days} d ${h} h` : `${days} d`)
   }
   // Round to 5 minutes above an hour: more precision than that is noise.
   const rounded = Math.round(rest / 5) * 5
-  if (rounded === 60) return `About ${hours + 1} h left`
-  return rounded ? `About ${hours} h ${rounded} min left` : `About ${hours} h left`
+  if (rounded === 60) return t.about(`${hours + 1} h`)
+  return t.about(rounded ? `${hours} h ${rounded} min` : `${hours} h`)
 }

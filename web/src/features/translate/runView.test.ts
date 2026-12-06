@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { useLocale } from '@/i18n'
 import type { EngineOut } from '@/lib/api/types'
 import { job, project } from '@/lib/testing/fixtures'
 import {
@@ -86,6 +87,24 @@ describe('run phase', () => {
     expect(phaseText('needs_retry', book, 1)).toBe('1 paragraph needs another try')
     expect(phaseText('needs_retry', book, 3)).toBe('3 paragraphs need another try')
     expect(phaseText('rate_limited', book, 0)).toBe('Waiting for the rate limit')
+  })
+})
+
+describe('in other languages', () => {
+  afterEach(() => useLocale.setState({ locale: 'en' }))
+
+  it('writes the status line, the chapter fallback and the cost in the current language', () => {
+    const book = project()
+    useLocale.setState({ locale: 'es' })
+    expect(phaseText('running', book, 0)).toBe('Traduciendo One')
+    expect(phaseText('needs_retry', book, 1)).toBe('1 párrafo necesita otro intento')
+    expect(phaseText('needs_retry', book, 3)).toBe('3 párrafos necesitan otro intento')
+    expect(phaseText('not_started', book, 0)).toBe('Sin iniciar')
+    expect(chapterTitle(project({ documents: [{ ...book.documents[0], title: null }] }), 0)).toBe('Parte 1')
+    expect(costText(book.usage, engine({ subscription_based: true }))).toBe('Incluido en tu plan')
+    useLocale.setState({ locale: 'pt' })
+    expect(phaseText('rate_limited', book, 0)).toBe('Aguardando o limite de uso')
+    expect(groupFailedBlocks([{ id: '0000-00001', document_idx: 0, error: null }])[0].error).toBe('A tradução falhou.')
   })
 })
 

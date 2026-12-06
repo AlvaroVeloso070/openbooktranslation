@@ -1,7 +1,9 @@
 /**
  * BCP 47 language tags offered in the language pickers, with names from `Intl.DisplayNames`
- * (no data files, works offline). Any other well-formed tag can be typed in.
+ * (no data files, works offline), in the interface language. Any other well-formed tag can be
+ * typed in.
  */
+import { intlLocale, localized } from '@/i18n'
 
 export const COMMON_LANGUAGE_TAGS = [
   'af',
@@ -81,19 +83,29 @@ export function isLanguageTag(value: string): boolean {
   return TAG.test(value) && value.toLowerCase() !== 'auto'
 }
 
-let displayNames: Intl.DisplayNames | null | undefined
+/** One `Intl.DisplayNames` per interface language (null where the runtime has none). */
+const displayNames = new Map<string, Intl.DisplayNames | null>()
 
-/** "Portuguese (Brazil)" for `pt-BR`; the tag itself when the name is unknown. */
-export function languageName(tag: string): string {
-  if (displayNames === undefined) {
+function namesIn(locale: string): Intl.DisplayNames | null {
+  let names = displayNames.get(locale)
+  if (names === undefined) {
     try {
-      displayNames = new Intl.DisplayNames(['en'], { type: 'language' })
+      names = new Intl.DisplayNames([locale], { type: 'language' })
     } catch {
-      displayNames = null
+      names = null
     }
+    displayNames.set(locale, names)
   }
+  return names
+}
+
+/**
+ * The language's name in the interface language ("Portuguese (Brazil)" for `pt-BR` in English,
+ * "português (Brasil)" in Portuguese); the tag itself when the name is unknown.
+ */
+export function languageName(tag: string): string {
   try {
-    return displayNames?.of(tag) ?? tag
+    return namesIn(intlLocale())?.of(tag) ?? tag
   } catch {
     return tag
   }
@@ -104,10 +116,21 @@ export interface LanguageOption {
   name: string
 }
 
-export const LANGUAGE_OPTIONS: LanguageOption[] = COMMON_LANGUAGE_TAGS.map((tag) => ({
-  tag,
-  name: languageName(tag),
-})).sort((a, b) => a.name.localeCompare(b.name))
+const optionsByLocale = new Map<string, LanguageOption[]>()
+
+/** The common languages, named and sorted in the interface language. */
+export function languageOptions(): LanguageOption[] {
+  const locale = intlLocale()
+  let options = optionsByLocale.get(locale)
+  if (!options) {
+    options = COMMON_LANGUAGE_TAGS.map((tag) => ({ tag, name: languageName(tag) })).sort((a, b) => a.name.localeCompare(b.name, locale))
+    optionsByLocale.set(locale, options)
+  }
+  return options
+}
+
+/** {@link languageOptions} as a list that follows the interface language on every read. */
+export const LANGUAGE_OPTIONS: LanguageOption[] = localized(() => languageOptions())
 
 /** A sensible default target language: the browser's, unless it is the book's. */
 export function defaultTargetLanguage(): string {

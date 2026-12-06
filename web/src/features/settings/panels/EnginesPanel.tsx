@@ -15,6 +15,7 @@ import { EngineSetupActions } from '@/features/engineSetup/EngineSetupActions'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { getT, useT } from '@/i18n'
 import type { EngineOut } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { defaultEngine, useAppSettings } from '@/stores/appSettings'
@@ -27,6 +28,8 @@ import { Alert, Lead, SettingsGate } from '../parts'
 import { useSettingsPanel, type SettingsPanel } from '../useSettingsPanel'
 
 export function EnginesPanel() {
+  const t = useT()
+  const e = t.settings.engines
   const engines = useEngines((s) => s.engines)
   const status = useEngines((s) => s.status)
   const override = useServer((s) => s.health?.engine_override)
@@ -48,35 +51,35 @@ export function EnginesPanel() {
   return (
     <>
       <div className="flex items-start justify-between gap-4">
-        <Lead>Engines are the AI services that do the translating. Use the ones you already pay for, or run models on this computer.</Lead>
+        <Lead>{e.lead}</Lead>
         <Button size="sm" variant="outline" className="shrink-0" onClick={() => useUi.getState().set({ settingsOpen: false, onboardingOpen: true })}>
-          <Sparkles /> Set up an engine…
+          <Sparkles /> {e.setUp}
         </Button>
       </div>
       <SettingsGate panel={panel}>
         {status === 'error' && engines.length === 0 ? (
           <Alert>
-            <p>The engines could not be listed.</p>
+            <p>{e.listFailed}</p>
             <Button size="sm" variant="outline" className="mt-2" onClick={() => void useEngines.getState().load()}>
-              Try again
+              {t.common.retry}
             </Button>
           </Alert>
         ) : engines.length === 0 ? (
           <div className="grid place-items-center py-8 text-muted-foreground" role="status">
-            <Loader2 className="size-5 animate-spin" aria-label="Loading the engines" />
+            <Loader2 className="size-5 animate-spin" aria-label={e.loading} />
           </div>
         ) : (
           <div className="divide-y divide-border rounded-xl border border-border bg-card/50">
-            {shown.map((e) => (
+            {shown.map((engine) => (
               <EngineCard
-                key={e.id}
-                engine={e}
+                key={engine.id}
+                engine={engine}
                 panel={panel}
-                expanded={open === e.id}
-                onToggle={() => setChosen(open === e.id ? null : e.id)}
-                isDefault={current.id === e.id}
-                defaultModel={current.id === e.id ? current.model : null}
-                onUse={(model) => panel.save({ default_engine: e.id, default_model: model }, ['default_engine', 'default_model'])}
+                expanded={open === engine.id}
+                onToggle={() => setChosen(open === engine.id ? null : engine.id)}
+                isDefault={current.id === engine.id}
+                defaultModel={current.id === engine.id ? current.model : null}
+                onUse={(model) => panel.save({ default_engine: engine.id, default_model: model }, ['default_engine', 'default_model'])}
               />
             ))}
           </div>
@@ -88,7 +91,8 @@ export function EnginesPanel() {
         )}
         {override && (
           <p className="text-[0.8rem] text-muted-foreground">
-            The server was started with <code className="font-mono">--engine-override {override}</code>: every job runs on that engine whatever is chosen here.
+            {e.override.before} <code className="font-mono">--engine-override {override}</code>
+            {e.override.after}
           </p>
         )}
       </SettingsGate>
@@ -113,9 +117,10 @@ function EngineCard({
   defaultModel: string | null
   onUse: (model: string) => Promise<boolean>
 }) {
+  const e = useT().settings.engines
   const health = useEngines((s) => s.health[engine.id]?.result ?? null)
   const checking = useEngines((s) => !!s.health[engine.id]?.checking)
-  const pill = health ? HEALTH_TEXT[health.status] : { label: 'Not checked', tone: 'text-faint bg-foreground/[0.04]' }
+  const pill = health ? HEALTH_TEXT[health.status] : { label: e.notChecked, tone: 'text-faint bg-foreground/[0.04]' }
   const bodyId = `engine-${engine.id}`
 
   return (
@@ -130,12 +135,12 @@ function EngineCard({
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-2 text-[0.92rem]">
             {engine.display_name}
-            {isDefault && <span className="rounded-full bg-tint px-1.5 py-px text-[0.7rem] text-primary">Default</span>}
+            {isDefault && <span className="rounded-full bg-tint px-1.5 py-px text-[0.7rem] text-primary">{e.default}</span>}
           </p>
           <p className="text-[0.8rem] text-muted-foreground">{engineKind(engine)}</p>
         </div>
         <span className={cn('rounded-full px-2 py-0.5 text-[0.75rem]', pill.tone)} data-testid="engine-health">
-          {checking ? 'Checking…' : pill.label}
+          {checking ? e.checking : pill.label}
         </span>
         <ChevronDown className={cn('size-4 text-muted-foreground transition-transform duration-200', expanded && 'rotate-180')} />
       </button>
@@ -173,6 +178,7 @@ function ModelRow({
   defaultModel: string | null
   onUse: (model: string) => Promise<boolean>
 }) {
+  const e = useT().settings.engines
   const list = useEngines((s) => s.models[engine.id])
   const [loading, setLoading] = useState(!list)
   const [picked, setPicked] = useState<string | null>(null)
@@ -199,7 +205,7 @@ function ModelRow({
     setSaving(true)
     const ok = await onUse(model)
     setSaving(false)
-    if (ok) toast(`New books will use ${engine.display_name}`, { description: models.find((m) => m.id === model)?.display_name ?? model })
+    if (ok) toast(getT().settings.engines.willUse(engine.display_name), { description: models.find((m) => m.id === model)?.display_name ?? model })
   }
 
   return (
@@ -212,10 +218,10 @@ function ModelRow({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <label className="text-[0.88rem]" htmlFor={id}>
-            {isDefault ? 'Model for new books' : 'Model'}
+            {isDefault ? e.modelForNew : e.model}
           </label>
           {loading ? (
-            <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Loading the models" />
+            <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label={e.loadingModels} />
           ) : models.length > 0 ? (
             <Select
               value={value ?? undefined}
@@ -226,7 +232,7 @@ function ModelRow({
               disabled={saving}
             >
               <SelectTrigger id={id} className="min-w-48">
-                <SelectValue placeholder="Choose a model" />
+                <SelectValue placeholder={e.chooseModel} />
               </SelectTrigger>
               <SelectContent position="popper">
                 {models.map((m) => (
@@ -244,14 +250,14 @@ function ModelRow({
               value={typed || (isDefault ? (defaultModel ?? '') : '')}
               onChange={(e) => setTyped(e.target.value)}
               onBlur={() => isDefault && typed.trim() && typed.trim() !== defaultModel && void use(typed.trim())}
-              placeholder="Model name"
+              placeholder={e.modelName}
               className="h-8 w-48 font-mono text-[0.82rem]"
             />
           )}
         </div>
         {!isDefault && (
           <Button size="sm" variant="ghost" disabled={saving || !(value ?? typed.trim())} onClick={() => void use((value ?? typed.trim()) as string)}>
-            {saving && <Loader2 className="animate-spin" />} Use for new books
+            {saving && <Loader2 className="animate-spin" />} {e.useForNew}
           </Button>
         )}
       </div>

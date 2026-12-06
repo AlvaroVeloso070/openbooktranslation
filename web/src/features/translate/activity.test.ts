@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { useLocale } from '@/i18n'
 import type { JobEvent } from '@/lib/api/types'
 import { job } from '@/lib/testing/fixtures'
 import { FEED_LIMIT, activityFromEndedJob, activityFromEvent, describeActivity, pushActivity, type ActivityItem } from './activity'
@@ -17,6 +18,8 @@ const text = (e: JobEvent) => {
   const item = activityFromEvent(e)
   return item ? describeActivity({ ...item, id: 1 }, chapter) : null
 }
+
+afterEach(() => useLocale.setState({ locale: 'en' }))
 
 describe('activity feed', () => {
   it('ends the run for a job that ended before its stream connected', () => {
@@ -73,6 +76,18 @@ describe('activity feed', () => {
       tone: 'warn',
     })
     expect(text(event('stage.failed', { stage: 'metadata' }))).toEqual({ text: 'Could not translate the title.', tone: 'warn' })
+  })
+
+  it('writes the lines in the current language when they are shown', () => {
+    const chunk = activityFromEvent(event('chunk.failed', { block_ids: ['0000-00003', '0000-00004'] }))!
+    const title = activityFromEvent(event('stage.started', { stage: 'metadata' }))!
+    useLocale.setState({ locale: 'pt' })
+    expect(describeActivity({ ...chunk, id: 1 }, chapter).text).toBe('One: 2 parágrafos falharam. O mecanismo não conseguiu traduzir.')
+    expect(describeActivity({ ...title, id: 2 }, chapter).text).toBe('Traduzindo o título…')
+    expect(text(event('job.paused', { reason: 'rate_limited' }))?.text).toBe('Limite de uso atingido, aguardando')
+    useLocale.setState({ locale: 'es' })
+    expect(describeActivity({ ...chunk, id: 1 }, chapter).text).toBe('One: 2 párrafos fallaron. El motor no pudo traducirlo.')
+    expect(text(event('job.failed', { error: 'disco lleno' }))?.text).toBe('La ejecución se detuvo: disco lleno')
   })
 
   it('keeps the newest lines first, up to the limit', () => {

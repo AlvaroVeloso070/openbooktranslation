@@ -1,7 +1,8 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { counts, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
+import { useLocale } from '@/i18n'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 
 const books = [
@@ -160,6 +161,25 @@ describe('Library', () => {
     fail = false
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await loaded()).toBeInTheDocument()
+  })
+
+  it('speaks Portuguese and Spanish, and follows a change of language', async () => {
+    useLocale.setState({ locale: 'pt' })
+    mockApi({ 'GET /api/projects': books })
+    const { user } = renderApp('/')
+    expect(await screen.findByRole('list', { name: 'Livros' })).toBeInTheDocument()
+    expect(screen.getByText('3 livros')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Em andamento' })).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Buscar títulos e autores')).toBeInTheDocument()
+    expect(screen.getByText(/· 12 capítulos$/)).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox'), 'nothing like it')
+    expect(screen.getByText('Nenhum livro corresponde a “nothing like it”')).toBeInTheDocument()
+
+    act(() => useLocale.setState({ locale: 'es' }))
+    expect(screen.getByText('Ningún libro coincide con “nothing like it”')).toBeInTheDocument()
+    expect(screen.getByText('3 libros')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Añadir libro/ })).toBeInTheDocument()
   })
 
   it('refreshes while a book is being translated', async () => {

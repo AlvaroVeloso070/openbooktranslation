@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { activeBooks, livePercent } from '@/features/library/libraryView'
 import { requestQuit } from '@/features/system/quit'
+import { useT } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useLibrary, useLibraryBook } from '@/stores/library'
 import { useServer } from '@/stores/server'
@@ -57,6 +58,7 @@ function ServerStatus() {
   const health = useServer((s) => s.health)
   const offline = useServer((s) => s.offline)
   const openSettings = useUi((s) => s.openSettings)
+  const t = useT().shell.sidebar
   // The default engine (E12 settings) and its last on-demand health check; no check runs here.
   const settings = useAppSettings((s) => s.settings)
   const presets = useAppSettings((s) => s.presets)
@@ -69,14 +71,14 @@ function ServerStatus() {
   }, [])
   const showEngine = !!health && !health.engine_override && !!engineName
   const label = offline
-    ? 'Server not reachable'
+    ? t.offline
     : health
       ? health.engine_override
-        ? `Fake engine · ${health.version}`
+        ? t.fakeEngine(health.version)
         : showEngine
           ? `${shortEngineName(engineName)}${engineHealth ? ` · ${HEALTH_TEXT[engineHealth.status].label}` : ''}`
-          : `Local · ${health.version}`
-      : 'Connecting…'
+          : t.local(health.version)
+      : t.connecting
   const dot = offline
     ? 'bg-destructive'
     : showEngine && engineHealth
@@ -92,7 +94,7 @@ function ServerStatus() {
     <button
       type="button"
       onClick={() => (showEngine && engine ? openSettings('engines', engine.id) : openSettings('about'))}
-      title={showEngine && health ? `New books use ${engineName}${engineHealth ? '' : ' (not checked yet)'}. Version ${health.version}.` : undefined}
+      title={showEngine && health ? t.engineTitle(engineName, !!engineHealth, health.version) : undefined}
       className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring outline-none"
     >
       <span className={cn('size-1.5 shrink-0 rounded-full', dot)} />
@@ -104,12 +106,13 @@ function ServerStatus() {
 /** The ⋯ menu in the footer: About, and Quit (stops the local server, E14-1). */
 function AppMenu() {
   const openSettings = useUi((s) => s.openSettings)
+  const t = useT().shell.sidebar
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label="More"
+          aria-label={t.more}
           className="grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <MoreHorizontal className="size-4" />
@@ -117,11 +120,11 @@ function AppMenu() {
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="w-52">
         <DropdownMenuItem onSelect={() => openSettings('about')}>
-          <Info /> About OpenBookTranslation
+          <Info /> {t.about}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={requestQuit}>
-          <Power /> Quit
+          <Power /> {t.quit}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -136,6 +139,8 @@ export function Sidebar() {
   const live = useLibrary((s) => s.live)
   const details = useLibrary((s) => (slug && s.details?.slug === slug ? s.details : null))
   const openSettings = useUi((s) => s.openSettings)
+  const t = useT()
+  const sb = t.shell.sidebar
   const active = activeBooks(books)
   // Paragraphs to look at in Review: failed ones and those with open findings.
   const failed = (details ?? book)?.progress.failed ?? 0
@@ -155,14 +160,14 @@ export function Sidebar() {
           className="flex h-7 w-full items-center gap-2 rounded-md bg-foreground/[0.045] px-2 text-[0.9rem] text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Search className="size-3.5" />
-          <span className="flex-1 text-left">Search</span>
+          <span className="flex-1 text-left">{sb.search}</span>
           <kbd className="font-sans text-xs text-faint">{modKey()}K</kbd>
         </button>
       </div>
 
-      <nav className="mt-3 flex-1 overflow-y-auto px-3 pb-3" aria-label="Main">
+      <nav className="mt-3 flex-1 overflow-y-auto px-3 pb-3" aria-label={sb.main}>
         <NavItem to="/" icon={<Library />} active={location.pathname === '/'} trailing={books.length || undefined}>
-          Library
+          {sb.library}
         </NavItem>
 
         <AnimatePresence initial={false}>
@@ -187,7 +192,7 @@ export function Sidebar() {
                 )}
                 <span className="truncate font-book text-[0.95rem] text-foreground/90">{book?.title ?? ' '}</span>
               </div>
-              <div className="space-y-px" role="group" aria-label="This book">
+              <div className="space-y-px" role="group" aria-label={sb.thisBook}>
                 {BOOK_SECTIONS.map((section) => {
                   const to = bookPath(slug, section.id)
                   return (
@@ -198,7 +203,7 @@ export function Sidebar() {
                       active={location.pathname === to}
                       trailing={section.id === 'review' && toReview ? toReview : undefined}
                     >
-                      {section.label}
+                      {t.shell.sections[section.id]}
                     </NavItem>
                   )
                 })}
@@ -209,7 +214,7 @@ export function Sidebar() {
 
         {active.length > 0 && (
           <>
-            <SectionLabel>In progress</SectionLabel>
+            <SectionLabel>{sb.inProgress}</SectionLabel>
             <div className="space-y-px">
               {active.map((b) => {
                 const paused = b.latest_job?.status === 'paused'
@@ -222,7 +227,7 @@ export function Sidebar() {
                   >
                     <Ring value={pct} size={15} />
                     <span className="min-w-0 flex-1 truncate">{b.title}</span>
-                    <span className={cn('text-xs tabular', paused ? 'text-warn' : 'text-faint')}>{paused ? 'Paused' : `${Math.floor(pct)}%`}</span>
+                    <span className={cn('text-xs tabular', paused ? 'text-warn' : 'text-faint')}>{paused ? sb.paused : `${Math.floor(pct)}%`}</span>
                   </Link>
                 )
               })}
@@ -238,13 +243,15 @@ export function Sidebar() {
             <button
               type="button"
               onClick={() => openSettings()}
-              aria-label="Settings"
+              aria-label={sb.settings}
               className="grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Settings className="size-4 transition-transform duration-500 ease-out hover:rotate-90" />
             </button>
           </TooltipTrigger>
-          <TooltipContent side="top">Settings {modKey()},</TooltipContent>
+          <TooltipContent side="top">
+            {sb.settings} {modKey()},
+          </TooltipContent>
         </Tooltip>
         <AppMenu />
       </div>

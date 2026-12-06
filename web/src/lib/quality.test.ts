@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest'
-import { diffWords, stageText, type DiffPart } from './quality'
+import { afterEach, describe, expect, it } from 'vitest'
+import { useLocale } from '@/i18n'
+import { CHECK_LABELS, diffWords, stageText, type DiffPart } from './quality'
+
+afterEach(() => useLocale.setState({ locale: 'en' }))
 
 describe('stage lines on the Run screen', () => {
   it('describe the analysis', () => {
@@ -19,6 +22,21 @@ describe('stage lines on the Run screen', () => {
       'Checks: 5 findings in 2 blocks; the engine corrected 2 blocks.',
     )
     expect(stageText('review', 'failed', {})).toBe('The review stopped early.')
+  })
+})
+
+describe('stage lines in other languages', () => {
+  it('speak Portuguese and Spanish', () => {
+    useLocale.setState({ locale: 'pt' })
+    expect(stageText('analyze', 'completed', { added: 1 })).toBe('Análise: 1 nova entrada no glossário.')
+    expect(stageText('review', 'completed', { llm_pass: true, findings: 5, flagged: 2, revised: 1 })).toBe(
+      'Verificações: 5 problemas em 2 blocos; o mecanismo corrigiu 1 bloco.',
+    )
+    expect(CHECK_LABELS.untranslated).toBe('Não traduzido')
+    useLocale.setState({ locale: 'es' })
+    expect(stageText('analyze', 'failed', {})).toBe('El análisis falló (error desconocido); la traducción continuó sin él.')
+    expect(stageText('review', 'running', { llm_pass: true }, 3)).toBe('Revisando la traducción (3 bloques corregidos hasta ahora)…')
+    expect(CHECK_LABELS.glossary).toBe('Glosario')
   })
 })
 

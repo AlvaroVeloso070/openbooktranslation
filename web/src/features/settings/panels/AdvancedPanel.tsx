@@ -8,24 +8,22 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { getT, useT } from '@/i18n'
 import { SOURCE_TEXT } from '../labels'
 import { Alert, Cmd, Group, Lead, NumberField, Row, SettingsGate } from '../parts'
 import { useSettingsPanel } from '../useSettingsPanel'
 import type { LogLevel, SettingSource } from '../settingsApi'
 
-const LOG_LEVELS: { value: LogLevel; label: string }[] = [
-  { value: 'ERROR', label: 'Errors' },
-  { value: 'WARNING', label: 'Warnings' },
-  { value: 'INFO', label: 'Normal' },
-  { value: 'DEBUG', label: 'Everything' },
-]
+const LOG_LEVELS = ['ERROR', 'WARNING', 'INFO', 'DEBUG'] as const satisfies readonly LogLevel[]
 
 function Source({ source, flag, env }: { source: SettingSource; flag: string; env: string }) {
+  const t = useT()
   const how = source === 'flag' ? `${SOURCE_TEXT.flag} (${flag})` : source === 'env' ? `${SOURCE_TEXT.env} (${env})` : SOURCE_TEXT[source]
-  return <span data-testid="setting-source">Set when the server starts: {how}.</span>
+  return <span data-testid="setting-source">{t.settings.advanced.setWhenStarts(how)}</span>
 }
 
 export function AdvancedPanel() {
+  const a = useT().settings.advanced
   const panel = useSettingsPanel()
   const [problem, setProblem] = useState<string | null>(null)
   const s = panel.settings
@@ -34,21 +32,21 @@ export function AdvancedPanel() {
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text)
-      toast('Copied the folder’s path')
+      toast(getT().settings.advanced.copied)
     } catch {
-      toast.error('The browser did not allow copying. Select the path and copy it.')
+      toast.error(getT().settings.advanced.copyFailed)
     }
   }
 
   return (
     <>
-      <Lead>Where the app keeps your books and how the local server runs.</Lead>
+      <Lead>{a.lead}</Lead>
       <SettingsGate panel={panel}>
         {s && (
           <>
             <Group>
               <Row
-                label="Library folder"
+                label={a.libraryFolder}
                 hint={
                   <>
                     <span className="block select-all break-all font-mono text-foreground/80" data-testid="data-dir">
@@ -59,21 +57,20 @@ export function AdvancedPanel() {
                 }
               >
                 <Button size="sm" variant="outline" onClick={() => void copy(s.data_dir.value)}>
-                  <Copy /> Copy path
+                  <Copy /> {a.copyPath}
                 </Button>
               </Row>
               <Row
-                label="Address"
+                label={a.address}
                 hint={
                   <>
                     <span className="font-mono text-foreground/80" data-testid="address">
-                      {s.host.value}:{s.port.value === 0 ? 'any free port' : s.port.value}
+                      {s.host.value}:{s.port.value === 0 ? a.anyPort : s.port.value}
                     </span>{' '}
-                    {s.host.value === '127.0.0.1' || s.host.value === 'localhost' || s.host.value === '::1'
-                      ? 'Only this computer can connect.'
-                      : 'Other computers on the network may connect.'}
+                    {s.host.value === '127.0.0.1' || s.host.value === 'localhost' || s.host.value === '::1' ? a.localOnly : a.networkOpen}
                     <br />
-                    <Source source={s.host.source} flag="--host" env="OBT_HOST" /> {s.port.source !== s.host.source && <>Port: {SOURCE_TEXT[s.port.source]}.</>}
+                    <Source source={s.host.source} flag="--host" env="OBT_HOST" />{' '}
+                    {s.port.source !== s.host.source && <>{a.port(SOURCE_TEXT[s.port.source])}</>}
                   </>
                 }
               >
@@ -82,15 +79,15 @@ export function AdvancedPanel() {
             </Group>
             <Group>
               <Row
-                label="Log detail"
+                label={a.logDetail}
                 htmlFor="adv-log"
                 hint={
                   overridden('log_level') ? (
                     <>
-                      <Cmd>OBT_LOG_LEVEL</Cmd> sets it while the server runs; this choice applies when the server starts without it.
+                      <Cmd>OBT_LOG_LEVEL</Cmd> {a.logEnvOverride}
                     </>
                   ) : (
-                    'What the log in the library folder records. Applies at once.'
+                    a.logHint
                   )
                 }
                 error={panel.error('log_level')}
@@ -101,20 +98,15 @@ export function AdvancedPanel() {
                   </SelectTrigger>
                   <SelectContent position="popper">
                     {LOG_LEVELS.map((l) => (
-                      <SelectItem key={l.value} value={l.value}>
-                        {l.label}
+                      <SelectItem key={l} value={l}>
+                        {a.logLevels[l]}
                       </SelectItem>
                     ))}
-                    {!LOG_LEVELS.some((l) => l.value === s.log_level) && <SelectItem value={s.log_level}>{s.log_level}</SelectItem>}
+                    {!LOG_LEVELS.some((l) => l === s.log_level) && <SelectItem value={s.log_level}>{s.log_level}</SelectItem>}
                   </SelectContent>
                 </Select>
               </Row>
-              <Row
-                label="Largest book to add"
-                htmlFor="adv-upload"
-                hint="Bigger files are refused when you add them."
-                error={problem ?? panel.error('max_upload_mb')}
-              >
+              <Row label={a.maxUpload} htmlFor="adv-upload" hint={a.maxUploadHint} error={problem ?? panel.error('max_upload_mb')}>
                 <div className="flex items-center gap-2">
                   <NumberField
                     id="adv-upload"
@@ -131,7 +123,7 @@ export function AdvancedPanel() {
             {s.restart_required && (
               <Alert tone="warn">
                 <p>
-                  Restart the server (stop it and run <Cmd>obt serve</Cmd> again) for the change to apply.
+                  {a.restart.before} <Cmd>obt serve</Cmd> {a.restart.after}
                 </p>
               </Alert>
             )}

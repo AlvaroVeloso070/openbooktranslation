@@ -6,6 +6,7 @@
 import { Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useParams } from 'react-router'
+import { useT } from '@/i18n'
 import type { ApiError } from '@/lib/api/client'
 import { api } from '@/lib/api/client'
 import type { ProjectOut } from '@/lib/api/types'
@@ -16,6 +17,7 @@ type State = { slug: string; book: ProjectOut | null; error: ApiError | null }
 
 export function BookRoute() {
   const { slug = '' } = useParams()
+  const t = useT()
   const [state, setState] = useState<State>({ slug, book: null, error: null })
   // The slug on screen: answers for a book the user has left are dropped.
   const shown = useRef(slug)
@@ -48,22 +50,23 @@ export function BookRoute() {
   if (!current.book)
     return (
       <div className="grid h-full place-items-center text-muted-foreground" role="status">
-        <Loader2 className="size-5 animate-spin" aria-label="Loading the book" />
+        <Loader2 className="size-5 animate-spin" aria-label={t.book.route.loading} />
       </div>
     )
   return <Outlet context={{ book: current.book, reload } satisfies BookContext} />
 }
 
 function BookError({ error }: { error: ApiError }) {
+  const t = useT().book.route
   const missing = error.status === 404
   return (
     <div className="grid h-full place-items-center p-10 text-center">
       <div className="max-w-md">
-        <h1 className="font-book text-xl">{missing ? 'This book is not in your library' : 'The book could not be opened'}</h1>
+        <h1 className="font-book text-xl">{missing ? t.notInLibrary : t.couldNotOpen}</h1>
         <p className="mt-1.5 text-muted-foreground">
-          {missing ? 'It may have been removed.' : error.message}{' '}
+          {missing ? t.mayBeRemoved : error.message}{' '}
           <Link to="/" className="text-primary underline-offset-4 hover:underline">
-            Back to the library
+            {t.backToLibrary}
           </Link>
         </p>
       </div>

@@ -21,6 +21,7 @@ import { Toolbar } from '@/components/Toolbar'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useBook } from '@/features/book/useBook'
+import { getT, useT } from '@/i18n'
 import { api, ApiError, reportError } from '@/lib/api/client'
 import type { BlockOut, DocumentOut, FindingOut, PlaceholderProblem, ProjectOut } from '@/lib/api/types'
 import { langName } from '@/lib/format'
@@ -63,13 +64,14 @@ export function ReviewPage() {
 }
 
 function NothingToReview({ book }: { book: ProjectOut }) {
+  const t = useT().review
   return (
     <div className="grid flex-1 place-items-center p-10 text-center">
       <div className="max-w-md">
-        <p className="font-book text-xl text-foreground/90">Nothing to review yet</p>
-        <p className="mt-2 text-muted-foreground">Paragraphs show up here as soon as they are translated.</p>
+        <p className="font-book text-xl text-foreground/90">{t.nothingYet}</p>
+        <p className="mt-2 text-muted-foreground">{t.nothingYetBody}</p>
         <Button className="mt-5" asChild>
-          <Link to={bookPath(book.slug)}>Translate this book</Link>
+          <Link to={bookPath(book.slug)}>{t.translateThisBook}</Link>
         </Button>
       </div>
     </div>
@@ -81,6 +83,7 @@ function NothingToReview({ book }: { book: ProjectOut }) {
 function ReviewTools({ book, reload }: { book: ProjectOut; reload: () => Promise<ProjectOut | null> }) {
   const { filter, query, issues } = useReviewStore(useShallow((s) => ({ filter: s.filter, query: s.query, issues: s.issues })))
   const [checking, setChecking] = useState(false)
+  const t = useT().review
   const { setFilter, setQuery } = useReviewStore.getState()
   const attention = issues ? book.documents.reduce((n, d) => n + chapterIssues(d, issues), 0) : book.progress.failed + book.findings.blocks
   const { edited, failed } = book.progress
@@ -89,11 +92,7 @@ function ReviewTools({ book, reload }: { book: ProjectOut; reload: () => Promise
     setChecking(true)
     try {
       const result = await api.runQa(book.slug)
-      toast.success(
-        result.findings === 0
-          ? `Checked ${result.checked} paragraphs. Nothing to fix.`
-          : `Checked ${result.checked} paragraphs: ${result.findings} ${result.findings === 1 ? 'finding' : 'findings'} in ${result.flagged}.`,
-      )
+      toast.success(getT().review.checked(result.checked, result.findings, result.flagged))
       useReviewStore.getState().reset()
       void reload()
     } catch {
@@ -105,19 +104,38 @@ function ReviewTools({ book, reload }: { book: ProjectOut; reload: () => Promise
 
   const count = (n: number) => <span className="text-[0.78rem] text-faint tabular">{n}</span>
   const items: { value: ReviewFilter; label: ReactNode }[] = [
-    { value: 'all', label: 'All' },
+    { value: 'all', label: t.filters.all },
     {
       value: 'attention',
-      label: <>Needs attention {attention > 0 && <span className="rounded-full bg-warn/20 px-1.5 text-[0.75rem] text-foreground tabular">{attention}</span>}</>,
+      label: (
+        <>
+          {t.filters.attention} {attention > 0 && <span className="rounded-full bg-warn/20 px-1.5 text-[0.75rem] text-foreground tabular">{attention}</span>}
+        </>
+      ),
     },
-    { value: 'corrected', label: 'Corrected' },
-    { value: 'edited', label: <>Edited {count(edited)}</> },
+    { value: 'corrected', label: t.filters.corrected },
+    {
+      value: 'edited',
+      label: (
+        <>
+          {t.filters.edited} {count(edited)}
+        </>
+      ),
+    },
   ]
-  if (failed > 0 || filter === 'failed') items.push({ value: 'failed', label: <>Failed {count(failed)}</> })
+  if (failed > 0 || filter === 'failed')
+    items.push({
+      value: 'failed',
+      label: (
+        <>
+          {t.filters.failed} {count(failed)}
+        </>
+      ),
+    })
 
   return (
     <>
-      <Segmented aria-label="Show" value={filter} onValueChange={setFilter} items={items} />
+      <Segmented aria-label={t.show} value={filter} onValueChange={setFilter} items={items} />
       <label className="relative ml-1.5 flex items-center">
         <Search className="pointer-events-none absolute left-2 size-3.5 text-faint" />
         <input
@@ -133,12 +151,12 @@ function ReviewTools({ book, reload }: { book: ProjectOut; reload: () => Promise
               e.currentTarget.blur()
             }
           }}
-          placeholder="Search"
-          aria-label="Search the text"
+          placeholder={t.search}
+          aria-label={t.searchLabel}
           className="h-7 w-44 rounded-md bg-foreground/[0.05] pl-7 pr-6 text-[0.88rem] outline-none transition-[width,background-color] placeholder:text-faint focus:w-56 focus:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden"
         />
         {query && (
-          <button type="button" aria-label="Clear the search" onClick={() => setQuery('')} className="absolute right-1.5 text-faint hover:text-foreground">
+          <button type="button" aria-label={t.clearSearch} onClick={() => setQuery('')} className="absolute right-1.5 text-faint hover:text-foreground">
             <X className="size-3.5" />
           </button>
         )}
@@ -146,10 +164,10 @@ function ReviewTools({ book, reload }: { book: ProjectOut; reload: () => Promise
       <Tooltip>
         <TooltipTrigger asChild>
           <Button variant="ghost" size="sm" onClick={() => void runChecks()} disabled={checking}>
-            {checking ? <Loader2 className="animate-spin" /> : <ShieldCheck />} {checking ? 'Checking…' : 'Run checks'}
+            {checking ? <Loader2 className="animate-spin" /> : <ShieldCheck />} {checking ? t.checking : t.runChecks}
           </Button>
         </TooltipTrigger>
-        <TooltipContent>Check formatting, length, untranslated text, the glossary and stray markup again</TooltipContent>
+        <TooltipContent>{t.runChecksHint}</TooltipContent>
       </Tooltip>
     </>
   )
@@ -173,6 +191,9 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
   const running = book.latest_job?.status === 'running'
   const engine = useEngineModels(book.engine.id)
   const reduce = useReducedMotion()
+  // Also re-renders the language names in the current language.
+  const t = useT().review
+  const chapterFallback = t.chapter
 
   const [selected, setSelected] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
@@ -191,10 +212,10 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
       .filter((d) => chapterMayMatch(d, filter, issues) || chapters[d.idx]?.items.some((b) => b.id === selected))
       .map((doc) => {
         const chapter = chapters[doc.idx]
-        return { doc, title: doc.title ?? `Chapter ${doc.idx + 1}`, chapter, blocks: (chapter?.items ?? []).filter(keep), complete: isComplete(chapter) }
+        return { doc, title: doc.title ?? chapterFallback(doc.idx + 1), chapter, blocks: (chapter?.items ?? []).filter(keep), complete: isComplete(chapter) }
       })
       .filter((g) => !g.complete || g.blocks.length > 0)
-  }, [book.documents, chapters, filter, query, issues, selected])
+  }, [book.documents, chapters, filter, query, issues, selected, chapterFallback])
   const visible = useMemo(() => groups.flatMap((g) => g.blocks), [groups])
   const ids = useMemo(() => visible.map((b) => b.id), [visible])
 
@@ -265,7 +286,7 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
     async (id: string, text: string) => {
       try {
         changed(await api.editBlock(slug, id, text))
-        toast('Put the earlier translation back.')
+        toast(getT().review.restored)
       } catch {
         // The client showed the server's message.
       }
@@ -279,7 +300,8 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
       try {
         changed(await api.editBlock(slug, b.id, text, { toast: false }))
         setEditing(null)
-        toast.success('Edit saved', before != null ? { action: { label: 'Undo', onClick: () => void restore(b.id, before) } } : undefined)
+        const r = getT().review
+        toast.success(r.editSaved, before != null ? { action: { label: r.undo, onClick: () => void restore(b.id, before) } } : undefined)
         return null
       } catch (error) {
         if (error instanceof ApiError && error.problems.length > 0) return error.problems
@@ -294,7 +316,7 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
     async (b: BlockOut, request: RetranslateRequest) => {
       setAskFor(null)
       if (running) {
-        toast.error('Pause the translation to retranslate single paragraphs.')
+        toast.error(getT().review.pauseToRetranslate)
         return
       }
       const store = useReviewStore.getState()
@@ -304,8 +326,9 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
         const { block } = await reviewApi.retranslate(slug, b.id, { force: b.status === 'edited', note: request.note, model: request.model })
         changed(block)
         const before = b.translation
-        if (block.translation === before && b.status !== 'failed') toast('The engine gave the same translation again.')
-        else toast.success('Translated again', before != null ? { action: { label: 'Undo', onClick: () => void restore(b.id, before) } } : undefined)
+        const r = getT().review
+        if (block.translation === before && b.status !== 'failed') toast(r.sameAgain)
+        else toast.success(r.translatedAgain, before != null ? { action: { label: r.undo, onClick: () => void restore(b.id, before) } } : undefined)
       } catch {
         // The client showed the server's message (rate limit, sign-in, timeout, ...).
       } finally {
@@ -330,7 +353,8 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
     async (b: BlockOut, f: FindingOut) => {
       try {
         changed(await reviewApi.dismiss(slug, b.id, f.check))
-        toast(`Marked “${CHECK_LABELS[f.check]}” as fine`, { action: { label: 'Undo', onClick: () => void undismiss(b, f) } })
+        const r = getT().review
+        toast(r.markedFine(CHECK_LABELS[f.check]), { action: { label: r.undo, onClick: () => void undismiss(b, f) } })
       } catch {
         // The client showed the server's message.
       }
@@ -412,12 +436,12 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
   const allLoaded = groups.every((g) => g.complete)
   const status =
     filter === 'all' && !searching
-      ? `${total} paragraphs`
+      ? t.count(total)
       : allLoaded
-        ? `Showing ${visible.length} of ${total} paragraphs`
+        ? t.showing(visible.length, total)
         : searching
-          ? `Searching… ${visible.length} found so far`
-          : `Showing ${visible.length} of ${total} paragraphs so far`
+          ? t.searchingFound(visible.length)
+          : t.showingSoFar(visible.length, total)
 
   return (
     <>
@@ -431,13 +455,17 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
           // Focusable, so the list scrolls with the keyboard before a paragraph is selected.
           tabIndex={0}
           role="region"
-          aria-label="Paragraphs"
+          aria-label={t.paragraphsRegion}
           data-testid="review-list"
         >
           <div className="mx-auto max-w-[74rem] px-10 pb-24">
             <div className="sticky top-0 z-20 -mx-10 grid grid-cols-2 gap-x-12 border-b border-border/70 bg-background px-10 py-2.5 text-[0.8rem] text-faint">
-              <span>Original · {langName(book.source_language ?? book.book_language)}</span>
-              <span>Translation · {langName(book.target_language)}</span>
+              <span>
+                {t.original} · {langName(book.source_language ?? book.book_language)}
+              </span>
+              <span>
+                {t.translation} · {langName(book.target_language)}
+              </span>
             </div>
             {groups.map((g) => (
               <section
@@ -487,14 +515,14 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
       <footer className="flex h-8 shrink-0 items-center gap-4 border-t border-border/70 px-5 text-[0.8rem] text-faint">
         <span className="tabular" role="status">
           {status}
-          {attention > 0 && ` · ${attention} need attention`}
+          {attention > 0 && t.needAttention(attention)}
         </span>
         <span className="ml-auto flex items-center gap-3">
-          <Hint keys={['J', 'K']}>move</Hint>
-          <Hint keys={['N']}>next issue</Hint>
-          <Hint keys={['↵']}>edit</Hint>
-          <Hint keys={[keys.retranslate]}>retranslate</Hint>
-          <Hint keys={['/']}>search</Hint>
+          <Hint keys={['J', 'K']}>{t.hints.move}</Hint>
+          <Hint keys={['N']}>{t.hints.nextIssue}</Hint>
+          <Hint keys={['↵']}>{t.hints.edit}</Hint>
+          <Hint keys={[keys.retranslate]}>{t.hints.retranslate}</Hint>
+          <Hint keys={['/']}>{t.hints.search}</Hint>
         </span>
       </footer>
     </>
@@ -518,23 +546,25 @@ function MoreBlocks({
   observe: (el: HTMLElement | null) => (() => void) | undefined
 }) {
   const load = () => void useReviewStore.getState().loadMore(idx)
+  const t = useT()
   return (
     <div ref={observe} data-chapter={idx} style={remaining != null ? { height: `${Math.max(remaining, 1) * ROW_REM}rem` } : undefined}>
       <div className="sticky top-12 flex items-center gap-2 py-4 text-[0.85rem] text-faint">
         {chapter?.error ? (
           <>
-            These paragraphs could not be loaded.
+            {t.review.couldNotLoad}
             <Button variant="ghost" size="xs" onClick={load}>
-              Try again
+              {t.common.retry}
             </Button>
           </>
         ) : chapter?.loading || !chapter ? (
           <>
-            <Loader2 className="size-3.5 animate-spin" /> Loading paragraphs…
+            <Loader2 className="size-3.5 animate-spin" /> {t.review.loadingParagraphs}
           </>
         ) : (
           <Button variant="ghost" size="xs" onClick={load}>
-            Show more{remaining != null && ` (${remaining} left)`}
+            {t.review.showMore}
+            {remaining != null && t.review.left(remaining)}
           </Button>
         )}
       </div>
@@ -554,17 +584,18 @@ function Hint({ keys, children }: { keys: string[]; children: ReactNode }) {
 }
 
 function EmptyList({ filter, query }: { filter: ReviewFilter; query: string }) {
+  const e = useT().review.empty
   const text = query.trim()
-    ? { title: `No paragraph contains “${query.trim()}”`, body: 'The search looks in the original and the translation.' }
+    ? { title: e.search(query.trim()), body: e.searchBody }
     : filter === 'attention'
-      ? { title: 'Nothing needs attention', body: 'Every paragraph is translated and passes the checks.' }
+      ? { title: e.attention, body: e.attentionBody }
       : filter === 'edited'
-        ? { title: 'No edits yet', body: 'Paragraphs you change show up here.' }
+        ? { title: e.edited, body: e.editedBody }
         : filter === 'failed'
-          ? { title: 'Nothing failed', body: 'The engine translated every paragraph it was given.' }
+          ? { title: e.failed, body: e.failedBody }
           : filter === 'corrected'
-            ? { title: 'No corrections', body: 'The review pass did not change any paragraph.' }
-            : { title: 'Nothing to show', body: 'This book has no paragraphs to review.' }
+            ? { title: e.corrected, body: e.correctedBody }
+            : { title: e.all, body: e.allBody }
   return (
     <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="py-24 text-center">
       {filter === 'attention' && !query.trim() && (

@@ -8,6 +8,7 @@ import { Onboarding } from '@/features/onboarding/Onboarding'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
 import { QuitDialog, StoppedScreen } from '@/features/system/QuitDialog'
 import { useUpdateNotice } from '@/features/system/updateNotice'
+import { useApplyLocale, useT } from '@/i18n'
 import { useApplyTheme, useResolvedTheme } from '@/lib/theme'
 import { useAppearance } from '@/stores/appearance'
 import { useLibrary } from '@/stores/library'
@@ -98,6 +99,8 @@ function useDropToImport(): boolean {
 
 export function AppShell() {
   useApplyTheme()
+  useApplyLocale()
+  const t = useT()
   useShellShortcuts()
   const dragging = useDropToImport()
   const theme = useResolvedTheme()
@@ -126,7 +129,7 @@ export function AppShell() {
           type="file"
           hidden
           accept={BOOK_ACCEPT}
-          aria-label="Book file"
+          aria-label={t.shell.drop.bookFile}
           onChange={(e) => {
             const file = e.target.files?.[0]
             if (file) useUi.getState().set({ importFile: file })
@@ -147,8 +150,8 @@ export function AppShell() {
                 className="rounded-2xl border border-dashed border-primary/50 bg-card px-14 py-10 text-center"
                 style={{ boxShadow: 'var(--shadow-lift)' }}
               >
-                <p className="font-book text-xl">Drop to add the book</p>
-                <p className="mt-1 text-sm text-muted-foreground">EPUB, PDF, Word, Markdown or plain text</p>
+                <p className="font-book text-xl">{t.shell.drop.title}</p>
+                <p className="mt-1 text-sm text-muted-foreground">{t.shell.drop.formats}</p>
               </motion.div>
             </motion.div>
           )}

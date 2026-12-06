@@ -3,6 +3,7 @@
  * colours and text settings. It scrolls; the footer shows how far through it the view is.
  */
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { useT } from '@/i18n'
 import { PADDING, measure, textStyle, type ReaderLook } from './look'
 
 export interface TextHandle {
@@ -24,6 +25,7 @@ interface Props {
 type Loaded = { url: string; text: string | null; error: string | null }
 
 export function TextView({ url, label, look, start, onFraction, ref }: Props) {
+  const t = useT()
   const scroller = useRef<HTMLDivElement>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const current = loaded?.url === url ? loaded : null
@@ -71,7 +73,7 @@ export function TextView({ url, label, look, start, onFraction, ref }: Props) {
     // Once per file.
   }, [hasText]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (current?.error) return <p className="absolute inset-0 grid place-items-center text-destructive">This file could not be opened: {current.error}</p>
+  if (current?.error) return <p className="absolute inset-0 grid place-items-center text-destructive">{t.preview.text.couldNotOpen(current.error)}</p>
 
   return (
     <div

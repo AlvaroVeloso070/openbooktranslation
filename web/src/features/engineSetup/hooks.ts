@@ -14,6 +14,7 @@
  * component and stops when it unmounts.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { getT } from '@/i18n'
 import { ApiError } from '@/lib/api/client'
 import { pollUntil } from '@/lib/poll'
 import { followTask } from '@/lib/taskStream'
@@ -99,7 +100,7 @@ export function useInstall(engineId: string) {
         },
         onLost: () => {
           stopStream.current = null
-          patch({ phase: 'failed', message: 'Lost contact with the installer. Check the engine again to see whether it finished.' })
+          patch({ phase: 'failed', message: getT().settings.setup.lostInstaller })
         },
       })
     },
@@ -136,7 +137,7 @@ export function useInstall(engineId: string) {
       else void useEngines.getState().check(engineId)
     } catch (error) {
       const changed = error instanceof ApiError && error.code === 'plan_changed'
-      patch({ phase: 'idle', message: changed ? 'The install method changed. Check the command again before you install.' : messageOf(error) })
+      patch({ phase: 'idle', message: changed ? getT().settings.setup.planChanged : messageOf(error) })
       if (changed) void loadPlan()
     }
   }
@@ -269,7 +270,7 @@ export function useModelPull() {
       },
       onLost: () => {
         stopStream.current = null
-        patch({ phase: 'failed', message: 'Lost contact with the download. Check Ollama again to see whether it finished.' })
+        patch({ phase: 'failed', message: getT().settings.setup.lostDownload })
       },
     })
   }, [loadRecommended, patch])

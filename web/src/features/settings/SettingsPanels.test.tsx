@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useLocale } from '@/i18n'
 import { jsonResponse } from '@/lib/testing/fixtures'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { credential, settingsOut, settingsRoutes } from '@/lib/testing/settings'
@@ -42,6 +43,21 @@ beforeEach(() => {
   vi.spyOn(toast, 'error').mockImplementation(() => 1)
 })
 afterEach(() => vi.unstubAllGlobals())
+
+describe('Appearance', () => {
+  it('switches the interface language, and the window follows at once', async () => {
+    setup()
+    const { dialog, user } = await openAt('appearance')
+    await user.click(await within(dialog).findByRole('radio', { name: 'Español' }))
+    expect(useLocale.getState().locale).toBe('es')
+    expect(within(dialog).getByRole('heading', { level: 2, name: 'Apariencia' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Tamaño de la interfaz')).toBeInTheDocument()
+    expect(within(dialog).getByRole('radio', { name: 'Igual que el sistema' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('navigation', { name: 'Secciones de la configuración' })).toHaveTextContent('Motores')
+    expect(screen.getByRole('dialog', { name: 'Configuración' })).toBe(dialog)
+    expect(within(dialog).queryByText('Interface size')).toBeNull()
+  })
+})
 
 describe('Translation defaults', () => {
   it('shows the values new books get and saves changes to the settings', async () => {
@@ -188,6 +204,21 @@ describe('Engines', () => {
 
     await pick(user, within(claude).getByRole('combobox', { name: 'Model for new books' }), 'Claude Sonnet 5.5')
     await waitFor(async () => expect(await puts()).toEqual([{ default_engine: 'claude-subscription', default_model: 'claude-sonnet-5-5' }]))
+  })
+
+  it('speaks Portuguese: the cards, the status words and the setup actions', async () => {
+    setup()
+    const { dialog } = await openAt('engines')
+    const claude = await within(dialog).findByTestId('engine-card-claude-subscription')
+    await within(claude).findByRole('button', { name: 'Check now' })
+    act(() => useLocale.setState({ locale: 'pt' }))
+    expect(claude).toHaveTextContent('Padrão')
+    expect(claude).toHaveTextContent('Usa sua assinatura')
+    expect(within(claude).getByTestId('engine-health')).toHaveTextContent('Não verificado')
+    expect(within(claude).getByText('Ainda não verificado.')).toBeInTheDocument()
+    expect(within(claude).getByRole('button', { name: 'Verificar agora' })).toBeInTheDocument()
+    expect(within(claude).getByRole('button', { name: 'Mostrar comando' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Configurar um mecanismo…' })).toBeInTheDocument()
   })
 
   it('sets where a command-line tool is, checks the engine again, and goes back to finding it', async () => {

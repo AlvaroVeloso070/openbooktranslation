@@ -46,6 +46,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useBook } from '@/features/book/useBook'
+import { getT, useT } from '@/i18n'
 import { api } from '@/lib/api/client'
 import { fileKind } from '@/features/preview/files'
 import type { ExportFileOut, ExportOut, OutputFormat, PdfConfig, PdfPageSize, PipelineConfig, ProjectOut } from '@/lib/api/types'
@@ -56,27 +57,21 @@ import { cn } from '@/lib/utils'
 import { DEVICE_NAME, deviceOf, ereaderFor, rememberDevice, savedDevice, type Device } from './ereader'
 import { TitleSection } from './TitleSection'
 
-const FORMAT_TEXT: Record<OutputFormat, { text: string; icon: typeof BookOpen }> = {
-  epub: { text: 'For e-readers and reading apps.', icon: BookOpen },
-  'bilingual-epub': { text: 'Each paragraph in both languages. Good for learning.', icon: Languages },
-  docx: { text: 'To edit, share or print.', icon: FileText },
-  md: { text: 'Plain text with headings and emphasis.', icon: FileText },
-  txt: { text: 'Just the text.', icon: FileText },
-  pdf: { text: 'To print, or to read on any screen.', icon: Printer },
+/** Each format's icon (its description: `t.export.formats`). */
+const FORMAT_ICON: Record<OutputFormat, typeof BookOpen> = {
+  epub: BookOpen,
+  'bilingual-epub': Languages,
+  docx: FileText,
+  md: FileText,
+  txt: FileText,
+  pdf: Printer,
 }
 
-const DEVICES: { id: Device; name: string; text: string }[] = [
-  { id: 'generic', name: 'Any reading app', text: 'Apple Books, Google Play Books, Calibre and most apps. The book is left as it is.' },
-  { id: 'kindle', name: 'Kindle', text: 'Ready for Send to Kindle: a cover that fills the screen and Kindle-style page numbers.' },
-  { id: 'kobo', name: 'Kobo', text: 'Ready to copy over USB: the cover and page numbers Kobo shows in the library.' },
-]
+/** The devices, in order (names and descriptions: `t.export.devices`). */
+const DEVICES: Device[] = ['generic', 'kindle', 'kobo']
 
-const PAGE_SIZES: { id: PdfPageSize; text: string }[] = [
-  { id: 'a5', text: '148 × 210 mm, a paperback page. Easy to read on a tablet.' },
-  { id: 'a4', text: '210 × 297 mm, the usual printer paper outside North America.' },
-  { id: 'us-letter', text: '8.5 × 11 in, the usual printer paper in North America.' },
-  { id: '6x9in', text: 'A common size for printed books.' },
-]
+/** The PDF page sizes, in order (descriptions: `t.export.pageSizes`). */
+const PAGE_SIZES: PdfPageSize[] = ['a5', 'a4', 'us-letter', '6x9in']
 
 const CPP_BOUNDS = { min: 500, max: 10_000 }
 const COVER_TYPES = /^image\/(jpeg|png|webp|gif)$/
@@ -92,6 +87,8 @@ type Stage = { label: string; step: number; steps: number }
 
 export function ExportPage() {
   const { book, reload } = useBook()
+  // Re-renders with the language: the format, page size and device names and the dates follow it.
+  const t = useT().export
   const formats: OutputFormat[] = book.output_formats.length > 0 ? book.output_formats : validOutputFormats(book.source_format)
   const [config, setConfig] = useState<PipelineConfig | null>(null)
   const [configFailed, setConfigFailed] = useState(false)
@@ -156,10 +153,11 @@ export function ExportPage() {
         : pdfOptions && JSON.stringify(pdfOptions) !== JSON.stringify(config.output.pdf)
           ? { ...config.output, pdf: pdfOptions }
           : null
+    const s = getT().export.stages
     const labels = [
-      ...(output ? [pdf || device === 'generic' ? 'Saving the export settings' : `Preparing for ${DEVICE_NAME[device]}`] : []),
-      epub ? 'Writing the EPUB' : pdf ? 'Laying out the pages' : `Writing the ${OUTPUT_FORMAT_LABEL[format]}`,
-      'Checking the file',
+      ...(output ? [pdf || device === 'generic' ? s.savingSettings : s.preparingFor(DEVICE_NAME[device])] : []),
+      epub ? s.writingEpub : pdf ? s.layingOut : s.writing(OUTPUT_FORMAT_LABEL[format]),
+      s.checking,
     ]
     let step = 0
     const next = () => setStage({ label: labels[step], step: step++, steps: labels.length })
@@ -174,7 +172,7 @@ export function ExportPage() {
       next()
       await loadHistory()
       setResult(out)
-      toast('Exported', { description: out.name })
+      toast(getT().export.exported, { description: out.name })
     } catch {
       // The toast already says what went wrong.
     } finally {
@@ -182,7 +180,7 @@ export function ExportPage() {
     }
   }
 
-  const action = epub && device !== 'generic' ? `Export for ${DEVICE_NAME[device]}` : `Export ${OUTPUT_FORMAT_LABEL[format]}`
+  const action = epub && device !== 'generic' ? t.exportFor(DEVICE_NAME[device]) : t.exportFormat(OUTPUT_FORMAT_LABEL[format])
   const remaining = book.progress.total - book.progress.done - book.progress.edited
 
   return (
@@ -197,29 +195,27 @@ export function ExportPage() {
       />
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[52rem] px-10 pb-28 pt-8">
-          <h2 className="font-book text-[1.9rem] leading-tight tracking-[-0.01em]">Export</h2>
+          <h2 className="font-book text-[1.9rem] leading-tight tracking-[-0.01em]">{t.heading}</h2>
           <p className="mt-1 text-muted-foreground">
-            {remaining <= 0
-              ? 'The whole book is translated.'
-              : `${Math.floor(pct)}% is translated. ${formatNumber(remaining)} paragraphs that are not translated yet keep the original text.`}
+            {remaining <= 0 ? t.wholeTranslated : t.partlyTranslated(Math.floor(pct), remaining, formatNumber(remaining))}
           </p>
           {configFailed && (
             <p className="mt-3 flex items-center gap-2 text-[0.85rem] text-warn">
-              <AlertTriangle className="size-4" /> The book’s settings could not be read, so the export uses them as they are.
+              <AlertTriangle className="size-4" /> {t.configFailed}
             </p>
           )}
 
           <TitleSection book={book} reload={reload} format={format} busy={!!stage} />
 
-          <Section title="Format">
-            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3" role="radiogroup" aria-label="Format">
+          <Section title={t.sections.format}>
+            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3" role="radiogroup" aria-label={t.sections.format}>
               {formats.map((f) => {
-                const Icon = FORMAT_TEXT[f].icon
+                const Icon = FORMAT_ICON[f]
                 return (
                   <Choice key={f} selected={format === f} onSelect={() => setPicked(f)} disabled={!!stage}>
                     <Icon className="mb-2 size-4 text-muted-foreground" />
                     <p className="text-[0.92rem] font-medium">{OUTPUT_FORMAT_LABEL[f]}</p>
-                    <p className="mt-0.5 text-[0.82rem] leading-relaxed text-muted-foreground">{FORMAT_TEXT[f].text}</p>
+                    <p className="mt-0.5 text-[0.82rem] leading-relaxed text-muted-foreground">{t.formats[f]}</p>
                   </Choice>
                 )
               })}
@@ -234,13 +230,13 @@ export function ExportPage() {
                 exit={{ opacity: 0, height: 0 }}
                 className="overflow-hidden"
               >
-                <Section title="Reading on">
-                  <div className="grid grid-cols-3 gap-2.5" role="radiogroup" aria-label="Reading on">
+                <Section title={t.sections.readingOn}>
+                  <div className="grid grid-cols-3 gap-2.5" role="radiogroup" aria-label={t.sections.readingOn}>
                     {DEVICES.map((d) => (
-                      <Choice key={d.id} selected={device === d.id} onSelect={() => setDevice(d.id)} disabled={!!stage || !config}>
+                      <Choice key={d} selected={device === d} onSelect={() => setDevice(d)} disabled={!!stage || !config}>
                         <TabletSmartphone className="mb-2 size-4 text-muted-foreground" />
-                        <p className="text-[0.92rem] font-medium">{d.name}</p>
-                        <p className="mt-0.5 text-[0.82rem] leading-relaxed text-muted-foreground">{d.text}</p>
+                        <p className="text-[0.92rem] font-medium">{t.devices[d].name}</p>
+                        <p className="mt-0.5 text-[0.82rem] leading-relaxed text-muted-foreground">{t.devices[d].text}</p>
                       </Choice>
                     ))}
                   </div>
@@ -255,10 +251,10 @@ export function ExportPage() {
                         <div className="mt-4 flex flex-wrap items-center gap-x-8 gap-y-3 rounded-lg bg-foreground/[0.03] px-4 py-3">
                           <div className="flex items-center gap-2.5">
                             <Switch id="ex-pages" checked={pageNumbers} onCheckedChange={setPageNumbers} disabled={!!stage || !config} />
-                            <Label htmlFor="ex-pages">Add page numbers</Label>
+                            <Label htmlFor="ex-pages">{t.addPageNumbers}</Label>
                           </div>
                           <div className={cn('flex items-center gap-2.5 transition-opacity', !pageNumbers && 'pointer-events-none opacity-40')}>
-                            <Label htmlFor="ex-cpp">Characters per page</Label>
+                            <Label htmlFor="ex-cpp">{t.charsPerPage}</Label>
                             <Input
                               id="ex-cpp"
                               type="number"
@@ -274,7 +270,7 @@ export function ExportPage() {
                               className="h-7 w-24 tabular"
                             />
                             <span id="ex-cpp-note" className={cn('text-[0.82rem]', cppProblem ? 'text-destructive' : 'text-muted-foreground')}>
-                              {cppProblem ?? '1,850 matches Kindle'}
+                              {cppProblem ?? t.matchesKindle}
                             </span>
                           </div>
                         </div>
@@ -294,20 +290,20 @@ export function ExportPage() {
                 exit={{ opacity: 0, height: 0 }}
                 className="overflow-hidden"
               >
-                <Section title="Page size">
-                  <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4" role="radiogroup" aria-label="Page size">
+                <Section title={t.sections.pageSize}>
+                  <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4" role="radiogroup" aria-label={t.sections.pageSize}>
                     {PAGE_SIZES.map((p) => (
-                      <Choice key={p.id} selected={pageSize === p.id} onSelect={() => setPageSize(p.id)} disabled={!!stage || !config}>
+                      <Choice key={p} selected={pageSize === p} onSelect={() => setPageSize(p)} disabled={!!stage || !config}>
                         <RectangleVertical className="mb-2 size-4 text-muted-foreground" />
-                        <p className="text-[0.92rem] font-medium">{PDF_PAGE_SIZE_LABEL[p.id]}</p>
-                        <p className="mt-0.5 text-[0.82rem] leading-relaxed text-muted-foreground">{p.text}</p>
+                        <p className="text-[0.92rem] font-medium">{PDF_PAGE_SIZE_LABEL[p]}</p>
+                        <p className="mt-0.5 text-[0.82rem] leading-relaxed text-muted-foreground">{t.pageSizes[p]}</p>
                       </Choice>
                     ))}
                   </div>
                   <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg bg-foreground/[0.03] px-4 py-3">
                     <Switch id="ex-toc" checked={toc} onCheckedChange={setToc} disabled={!!stage || !config} />
-                    <Label htmlFor="ex-toc">Add a table of contents</Label>
-                    <span className="text-[0.82rem] text-muted-foreground">After the title page, with the page of each chapter.</span>
+                    <Label htmlFor="ex-toc">{t.addToc}</Label>
+                    <span className="text-[0.82rem] text-muted-foreground">{t.tocHint}</span>
                   </div>
                 </Section>
               </motion.div>
@@ -318,13 +314,13 @@ export function ExportPage() {
 
           <AnimatePresence>{result && <ResultCard key={result.modified_at + result.name} result={result} slug={book.slug} />}</AnimatePresence>
 
-          <Section title="Earlier exports">
+          <Section title={t.sections.earlier}>
             {history === null ? (
-              <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Loading the exports" />
+              <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label={t.loadingExports} />
             ) : history.length === 0 ? (
-              <p className="text-[0.88rem] text-muted-foreground">Nothing exported yet.</p>
+              <p className="text-[0.88rem] text-muted-foreground">{t.nothingYet}</p>
             ) : (
-              <ul className="divide-y divide-border/70" aria-label="Earlier exports">
+              <ul className="divide-y divide-border/70" aria-label={t.sections.earlier}>
                 {history.map((f) => {
                   const reader = readerUrl(book.slug, f.name)
                   return (
@@ -335,20 +331,20 @@ export function ExportPage() {
                       <span className="w-24 text-right text-[0.82rem] text-faint">{formatRelative(f.modified_at)}</span>
                       {reader ? (
                         <Button variant="ghost" size="sm" asChild>
-                          <Link to={reader} aria-label={`Open ${f.name} in the reader`}>
-                            <BookOpen /> Open
+                          <Link to={reader} aria-label={t.openInReader(f.name)}>
+                            <BookOpen /> {t.open}
                           </Link>
                         </Button>
                       ) : isPdf(f.name) ? (
                         <Button variant="ghost" size="sm" asChild>
-                          <a href={f.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${f.name} in a new tab`}>
-                            <ExternalLink /> Open
+                          <a href={f.url} target="_blank" rel="noopener noreferrer" aria-label={t.openInNewTab(f.name)}>
+                            <ExternalLink /> {t.open}
                           </a>
                         </Button>
                       ) : (
                         <span className="w-[4.4rem]" />
                       )}
-                      <Button variant="ghost" size="icon-sm" aria-label={`Download ${f.name}`} asChild>
+                      <Button variant="ghost" size="icon-sm" aria-label={t.download(f.name)} asChild>
                         <a href={downloadUrl(f.url)} download={f.name}>
                           <Download />
                         </a>
@@ -373,14 +369,14 @@ export function ExportPage() {
                 exit={{ opacity: 0 }}
                 className="space-y-1.5"
                 role="progressbar"
-                aria-label="Export"
+                aria-label={t.progress}
                 aria-valuemin={0}
                 aria-valuemax={stage.steps}
                 aria-valuenow={stage.step}
                 aria-valuetext={stage.label}
               >
                 <p className="text-[0.85rem] text-muted-foreground">
-                  {stage.label}… <span className="text-faint">{`${stage.step + 1} of ${stage.steps}`}</span>
+                  {stage.label}… <span className="text-faint">{t.stepOf(stage.step + 1, stage.steps)}</span>
                 </p>
                 <Bar value={((stage.step + 0.5) / stage.steps) * 100} active />
               </motion.div>
@@ -393,8 +389,8 @@ export function ExportPage() {
                 className="truncate text-[0.85rem] text-muted-foreground"
               >
                 {OUTPUT_FORMAT_LABEL[format]}
-                {epub && device !== 'generic' ? ` for ${DEVICE_NAME[device]}` : ''}
-                {pdf ? `, ${PDF_PAGE_SIZE_LABEL[pageSize]}` : ''}, {formatNumber(book.progress.total)} paragraphs
+                {epub && device !== 'generic' ? t.summaryFor(DEVICE_NAME[device]) : ''}
+                {pdf ? `, ${PDF_PAGE_SIZE_LABEL[pageSize]}` : ''}, {t.paragraphs(book.progress.total, formatNumber(book.progress.total))}
               </motion.p>
             )}
           </AnimatePresence>
@@ -452,18 +448,22 @@ function CoverSection({ book, reload, busy, pdf }: { book: ProjectOut; reload: (
   const [over, setOver] = useState(false)
   const [working, setWorking] = useState(false)
   const custom = book.cover === 'custom'
+  const tt = useT()
+  const t = tt.export.cover
 
   const take = async (file: File | undefined) => {
     if (!file) return
     if (!COVER_TYPES.test(file.type)) {
-      toast.error('That file is not a cover image', { description: 'Use a JPEG, PNG, WebP or GIF.' })
+      const c = getT().export.cover
+      toast.error(c.notAnImage, { description: c.useTypes })
       return
     }
     setWorking(true)
     try {
       await api.uploadCover(book.slug, file)
       await reload()
-      toast('Cover replaced', { description: 'Exports from now on use it.' })
+      const c = getT().export.cover
+      toast(c.replaced, { description: c.replacedText })
     } catch {
       // The toast says why (too large, not an image).
     } finally {
@@ -476,7 +476,8 @@ function CoverSection({ book, reload, busy, pdf }: { book: ProjectOut; reload: (
     try {
       await api.deleteCover(book.slug)
       await reload()
-      toast('Your image was removed', { description: 'Exports use the book’s own cover again, if it has one.' })
+      const c = getT().export.cover
+      toast(c.removed, { description: c.removedText })
     } catch {
       // The toast says why.
     } finally {
@@ -487,7 +488,7 @@ function CoverSection({ book, reload, busy, pdf }: { book: ProjectOut; reload: (
   const disabled = busy || working
 
   return (
-    <Section title="Cover">
+    <Section title={tt.export.sections.cover}>
       <div
         data-testid="cover-drop"
         onDragOver={(e) => {
@@ -514,28 +515,22 @@ function CoverSection({ book, reload, busy, pdf }: { book: ProjectOut; reload: (
           <CoverArt slug={book.slug} title={book.title} author={book.authors[0]} url={book.cover_url} className="w-20" />
           {working && (
             <div className="absolute inset-0 grid place-items-center rounded-[3px_6px_6px_3px] bg-background/60">
-              <Loader2 className="size-4 animate-spin" aria-label="Saving the cover" />
+              <Loader2 className="size-4 animate-spin" aria-label={t.saving} />
             </div>
           )}
         </motion.div>
         <div className="min-w-0 flex-1">
           <p className="text-[0.92rem]" data-testid="cover-label">
-            {custom
-              ? 'Your image'
-              : book.cover === 'found'
-                ? 'The book’s own cover'
-                : pdf
-                  ? 'The book has no cover. The PDF starts with its title page.'
-                  : 'The book has no cover. E-readers show its title instead.'}
+            {custom ? t.yourImage : book.cover === 'found' ? t.ownCover : pdf ? t.noneForPdf : t.none}
           </p>
-          <p className="mt-0.5 text-[0.82rem] text-muted-foreground">Drop an image here to replace it. JPEG, PNG, WebP or GIF, up to 20 MB.</p>
+          <p className="mt-0.5 text-[0.82rem] text-muted-foreground">{t.dropHint}</p>
           <div className="mt-3 flex gap-2">
             <Button size="sm" variant="outline" onClick={() => input.current?.click()} disabled={disabled}>
-              <ImagePlus /> Choose image…
+              <ImagePlus /> {t.choose}
             </Button>
             {custom && (
               <Button size="sm" variant="ghost" onClick={() => void remove()} disabled={disabled}>
-                Remove your image
+                {t.remove}
               </Button>
             )}
           </div>
@@ -544,7 +539,7 @@ function CoverSection({ book, reload, busy, pdf }: { book: ProjectOut; reload: (
             type="file"
             accept="image/jpeg,image/png,image/webp,image/gif"
             hidden
-            aria-label="Cover image"
+            aria-label={t.input}
             onChange={(e) => {
               const file = e.target.files?.[0]
               e.target.value = ''
@@ -557,10 +552,10 @@ function CoverSection({ book, reload, busy, pdf }: { book: ProjectOut; reload: (
   )
 }
 
-const COVER_TEXT: Record<string, string> = { custom: 'Your image', found: 'From the book', none: 'None' }
-
 function ResultCard({ result, slug }: { result: ExportOut; slug: string }) {
   const reader = readerUrl(slug, result.name)
+  const tt = useT()
+  const t = tt.export.report
   return (
     <motion.section
       initial={{ opacity: 0, y: 12, scale: 0.98 }}
@@ -569,7 +564,7 @@ function ResultCard({ result, slug }: { result: ExportOut; slug: string }) {
       transition={{ type: 'spring', stiffness: 260, damping: 28 }}
       className="mt-9 rounded-xl border border-ok/25 bg-ok/[0.06] p-5"
       aria-live="polite"
-      aria-label="Export report"
+      aria-label={t.label}
     >
       <div className="flex items-start gap-4">
         <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-ok/20 text-ok">
@@ -578,25 +573,21 @@ function ResultCard({ result, slug }: { result: ExportOut; slug: string }) {
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium">{result.name}</p>
           <dl className="mt-2 flex flex-wrap gap-x-7 gap-y-1 text-[0.85rem]">
-            <Fact term="Size">{formatBytes(result.size)}</Fact>
-            {result.pages != null && <Fact term="Pages">{formatNumber(result.pages)}</Fact>}
-            <Fact term="Translated">
-              {formatNumber(result.translated)} of {formatNumber(result.total)}
-            </Fact>
-            {result.edited > 0 && <Fact term="Edited by you">{formatNumber(result.edited)}</Fact>}
-            {result.cover != null && <Fact term="Cover">{COVER_TEXT[result.cover] ?? result.cover}</Fact>}
+            <Fact term={t.size}>{formatBytes(result.size)}</Fact>
+            {result.pages != null && <Fact term={t.pages}>{formatNumber(result.pages)}</Fact>}
+            <Fact term={t.translated}>{t.translatedOf(formatNumber(result.translated), formatNumber(result.total))}</Fact>
+            {result.edited > 0 && <Fact term={t.edited}>{formatNumber(result.edited)}</Fact>}
+            {result.cover != null && <Fact term={t.cover}>{t.covers[result.cover] ?? result.cover}</Fact>}
           </dl>
           {(result.warnings.length > 0 || result.invalid.length > 0 || result.untranslated > 0) && (
             <ul className="mt-3 space-y-1 text-[0.85rem] text-warn">
               {result.untranslated > 0 && (
                 <li>
-                  {formatNumber(result.untranslated)} paragraphs keep the original text
-                  {result.failed > 0 ? ` (${formatNumber(result.failed)} failed; retry them on the Translate screen)` : ''}.
+                  {t.keepOriginal(result.untranslated, formatNumber(result.untranslated))}
+                  {result.failed > 0 ? t.failed(result.failed, formatNumber(result.failed)) : ''}.
                 </li>
               )}
-              {result.invalid.length > 0 && (
-                <li>{formatNumber(result.invalid.length)} paragraphs broke the formatting and kept the original text. Fix them in Review.</li>
-              )}
+              {result.invalid.length > 0 && <li>{t.invalid(result.invalid.length, formatNumber(result.invalid.length))}</li>}
               {result.warnings.map((w) => (
                 <li key={w}>{w}</li>
               ))}
@@ -606,19 +597,19 @@ function ResultCard({ result, slug }: { result: ExportOut; slug: string }) {
         <div className="flex shrink-0 gap-2">
           {reader && (
             <Button size="sm" variant="outline" asChild>
-              <Link to={reader}>Open in reader</Link>
+              <Link to={reader}>{t.openInReader}</Link>
             </Button>
           )}
           {isPdf(result.name) && (
             <Button size="sm" variant="outline" asChild>
-              <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label="Open the PDF in a new tab">
-                <ExternalLink /> Open
+              <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label={t.openPdf}>
+                <ExternalLink /> {tt.export.open}
               </a>
             </Button>
           )}
           <Button size="sm" asChild>
             <a href={downloadUrl(result.url)} download={result.name}>
-              <Download /> Download
+              <Download /> {t.download}
             </a>
           </Button>
         </div>

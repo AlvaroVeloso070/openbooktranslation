@@ -1,6 +1,7 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useLocale } from '@/i18n'
 import type { GlossaryEntry, PipelineConfig } from '@/lib/api/types'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { config, jsonResponse, project, summary } from '@/lib/testing/fixtures'
@@ -58,6 +59,22 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Book settings', () => {
+  it('follows the interface language', async () => {
+    api()
+    const { sheet } = await openSheet()
+    act(() => useLocale.setState({ locale: 'pt' }))
+    expect(screen.getByRole('dialog', { name: 'Configurações do livro' })).toBe(sheet)
+    expect(within(sheet).getByLabelText('Tamanho do trecho (tokens)')).toHaveValue(1500)
+    expect(within(sheet).getByRole('switch', { name: 'Analisar o livro antes' })).not.toBeChecked()
+    expect(within(sheet).getByRole('table', { name: 'Glossário' })).toHaveTextContent('Da análise · name')
+    expect(within(sheet).getByText('Todas as alterações salvas')).toBeInTheDocument()
+
+    act(() => useLocale.setState({ locale: 'es' }))
+    expect(within(sheet).getByLabelText('Tamaño del fragmento (tokens)')).toBeInTheDocument()
+    expect(within(sheet).getByRole('heading', { name: 'Glosario' })).toBeInTheDocument()
+    expect(within(sheet).getByText('Todos los cambios guardados')).toBeInTheDocument()
+  })
+
   it('shows the book’s settings and its glossary with the analysis entries marked', async () => {
     api()
     const { sheet } = await openSheet()

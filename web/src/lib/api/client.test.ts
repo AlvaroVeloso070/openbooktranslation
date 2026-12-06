@@ -1,7 +1,8 @@
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useLocale } from '@/i18n'
 import { jsonResponse } from '@/lib/testing/fixtures'
-import { ApiError, api, eventsUrl, NETWORK_ERROR_MESSAGE, sourceUrl, toApiError } from './client'
+import { ApiError, api, eventsUrl, NETWORK_ERROR_MESSAGE, networkError, sourceUrl, toApiError } from './client'
 
 describe('toApiError', () => {
   it('keeps the server error details', () => {
@@ -136,5 +137,20 @@ describe('URLs', () => {
   it('encode the slug', () => {
     expect(sourceUrl('a b')).toBe('/api/projects/a%20b/source')
     expect(eventsUrl('a/b', 3)).toBe('/api/projects/a%2Fb/jobs/3/events')
+  })
+})
+
+describe('frontend error messages', () => {
+  afterEach(() => useLocale.setState({ locale: 'en' }))
+
+  it('are written in the interface language when the error happens', () => {
+    expect(networkError().message).toBe(NETWORK_ERROR_MESSAGE)
+    expect(toApiError(502, null).message).toBe('The server answered with an unexpected error (HTTP 502).')
+    useLocale.setState({ locale: 'pt' })
+    expect(networkError().message).toBe('Não foi possível acessar o servidor local. Verifique se `obt serve` ainda está em execução.')
+    useLocale.setState({ locale: 'es' })
+    expect(toApiError(502, null).message).toBe('El servidor respondió con un error inesperado (HTTP 502).')
+    // The server's own message is never translated.
+    expect(toApiError(409, { error: { code: 'job_running', message: 'a job is already running' } }).message).toBe('a job is already running')
   })
 })

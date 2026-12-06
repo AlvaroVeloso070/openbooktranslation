@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { applies, nextStep, preselect, type StepContext } from './steps'
+import { LOCALES, messagesFor } from '@/i18n'
+import { applies, CHOICES, nextStep, preselect, STEPS, type StepContext } from './steps'
 
 const ctx = (o: Partial<StepContext> = {}): StepContext => ({ engine: 'claude-subscription', status: 'not_installed', updatesAnswered: false, ...o })
 
@@ -25,6 +26,20 @@ describe('assistant steps', () => {
     expect(nextStep('done', ctx())).toBe('done')
     expect(applies('welcome', ctx())).toBe(true)
     expect(applies('signin', ctx({ status: null }))).toBe(true)
+  })
+
+  it('has a name for every step and words for every card, in each language', () => {
+    for (const locale of LOCALES) {
+      const words = messagesFor(locale).onboarding
+      for (const step of STEPS) expect(words.steps[step.id], `${locale} ${step.id}`).toMatch(/\S/)
+      for (const choice of CHOICES) {
+        expect(words.choices[choice.engine].title, `${locale} ${choice.engine}`).toMatch(/\S/)
+        expect(words.choices[choice.engine].text, `${locale} ${choice.engine}`).toMatch(/\S/)
+      }
+    }
+    expect(messagesFor('pt').onboarding.steps.signin).toBe('Entrar')
+    expect(messagesFor('es').onboarding.choices.ollama.title).toBe('Gratis y sin conexión')
+    expect(messagesFor('en').onboarding.choices['anthropic-api'].title).toBe('An Anthropic API key')
   })
 
   it('preselects the default engine when it is ready, else the first ready one', () => {

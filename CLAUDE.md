@@ -19,7 +19,9 @@ OpenBookTranslation is a local-first, open-source tool that translates whole boo
 
 ## Language
 
-Everything in this repository is written in **English**: code, identifiers, comments, docs, commit messages, UI strings (UI i18n comes later).
+Everything in this repository is written in **English**: code, identifiers, comments, docs, commit messages.
+
+The web UI speaks English, Portuguese (Brazil) and Spanish ([ADR 0015](docs/adr/0015-web-ui-translations.md)). Its text lives in typed catalogs in `web/src/i18n/messages/`: write the English and add the Portuguese and Spanish in the same change (a missing key is a type error). Never hard-code UI text in components; read it with `useT()` (or `getT()` outside React).
 
 ## Non-negotiable rules
 

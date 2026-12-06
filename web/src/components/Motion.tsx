@@ -1,11 +1,12 @@
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
 import { useEffect } from 'react'
+import { intlLocale } from '@/i18n'
 import { cn } from '@/lib/utils'
 
 /** A number that counts to its new value instead of jumping. */
 export function AnimatedNumber({
   value,
-  format = (n) => Math.round(n).toLocaleString('en'),
+  format = (n) => Math.round(n).toLocaleString(intlLocale()),
   className,
 }: {
   value: number

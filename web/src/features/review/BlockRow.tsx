@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { useT } from '@/i18n'
 import type { BlockOut, FindingOut, PlaceholderProblem, ProjectOut } from '@/lib/api/types'
 import { formatRelative } from '@/lib/format'
 import { chipLabel, describeProblem, missingPlaceholders, placeholder, stripPlaceholders, validate } from '@/lib/placeholders'
@@ -59,6 +60,8 @@ interface RowProps {
 
 export const BlockRow = memo(function BlockRow(props: RowProps) {
   const { b, selected, editing, busy, diff, actions } = props
+  // A memo'd row: reading the messages here re-renders it when the language changes.
+  const t = useT().review.row
   const findings = openFindings(b)
   const severity = b.status === 'failed' ? 'error' : worstSeverity(findings)
   const heading = b.kind === 'heading'
@@ -70,7 +73,7 @@ export const BlockRow = memo(function BlockRow(props: RowProps) {
       data-block={b.id}
       onClick={() => !selected && actions.select(b.id)}
       aria-current={selected || undefined}
-      aria-label={`Paragraph ${b.seq + 1}`}
+      aria-label={t.paragraph(b.seq + 1)}
       className={cn(
         'relative -mx-4 grid scroll-mt-14 scroll-mb-12 grid-cols-2 gap-x-12 rounded-[10px] px-4 py-3 transition-[background-color,box-shadow] duration-200',
         selected
@@ -95,10 +98,10 @@ export const BlockRow = memo(function BlockRow(props: RowProps) {
           <EditPane b={b} onCancel={actions.cancel} onSave={(t) => actions.save(b, t)} className={text} />
         ) : busy ? (
           <div className={cn(text, 'animate-breathe text-foreground/80')}>
-            {b.translation ? <RichText text={b.translation} spans={b.spans} /> : <span className="text-faint">Translating…</span>}
+            {b.translation ? <RichText text={b.translation} spans={b.spans} /> : <span className="text-faint">{t.translating}</span>}
           </div>
         ) : b.translation == null ? (
-          <p className={cn(text, 'italic text-faint')}>Not translated</p>
+          <p className={cn(text, 'italic text-faint')}>{t.notTranslated}</p>
         ) : diff && b.revision ? (
           <Diff before={b.revision.old_text} after={b.translation} className={text} />
         ) : (
@@ -127,11 +130,12 @@ export const BlockRow = memo(function BlockRow(props: RowProps) {
 })
 
 function Tags({ b, findings }: { b: BlockOut; findings: FindingOut[] }) {
+  const t = useT().review.row
   const tags: ReactNode[] = []
   if (b.status === 'failed')
     tags.push(
       <span key="failed" className="text-destructive">
-        <CircleSlash /> Failed
+        <CircleSlash /> {t.failed}
       </span>,
     )
   for (const f of findings.filter((f, i) => findings.findIndex((g) => g.check === f.check) === i))
@@ -143,13 +147,13 @@ function Tags({ b, findings }: { b: BlockOut; findings: FindingOut[] }) {
   if (b.revision)
     tags.push(
       <span key="rev" className="text-muted-foreground">
-        <Sparkles /> Corrected
+        <Sparkles /> {t.corrected}
       </span>,
     )
   if (b.status === 'edited')
     tags.push(
       <span key="edit" className="text-primary">
-        <PenLine /> Edited
+        <PenLine /> {t.edited}
       </span>,
     )
   if (tags.length === 0) return null
@@ -161,10 +165,12 @@ function Tags({ b, findings }: { b: BlockOut; findings: FindingOut[] }) {
 function Details(props: RowProps & { findings: FindingOut[] }) {
   const { book, b, findings, busy, diff, running, engine, actions } = props
   const dismissed = b.findings.filter((f) => f.dismissed)
+  const messages = useT()
+  const t = messages.review.row
   return (
     <div className="mt-3 space-y-2 border-t border-border/70 pt-3 text-[0.88rem]">
       {b.status === 'failed' && (
-        <Note icon={<CircleSlash className="text-destructive" />} label="Not translated">
+        <Note icon={<CircleSlash className="text-destructive" />} label={t.notTranslated}>
           {b.error}
         </Note>
       )}
@@ -175,7 +181,7 @@ function Details(props: RowProps & { findings: FindingOut[] }) {
           label={CHECK_LABELS[f.check]}
           action={
             <Button variant="ghost" size="xs" onClick={() => actions.dismiss(b, f)}>
-              Mark as fine
+              {t.markAsFine}
             </Button>
           }
         >
@@ -186,11 +192,11 @@ function Details(props: RowProps & { findings: FindingOut[] }) {
         <Note
           key={f.id}
           icon={<Check className="text-faint" />}
-          label={`${CHECK_LABELS[f.check]} marked as fine`}
+          label={t.markedAsFine(CHECK_LABELS[f.check])}
           muted
           action={
             <Button variant="ghost" size="xs" onClick={() => actions.undismiss(b, f)}>
-              Undo
+              {messages.review.undo}
             </Button>
           }
         >
@@ -200,10 +206,10 @@ function Details(props: RowProps & { findings: FindingOut[] }) {
       {b.revision && (
         <Note
           icon={<Sparkles className="text-muted-foreground" />}
-          label="Corrected by the review"
+          label={t.correctedByReview}
           action={
             <Button variant="ghost" size="xs" onClick={() => actions.diff(b.id)} aria-pressed={diff}>
-              {diff ? 'Hide changes' : 'Show changes'}
+              {diff ? t.hideChanges : t.showChanges}
             </Button>
           }
         >
@@ -211,21 +217,21 @@ function Details(props: RowProps & { findings: FindingOut[] }) {
         </Note>
       )}
       {b.status === 'edited' && (
-        <Note icon={<PenLine className="text-primary" />} label="Edited by you">
+        <Note icon={<PenLine className="text-primary" />} label={t.editedByYou}>
           {b.updated_at ? formatRelative(b.updated_at) : null}
         </Note>
       )}
 
       <div className="flex items-center gap-1.5 pt-1.5">
         <Button size="sm" variant={b.status === 'failed' ? 'outline' : 'secondary'} onClick={() => actions.edit(b.id)} disabled={busy}>
-          <PenLine /> Edit <Kbd className="ml-1 bg-transparent">↵</Kbd>
+          <PenLine /> {t.edit} <Kbd className="ml-1 bg-transparent">↵</Kbd>
         </Button>
         <RetranslateButton {...props} />
         <span className="ml-auto truncate text-[0.8rem] text-faint">
           {busy
-            ? 'Translating…'
+            ? t.translating
             : running
-              ? 'Pause the translation to retranslate'
+              ? t.pauseToRetranslate
               : `${engine.engineName(b.engine ?? book.engine.id)} · ${engine.modelName(b.model ?? book.engine.model)}`}
         </span>
       </div>
@@ -255,17 +261,19 @@ function RetranslateButton({ book, b, busy, asking, running, engine, actions }: 
   const failed = b.status === 'failed'
   const edited = b.status === 'edited'
   const others = engine.models.filter((m) => m.id !== book.engine.model)
+  const messages = useT()
+  const t = messages.review.row
   return (
     <Popover open={asking} onOpenChange={(open) => actions.ask(b.id, open)}>
       <PopoverTrigger asChild>
         <Button size="sm" variant={failed ? 'default' : 'ghost'} disabled={busy || running}>
-          {busy ? <Loader2 className="animate-spin" /> : <RotateCcw />} {failed ? 'Translate again' : 'Retranslate'}
+          {busy ? <Loader2 className="animate-spin" /> : <RotateCcw />} {failed ? t.translateAgain : t.retranslate}
           <Kbd className={cn('ml-1', failed ? 'bg-primary-foreground/15 text-primary-foreground' : 'bg-transparent')}>{keys.retranslate}</Kbd>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 p-3">
         <form
-          aria-label="Retranslate"
+          aria-label={t.retranslate}
           onSubmit={(e) => {
             e.preventDefault()
             actions.retranslate(b, { note: note.trim() || undefined, model: model === SAME_MODEL ? undefined : model })
@@ -274,7 +282,7 @@ function RetranslateButton({ book, b, busy, asking, running, engine, actions }: 
           }}
         >
           <label htmlFor={`note-${b.id}`} className="text-[0.88rem] font-medium">
-            Note for the engine
+            {t.noteForEngine}
           </label>
           <Textarea
             id={`note-${b.id}`}
@@ -285,20 +293,20 @@ function RetranslateButton({ book, b, busy, asking, running, engine, actions }: 
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit()
             }}
-            placeholder="Optional. For example: keep the dialogue informal."
+            placeholder={t.notePlaceholder}
             className="mt-1.5 min-h-16 text-[0.88rem]"
           />
           {others.length > 0 && (
             <div className="mt-2.5 flex items-center gap-2">
               <label id={`model-${b.id}`} className="shrink-0 text-[0.85rem] text-muted-foreground">
-                Model
+                {t.model}
               </label>
               <Select value={model} onValueChange={setModel}>
                 <SelectTrigger size="sm" aria-labelledby={`model-${b.id}`} className="min-w-0 flex-1">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={SAME_MODEL}>{engine.modelName(book.engine.model)} (the book’s)</SelectItem>
+                  <SelectItem value={SAME_MODEL}>{t.booksModel(engine.modelName(book.engine.model))}</SelectItem>
                   {others.map((m) => (
                     <SelectItem key={m.id} value={m.id}>
                       {m.display_name}
@@ -309,13 +317,13 @@ function RetranslateButton({ book, b, busy, asking, running, engine, actions }: 
             </div>
           )}
           {engine.reason && <p className="mt-2 text-[0.8rem] text-faint">{engine.reason}</p>}
-          {edited && <p className="mt-2 text-[0.82rem] text-warn">This replaces your edit.</p>}
+          {edited && <p className="mt-2 text-[0.82rem] text-warn">{t.replacesEdit}</p>}
           <div className="mt-3 flex justify-end gap-1.5">
             <Button type="button" variant="ghost" size="sm" onClick={() => actions.ask(b.id, false)}>
-              Cancel
+              {messages.common.cancel}
             </Button>
             <Button type="submit" size="sm">
-              {edited ? 'Replace my edit' : 'Retranslate'}
+              {edited ? t.replaceMyEdit : t.retranslate}
             </Button>
           </div>
         </form>
@@ -340,6 +348,8 @@ function EditPane({
   const [refused, setRefused] = useState<PlaceholderProblem[]>([])
   const [saving, setSaving] = useState(false)
   const editor = useRef<ChipEditorHandle>(null)
+  const messages = useT()
+  const t = messages.review.row
   const problems = validate(draft, b.spans)
   const missing = missingPlaceholders(draft, b.spans)
   // Missing markers get their own row with buttons; other problems (and the server's) are listed once each.
@@ -365,7 +375,7 @@ function EditPane({
           ref={editor}
           value={initial}
           spans={b.spans}
-          label="Translation"
+          label={t.translationLabel}
           describedBy={invalid ? `problems-${b.id}` : undefined}
           invalid={invalid}
           onChange={(text) => {
@@ -377,7 +387,7 @@ function EditPane({
           className={className}
         />
       </div>
-      {b.translation == null && <p className="mt-3 text-[0.82rem] text-faint">Starting from the original text.</p>}
+      {b.translation == null && <p className="mt-3 text-[0.82rem] text-faint">{t.fromOriginal}</p>}
       <div id={`problems-${b.id}`}>
         <AnimatePresence initial={false}>
           {missing.length > 0 && (
@@ -389,7 +399,7 @@ function EditPane({
               className="overflow-hidden"
             >
               <p className="flex flex-wrap items-center gap-x-1 gap-y-1.5 pt-3 text-[0.85rem] text-destructive">
-                <span className="mr-1">Missing formatting. Click to put it back at the cursor:</span>
+                <span className="mr-1">{t.missingFormatting}</span>
                 <span className="inline-flex gap-1 text-[1.2rem]">
                   {missing.map((m) => {
                     const label = chipLabel(m.kind, m.n, b.spans)
@@ -398,7 +408,7 @@ function EditPane({
                         key={`${m.kind}${m.n}`}
                         type="button"
                         title={label.title}
-                        aria-label={`Insert ${label.description}`}
+                        aria-label={t.insert(label.description)}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => editor.current?.insert(placeholder(m.kind, m.n))}
                         className={cn('chip', `chip-${m.kind}`)}
@@ -418,7 +428,7 @@ function EditPane({
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               className="overflow-hidden text-[0.85rem] text-destructive"
-              aria-label="Problems"
+              aria-label={t.problems}
             >
               {others.map((text) => (
                 <li key={text} className="pt-2">
@@ -430,14 +440,13 @@ function EditPane({
         </AnimatePresence>
       </div>
       <div className="mt-3 flex items-center gap-1.5">
-        <span className="mr-auto text-[0.8rem] text-faint">
-          {b.spans.length > 0 ? 'Formatting shows as chips. Drag one to move it.' : 'Plain text: no formatting in this paragraph.'}
-        </span>
+        <span className="mr-auto text-[0.8rem] text-faint">{b.spans.length > 0 ? t.chipsHint : t.plainText}</span>
         <Button variant="ghost" size="sm" onClick={onCancel}>
-          Cancel <Kbd className="ml-1 bg-transparent">esc</Kbd>
+          {messages.common.cancel} <Kbd className="ml-1 bg-transparent">esc</Kbd>
         </Button>
         <Button size="sm" onClick={() => void save()} disabled={blocked}>
-          {saving && <Loader2 className="animate-spin" />} Save <Kbd className="ml-1 bg-primary-foreground/15 text-primary-foreground">{keys.save}</Kbd>
+          {saving && <Loader2 className="animate-spin" />} {messages.common.save}{' '}
+          <Kbd className="ml-1 bg-primary-foreground/15 text-primary-foreground">{keys.save}</Kbd>
         </Button>
       </div>
     </div>

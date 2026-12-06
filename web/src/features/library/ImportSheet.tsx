@@ -19,6 +19,7 @@ import { Bar } from '@/components/Motion'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
+import { getT, useT } from '@/i18n'
 import { ApiError, api } from '@/lib/api/client'
 import { importBook } from '@/lib/api/upload'
 import { formatBytes } from '@/lib/format'
@@ -28,11 +29,7 @@ import { FALLBACK_PRESET, useAppSettings } from '@/stores/appSettings'
 import { useLibrary } from '@/stores/library'
 import { useUi } from '@/stores/ui'
 
-/** How the built-in presets are described; other presets show their name. */
-const PRESET_TEXT: Record<string, { name: string; text: string }> = {
-  fast: { name: 'Quick', text: 'Translates straight through with the basic checks. About twice as fast.' },
-  quality: { name: 'Careful', text: 'Reads the book first for names and style, then checks every chapter. Slower.' },
-}
+/** The built-in presets (described in `t.library.import.presets`); other presets show their name. */
 const DEFAULT_PRESETS = ['fast', 'quality']
 
 /** The last target language chosen, remembered for the next import when the settings name none. */
@@ -60,6 +57,8 @@ export function ImportSheet() {
 
 function ImportForm({ file }: { file: File }) {
   const navigate = useNavigate()
+  const t = useT()
+  const m = t.library.import
   // Until the user picks, the language and the preset follow the app settings
   // (`default_target_language`, `default_preset`), which may arrive after the sheet opens.
   const settings = useAppSettings((s) => s.settings)
@@ -111,7 +110,8 @@ function ImportForm({ file }: { file: File }) {
       }
       useLibrary.getState().upsert(project)
       close()
-      toast('Added to your library', { description: 'Check the settings, then start the translation.' })
+      const done = getT().library.import
+      toast(done.added, { description: done.addedText })
       navigate(bookPath(project.slug))
     } catch (e) {
       if (abort.current?.signal.aborted) return // the sheet went away
@@ -121,7 +121,7 @@ function ImportForm({ file }: { file: File }) {
   }
 
   const uploaded = progress !== null && progress >= 1
-  const stage = !uploading ? null : uploaded ? (isPdf ? 'Converting the PDF (a long book takes a few minutes)' : 'Reading the book') : 'Uploading'
+  const stage = !uploading ? null : uploaded ? (isPdf ? m.convertingPdf : m.reading) : m.uploading
 
   return (
     <DialogContent
@@ -131,8 +131,8 @@ function ImportForm({ file }: { file: File }) {
       showCloseButton={!uploading}
     >
       <DialogHeader>
-        <DialogTitle>Add a book</DialogTitle>
-        <DialogDescription>The book stays on this computer. Only the text being translated is sent to the engine you choose.</DialogDescription>
+        <DialogTitle>{m.title}</DialogTitle>
+        <DialogDescription>{m.description}</DialogDescription>
       </DialogHeader>
       <div className="space-y-5">
         <div className="flex items-center gap-3 rounded-lg bg-foreground/[0.04] px-3 py-2.5">
@@ -142,22 +142,20 @@ function ImportForm({ file }: { file: File }) {
             <p className="text-xs text-muted-foreground">{formatBytes(file.size)}</p>
           </div>
         </div>
-        {unknownType && (
-          <p className="text-[0.82rem] text-warn">This does not look like a book file. EPUB, PDF, Word (.docx), Markdown and plain text can be added.</p>
-        )}
+        {unknownType && <p className="text-[0.82rem] text-warn">{m.notABook}</p>}
         <div className="flex items-center justify-between gap-4">
-          <Label htmlFor="import-target">Translate into</Label>
+          <Label htmlFor="import-target">{m.translateInto}</Label>
           <LanguageSelect id="import-target" value={target} onChange={setTarget} />
         </div>
         <div className="flex items-center justify-between gap-4">
-          <Label htmlFor="import-source">Written in</Label>
+          <Label htmlFor="import-source">{m.writtenIn}</Label>
           <LanguageSelect id="import-source" value={source} onChange={setSource} allowAuto />
         </div>
         <div className="space-y-2">
-          <Label id="import-preset">How to translate</Label>
+          <Label id="import-preset">{m.howTo}</Label>
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-labelledby="import-preset">
             {presets.map((id) => {
-              const known = PRESET_TEXT[id]
+              const known = m.presets[id]
               return (
                 <button
                   key={id}
@@ -177,12 +175,12 @@ function ImportForm({ file }: { file: File }) {
               )
             })}
           </div>
-          <p className="text-xs text-muted-foreground">You can change every setting before translating.</p>
+          <p className="text-xs text-muted-foreground">{m.changeLater}</p>
         </div>
         <AnimatePresence>
           {uploading && (
             <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="space-y-1.5 overflow-hidden">
-              <div role="progressbar" aria-label="Upload" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((progress ?? 0) * 100)}>
+              <div role="progressbar" aria-label={m.upload} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((progress ?? 0) * 100)}>
                 <Bar value={(progress ?? 0) * 100} active />
               </div>
               <p className="text-xs text-muted-foreground">{stage}…</p>
@@ -201,10 +199,10 @@ function ImportForm({ file }: { file: File }) {
       </div>
       <DialogFooter>
         <Button variant="ghost" disabled={uploading} onClick={close}>
-          Cancel
+          {t.common.cancel}
         </Button>
         <Button disabled={uploading || !isLanguageTag(target)} onClick={add}>
-          {error ? 'Try again' : 'Add to library'}
+          {error ? t.common.retry : m.addToLibrary}
         </Button>
       </DialogFooter>
     </DialogContent>

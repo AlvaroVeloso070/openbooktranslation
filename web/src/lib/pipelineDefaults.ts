@@ -6,6 +6,7 @@
  * `PUT /api/settings` replaces `pipeline_defaults` as a whole, so a change is made on a copy of
  * the current object ({@link setPath}, {@link unsetPath}) and the whole copy is sent.
  */
+import { getT, intlLocale } from '@/i18n'
 
 export type Json = { [key: string]: unknown }
 
@@ -103,8 +104,9 @@ export function numberProblem(value: string, field: SchemaField | null, fallback
   const min = field?.minimum ?? fallback.min
   const max = field?.maximum ?? fallback.max
   const n = Number(value)
-  if (value.trim() === '' || !Number.isFinite(n)) return 'Enter a number.'
-  if ((field?.type ?? 'integer') === 'integer' && !Number.isInteger(n)) return 'Enter a whole number.'
-  if (n < min || n > max) return `Enter a number from ${min.toLocaleString('en')} to ${max.toLocaleString('en')}.`
+  const t = getT().lib.number
+  if (value.trim() === '' || !Number.isFinite(n)) return t.enter
+  if ((field?.type ?? 'integer') === 'integer' && !Number.isInteger(n)) return t.whole
+  if (n < min || n > max) return t.range(min.toLocaleString(intlLocale()), max.toLocaleString(intlLocale()))
   return null
 }

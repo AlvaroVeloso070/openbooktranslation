@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { useLocale } from '@/i18n'
 import type { BlockOut, DocumentOut, ExportFileOut } from '@/lib/api/types'
 import type { BookLocation, FoliateBook } from '@/lib/foliate'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
@@ -553,5 +554,33 @@ describe('Text settings', () => {
     expect(fake.readers[1].element.getAttribute('max-column-count')).toBe('2')
     await again.user.click(screen.getByRole('button', { name: 'Text and layout' }))
     expect(await screen.findByRole('radio', { name: 'Sans' })).toHaveAttribute('aria-checked', 'true')
+  })
+})
+
+describe('Preview in another language', () => {
+  it('reads in Portuguese, and follows a change to Spanish', async () => {
+    useLocale.setState({ locale: 'pt' })
+    serve()
+    const { user } = renderApp('/books/three-fables/preview')
+    await screen.findByRole('radiogroup', { name: 'Versão' }, { timeout: 3000 })
+    await waitFor(() => expect(fake.readers).toHaveLength(1))
+    expect(screen.getByRole('radio', { name: /Tradução/ })).toHaveAttribute('aria-checked', 'true')
+    await waitFor(() => expect(footerPage()).toHaveTextContent('Página 1 de 12'))
+    expect(screen.getByText('0% lido')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Próxima página' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'Lado a lado' }))
+    const view = await screen.findByRole('region', { name: 'Original e tradução lado a lado' })
+    await within(view).findByText('Tradução 0.1')
+    expect(within(view).getAllByText('Ainda não traduzido.').length).toBeGreaterThan(0)
+    expect(footerPage()).toHaveTextContent(/Parágrafo \d de 9/)
+
+    act(() => useLocale.setState({ locale: 'es' }))
+    expect(screen.getByRole('region', { name: 'Original y traducción en paralelo' })).toBe(view)
+    expect(within(view).getAllByText('Aún sin traducir.').length).toBeGreaterThan(0)
+    expect(footerPage()).toHaveTextContent(/Párrafo \d de 9/)
+    await user.click(screen.getByRole('button', { name: 'Texto y diseño' }))
+    expect(await screen.findByRole('radio', { name: 'Sin serifa' })).toBeInTheDocument()
+    expect(screen.getByRole('slider', { name: 'Interlineado' })).toBeInTheDocument()
   })
 })

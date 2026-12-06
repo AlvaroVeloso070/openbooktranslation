@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defaultTargetLanguage, isLanguageTag, LANGUAGE_OPTIONS, languageName } from './languages'
+import { useLocale } from '@/i18n'
+import { defaultTargetLanguage, isLanguageTag, LANGUAGE_OPTIONS, languageName, languageOptions } from './languages'
 
 describe('languages', () => {
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    useLocale.setState({ locale: 'en' })
+  })
 
   it('checks tags the way the server does', () => {
     expect(isLanguageTag('pt-BR')).toBe(true)
@@ -20,6 +24,19 @@ describe('languages', () => {
   it('offers sorted options', () => {
     const names = LANGUAGE_OPTIONS.map((o) => o.name)
     expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
+  })
+
+  it('names and sorts languages in the interface language', () => {
+    useLocale.setState({ locale: 'pt' })
+    expect(languageName('de')).toBe('alemão')
+    expect(LANGUAGE_OPTIONS.find((o) => o.tag === 'de')?.name).toBe('alemão')
+    const names = languageOptions().map((o) => o.name)
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, 'pt-BR')))
+    useLocale.setState({ locale: 'es' })
+    expect(languageName('de')).toBe('alemán')
+    expect(LANGUAGE_OPTIONS.find((o) => o.tag === 'de')?.name).toBe('alemán')
+    useLocale.setState({ locale: 'en' })
+    expect(LANGUAGE_OPTIONS.find((o) => o.tag === 'de')?.name).toBe('German')
   })
 
   it('defaults the target to the browser language', () => {

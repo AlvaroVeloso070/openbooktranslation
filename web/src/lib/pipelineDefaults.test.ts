@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { useLocale } from '@/i18n'
 import { getPath, mergeDeep, numberProblem, schemaField, setPath, unsetPath } from './pipelineDefaults'
 
 const schema = {
@@ -70,5 +71,17 @@ describe('pipeline schema', () => {
     expect(numberProblem('2.5', field, { min: 0, max: 100 })).toBe('Enter a whole number.')
     expect(numberProblem('', field, { min: 0, max: 100 })).toBe('Enter a number.')
     expect(numberProblem('200', null, { min: 1, max: 100 })).toBe('Enter a number from 1 to 100.')
+  })
+})
+
+describe('numberProblem in other languages', () => {
+  afterEach(() => useLocale.setState({ locale: 'en' }))
+
+  it('writes the bounds the way the language does', () => {
+    useLocale.setState({ locale: 'pt' })
+    expect(numberProblem('x', null, { min: 1, max: 100 })).toBe('Digite um número.')
+    expect(numberProblem('0', null, { min: 1, max: 20_000 })).toBe('Digite um número de 1 a 20.000.')
+    useLocale.setState({ locale: 'es' })
+    expect(numberProblem('2.5', null, { min: 1, max: 100 })).toBe('Escribe un número entero.')
   })
 })
