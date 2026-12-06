@@ -163,6 +163,10 @@ export default defineMessages({
       context: 'Context',
       contextHint: 'Earlier paragraphs sent along so the tone carries over.',
       paragraphs: 'paragraphs',
+      style: 'Style',
+      styleDescription: 'Sent with every request. Each book can change them in its own settings.',
+      styleLabel: 'Style instructions',
+      stylePlaceholder: 'For example: keep the period feel; translate idioms naturally.',
     },
     apiKey: {
       env: { before: 'Using', after: 'from the environment the app was started in. It wins over a saved key' },
@@ -451,6 +455,10 @@ export default defineMessages({
       context: 'Contexto',
       contextHint: 'Parágrafos anteriores enviados junto para manter o tom.',
       paragraphs: 'parágrafos',
+      style: 'Estilo',
+      styleDescription: 'Enviadas em cada requisição. Cada livro pode mudá-las nas próprias configurações.',
+      styleLabel: 'Instruções de estilo',
+      stylePlaceholder: 'Por exemplo: manter o tom da época; traduzir expressões idiomáticas com naturalidade.',
     },
     apiKey: {
       env: { before: 'Usando', after: 'do ambiente em que o aplicativo foi iniciado. Ela tem prioridade sobre uma chave salva' },
@@ -740,6 +748,10 @@ export default defineMessages({
       context: 'Contexto',
       contextHint: 'Párrafos anteriores que se envían para mantener el tono.',
       paragraphs: 'párrafos',
+      style: 'Estilo',
+      styleDescription: 'Se envían con cada solicitud. Cada libro puede cambiarlas en su propia configuración.',
+      styleLabel: 'Instrucciones de estilo',
+      stylePlaceholder: 'Por ejemplo: mantener el tono de la época; traducir los modismos con naturalidad.',
     },
     apiKey: {
       env: { before: 'Usando', after: 'del entorno en el que se inició la aplicación. Tiene prioridad sobre una clave guardada' },

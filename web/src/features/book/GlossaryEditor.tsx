@@ -2,9 +2,11 @@
  * The glossary table: add, remove and edit terms inline; import and export CSV
  * (`term,translation,note`, see lib/csv.ts). Imported terms replace existing ones with the same
  * term (case-insensitive). Entries the analysis proposed are marked, so they are easy to review.
+ * With `filterable`, a filter shows only the rows whose term, translation or note contain the
+ * text (rows with an error always show); the rows keep their numbers.
  */
-import { Download, Plus, Sparkles, Upload, X } from 'lucide-react'
-import { useRef } from 'react'
+import { Download, Plus, Search, Sparkles, Upload, X } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { getT, useT } from '@/i18n'
@@ -22,17 +24,28 @@ interface Props {
   errors?: Record<string, string>
   filename: string
   disabled?: boolean
+  /** Show a filter over the rows. */
+  filterable?: boolean
 }
 
-export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled }: Props) {
+export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled, filterable }: Props) {
   const t = useT().book.glossary
   const fileInput = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const [query, setQuery] = useState('')
+  const needle = filterable ? query.trim().toLocaleLowerCase() : ''
+
+  const hasError = (index: number) => COLUMNS.some((c) => errors[`glossary.${index}.${c.id}`])
+  const shown = (row: GlossaryRow, index: number) =>
+    !needle || hasError(index) || COLUMNS.some((c) => (row.entry[c.id] ?? '').toLocaleLowerCase().includes(needle))
+  const visible = rows.filter(shown).length
 
   const update = (index: number, column: (typeof COLUMNS)[number]['id'], value: string) =>
     onChange(rows.map((r, i) => (i === index ? { ...r, entry: { ...r.entry, [column]: value } } : r)))
 
   const add = () => {
+    // A new (empty) term must be visible.
+    setQuery('')
     onChange([...rows, newRow({ term: '', translation: '', note: '', kind: null, source: 'user' })])
     // Focus the new term once it is rendered.
     requestAnimationFrame(() => list.current?.querySelector<HTMLInputElement>(`#${cellId(rows.length, 'term')}`)?.focus())
@@ -84,9 +97,24 @@ export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled
             if (file) void importFile(file).finally(() => (e.target.value = ''))
           }}
         />
+        {filterable && rows.length > 0 && (
+          <label className="relative ml-auto flex items-center">
+            <Search className="pointer-events-none absolute left-2 size-3.5 text-faint" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t.filter}
+              aria-label={t.filter}
+              className="h-6 w-44 rounded-md bg-foreground/[0.05] pl-7 pr-2 text-[0.82rem] outline-none placeholder:text-faint focus:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </label>
+        )}
       </div>
       {rows.length === 0 ? (
         <p className="text-[0.82rem] leading-relaxed text-muted-foreground">{t.empty}</p>
+      ) : visible === 0 ? (
+        <p className="text-[0.82rem] leading-relaxed text-muted-foreground">{t.noMatch(query.trim())}</p>
       ) : (
         <div ref={list} role="table" aria-label={t.table} className="divide-y divide-border rounded-lg border border-border">
           <div role="row" className="grid grid-cols-[1fr_1fr_0.8fr_1.75rem] text-[0.75rem] text-faint">
@@ -100,6 +128,7 @@ export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled
             </span>
           </div>
           {rows.map((row, index) => {
+            if (!shown(row, index)) return null
             const fromAnalysis = row.entry.source === 'analyze'
             const rowErrors = COLUMNS.flatMap((c) => {
               const message = errors[`glossary.${index}.${c.id}`]

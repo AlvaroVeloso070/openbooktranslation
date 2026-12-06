@@ -66,62 +66,72 @@ describe('Book settings', () => {
     expect(screen.getByRole('dialog', { name: 'Configurações do livro' })).toBe(sheet)
     expect(within(sheet).getByLabelText('Tamanho do trecho (tokens)')).toHaveValue(1500)
     expect(within(sheet).getByRole('switch', { name: 'Analisar o livro antes' })).not.toBeChecked()
-    expect(within(sheet).getByRole('table', { name: 'Glossário' })).toHaveTextContent('Da análise · name')
     expect(within(sheet).getByText('Todas as alterações salvas')).toBeInTheDocument()
 
     act(() => useLocale.setState({ locale: 'es' }))
     expect(within(sheet).getByLabelText('Tamaño del fragmento (tokens)')).toBeInTheDocument()
-    expect(within(sheet).getByRole('heading', { name: 'Glosario' })).toBeInTheDocument()
+    expect(within(sheet).getByRole('heading', { name: 'Calidad' })).toBeInTheDocument()
     expect(within(sheet).getByText('Todos los cambios guardados')).toBeInTheDocument()
   })
 
-  it('shows the book’s settings and its glossary with the analysis entries marked', async () => {
-    api()
+  it('shows the book’s settings, and leaves the style notes and the glossary to their own sheet', async () => {
+    const server = api()
     const { sheet } = await openSheet()
     expect(within(sheet).getByLabelText('Chunk size (tokens)')).toHaveValue(1500)
     expect(within(sheet).getByLabelText('Style instructions')).toHaveValue('archaic')
     expect(within(sheet).getByRole('switch', { name: 'Analyze the book first' })).not.toBeChecked()
+    expect(within(sheet).getByText(/Edit them under Glossary and style, on the Translate screen\./)).toBeInTheDocument()
     expect(within(sheet).getByRole('switch', { name: 'Let the engine correct its translation' })).toBeDisabled()
     // Bilingual headings only for books that can be written as bilingual EPUB.
     expect(within(sheet).getByLabelText('Bilingual EPUB headings')).toBeInTheDocument()
     expect(within(sheet).getByText(/Custom settings\./)).toBeInTheDocument()
-
-    const glossary = within(sheet).getByRole('table', { name: 'Glossary' })
-    const rows = within(glossary).getAllByRole('row').slice(1)
-    expect(rows).toHaveLength(2)
-    expect(rows[0]).toHaveTextContent('From the analysis · name')
-    expect(rows[1]).not.toHaveTextContent('From the analysis')
-    expect(within(sheet).getByLabelText('Term 1')).toHaveValue('Fox')
     expect(saveButton()).toBeDisabled()
+
+    expect(within(sheet).queryByLabelText('Style notes')).not.toBeInTheDocument()
+    expect(within(sheet).queryByRole('table', { name: 'Glossary' })).not.toBeInTheDocument()
+    expect(within(sheet).queryByRole('button', { name: /analy/i })).not.toBeInTheDocument()
+    // The sheet itself does not read the glossary (the Translate screen's card does).
+    expect(server.calls(`GET ${BASE}/glossary`)).toHaveLength(1)
   })
 
-  it('saves pipeline.yaml and the glossary', async () => {
+  it('saves pipeline.yaml', async () => {
     const server = api({
       [`PUT ${BASE}/pipeline`]: async (r: Request) => (await r.json()) as unknown,
-      [`PUT ${BASE}/glossary`]: async (r: Request) => (await r.json()) as unknown,
     })
     const { sheet } = await openSheet()
     fireEvent.change(within(sheet).getByLabelText('Chunk size (tokens)'), { target: { value: '3000' } })
     fireEvent.change(within(sheet).getByLabelText('Style instructions'), { target: { value: 'Keep it plain.' } })
     fireEvent.click(within(sheet).getByRole('switch', { name: 'Check the translation' }))
     fireEvent.click(within(sheet).getByRole('switch', { name: 'Let the engine correct its translation' }))
-    fireEvent.change(within(sheet).getByLabelText('Translation 2'), { target: { value: 'uva' } })
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
 
     fireEvent.click(saveButton())
-    await waitFor(() => expect(server.calls(`PUT ${BASE}/glossary`)).toHaveLength(1))
+    await waitFor(() => expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(1))
     const pipeline = (await server.calls(`PUT ${BASE}/pipeline`)[0].json()) as PipelineConfig
     expect(pipeline.stages.translate.chunk_tokens).toBe(3000)
     expect(pipeline.stages.translate.style_prompt).toBe('Keep it plain.')
     expect(pipeline.stages.review).toMatchObject({ enabled: true, llm_pass: true })
-    expect(((await server.calls(`PUT ${BASE}/glossary`)[0].json()) as { entries: GlossaryEntry[] }).entries[1]).toEqual({
-      term: 'grapes',
-      translation: 'uva',
-      note: 'fruit',
-      kind: null,
-      source: 'user',
-    })
+    expect(pipeline.stages.analyze.style_notes).toBe(config().stages.analyze.style_notes)
     expect(await screen.findByText('All changes saved')).toBeInTheDocument()
+    expect(server.calls(`PUT ${BASE}/glossary`)).toHaveLength(0)
+  })
+
+  it('offers the style instructions new books get when the book’s differ', async () => {
+    api({ 'GET /api/settings': settingsOut({ pipeline_defaults: { stages: { translate: { style_prompt: 'Plain modern prose.' } } } }) })
+    const { sheet } = await openSheet()
+    const style = within(sheet).getByLabelText('Style instructions')
+    expect(style).toHaveValue('archaic')
+    fireEvent.click(await within(sheet).findByRole('button', { name: 'Use the default' }))
+    expect(style).toHaveValue('Plain modern prose.')
+    expect(within(sheet).queryByText(/Different from the default for new books/)).not.toBeInTheDocument()
+    expect(saveButton()).toBeEnabled()
+  })
+
+  it('says nothing about a default when there is none', async () => {
+    api()
+    const { sheet } = await openSheet()
+    expect(within(sheet).queryByRole('button', { name: 'Use the default' })).not.toBeInTheDocument()
+    expect(within(sheet).getByText('Optional. Sent with every request.')).toBeInTheDocument()
   })
 
   it('shows the server’s validation errors next to their fields', async () => {
@@ -147,26 +157,7 @@ describe('Book settings', () => {
     expect(toast.error).toHaveBeenCalledWith('Some settings need fixing before they can be saved.')
   })
 
-  it('maps glossary errors to their cells', async () => {
-    api({
-      [`PUT ${BASE}/pipeline`]: config(),
-      [`PUT ${BASE}/glossary`]: () =>
-        jsonResponse(422, {
-          error: {
-            code: 'validation_error',
-            message: 'dup',
-            fields: [{ path: 'entries.1.term', message: "duplicate term 'fox' (also entry 0)", type: 'value_error' }],
-          },
-        }),
-    })
-    const { sheet } = await openSheet()
-    fireEvent.change(within(sheet).getByLabelText('Term 2'), { target: { value: 'fox' } })
-    fireEvent.click(saveButton())
-    expect(await within(sheet).findByText("duplicate term 'fox' (also entry 0)")).toBeInTheDocument()
-    expect(within(sheet).getByLabelText('Term 2')).toHaveAttribute('aria-invalid', 'true')
-  })
-
-  it('applies a preset and keeps the languages and the glossary', async () => {
+  it('applies a preset and keeps the languages and the style instructions', async () => {
     api()
     const { sheet, user } = await openSheet()
     await user.click(within(sheet).getByRole('combobox', { name: 'Preset' }))
@@ -175,32 +166,8 @@ describe('Book settings', () => {
     expect(within(sheet).getByRole('switch', { name: 'Analyze the book first' })).toBeChecked()
     expect(within(sheet).getByRole('switch', { name: 'Let the engine correct its translation' })).toBeChecked()
     expect(within(sheet).getByText(/These settings match the “Careful” preset\./)).toBeInTheDocument()
-    expect(within(sheet).getByLabelText('Term 1')).toHaveValue('Fox')
+    expect(within(sheet).getByLabelText('Style instructions')).toHaveValue('archaic')
     expect(saveButton()).toBeEnabled()
-  })
-
-  it('runs the analysis and shows the new entries', async () => {
-    let entries = GLOSSARY
-    const server = api({
-      [`GET ${BASE}/glossary`]: () => ({ entries }),
-      [`POST ${BASE}/analyze`]: () => {
-        entries = [...GLOSSARY, { term: 'Crow', translation: 'Corvo', note: '', kind: 'name', source: 'analyze' }]
-        return { added: [entries[2]], proposed: 3, style_notes: 'Plain prose.', sampled_blocks: 4, sampled_tokens: 300 }
-      },
-    })
-    const { sheet } = await openSheet()
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Run analysis now' }))
-    await waitFor(() => expect(server.calls(`POST ${BASE}/analyze`)).toHaveLength(1))
-    expect(await within(sheet).findByDisplayValue('Crow')).toBeInTheDocument()
-    expect(within(sheet).getAllByText(/From the analysis/)).toHaveLength(2)
-  })
-
-  it('asks to save before running the analysis', async () => {
-    api()
-    const { sheet } = await openSheet()
-    fireEvent.change(within(sheet).getByLabelText('Style notes'), { target: { value: 'Formal.' } })
-    expect(within(sheet).getByRole('button', { name: 'Run analysis now' })).toBeDisabled()
-    expect(within(sheet).getByText(/Save your changes first\./)).toBeInTheDocument()
   })
 
   it('leaves the output format, the PDF page size and the e-reader options to the Export page', async () => {
@@ -210,7 +177,6 @@ describe('Book settings', () => {
       [`GET ${BASE}`]: project({ output_formats: ['epub', 'bilingual-epub', 'pdf'] }),
       [`GET ${BASE}/pipeline`]: saved,
       [`PUT ${BASE}/pipeline`]: async (r: Request) => (await r.json()) as unknown,
-      [`PUT ${BASE}/glossary`]: async (r: Request) => (await r.json()) as unknown,
     })
     const { sheet } = await openSheet()
     expect(within(sheet).queryByRole('combobox', { name: 'Output format' })).not.toBeInTheDocument()

@@ -2,11 +2,12 @@
  * The Translate screen (`/books/:slug`): the book, its engine, model and effort, the run controls,
  * live progress from the job's event stream (overall and per chapter, time left, speed, tokens and
  * cost), the quality stages, failed paragraphs with Retry, the activity feed, and the banners for
- * rate limits (with auto-resume) and sign-in. "Book settings" opens the inspector sheet.
+ * rate limits (with auto-resume) and sign-in. The "Glossary and style" card runs the analysis
+ * and opens its sheet (style notes, glossary); "Book settings" opens the inspector sheet.
  */
-import { Loader2, Pause, Play, SlidersHorizontal, Square } from 'lucide-react'
+import { Loader2, Pause, Play, SlidersHorizontal, Sparkles, Square } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { CoverArt } from '@/components/CoverArt'
 import { AnimatedNumber, Bar } from '@/components/Motion'
@@ -15,8 +16,12 @@ import { Toolbar } from '@/components/Toolbar'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { BookSettingsSheet } from '@/features/book/BookSettingsSheet'
+import { GlossarySheet } from '@/features/book/GlossarySheet'
+import { useAnalysis } from '@/features/book/useAnalysis'
 import { useBook } from '@/features/book/useBook'
+import { useGlossary } from '@/features/book/useGlossary'
 import { getT, useT } from '@/i18n'
+import { api } from '@/lib/api/client'
 import type { PipelineConfig, ProjectOut } from '@/lib/api/types'
 import { formatRemaining } from '@/lib/eta'
 import { BOOK_FORMAT_LABEL, formatClock, formatCompact, formatDate, formatNumber, langName } from '@/lib/format'
@@ -26,6 +31,7 @@ import { useEngines } from '@/stores/engines'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import { ActivityFeed, FailedList, QualitySummary } from './ActivityFeed'
+import { AnalysisCard } from './AnalysisCard'
 import { ChapterList } from './ChapterList'
 import { EngineModelSelect } from './EngineModelSelect'
 import { AuthNotice, DoneNotice, FailedNotice, Notice, RateLimitNotice } from './Notices'
@@ -45,13 +51,36 @@ export function TranslatePage() {
 
 function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Promise<ProjectOut | null> }) {
   const [inspector, setInspector] = useState(false)
+  const [glossaryOpen, setGlossaryOpen] = useState(false)
   const run = useTranslateRun(book, reload)
   const pipeline = usePipeline(book.slug)
-  const t = useT().translate
+  const glossary = useGlossary(book.slug)
+  const tt = useT()
+  const t = tt.translate
+
+  /** After the analysis or a save in the Glossary and style sheet: the glossary, style notes and `analyzed_at`. */
+  const refresh = async () => {
+    const [config] = await Promise.all([api.pipeline(book.slug, { toast: false }).catch(() => null), glossary.reload(), reload()])
+    if (config) pipeline.setConfig(config)
+  }
+  const analysis = useAnalysis(book.slug, refresh)
+
+  // A run that starts with the analysis changes the glossary and the style notes too.
+  const analyzeStage = run.state.stages.analyze?.status
+  const latestRefresh = useRef(refresh)
+  useEffect(() => {
+    latestRefresh.current = refresh
+  })
+  useEffect(() => {
+    if (analyzeStage === 'completed') void latestRefresh.current()
+  }, [analyzeStage])
 
   return (
     <>
       <Toolbar title={t.title} subtitle={book.title}>
+        <Button variant="ghost" size="sm" onClick={() => setGlossaryOpen(true)}>
+          <Sparkles /> {tt.book.analysis.title}
+        </Button>
         <Button variant="ghost" size="sm" onClick={() => setInspector(true)}>
           <SlidersHorizontal /> {t.bookSettings}
         </Button>
@@ -59,6 +88,14 @@ function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Pro
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[68rem] px-10 pt-8 pb-20">
           <Header book={book} run={run} pipeline={pipeline} reload={reload} />
+          <AnalysisCard
+            book={book}
+            entries={glossary.entries}
+            config={pipeline.config}
+            analysis={analysis}
+            jobRunning={run.busy}
+            onEdit={() => setGlossaryOpen(true)}
+          />
           <ProgressPanel book={book} run={run} />
           <div className="mt-10 grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
             <ChapterList book={book} running={run.state.running} />
@@ -74,12 +111,12 @@ function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Pro
         book={book}
         open={inspector}
         onOpenChange={setInspector}
-        jobRunning={run.busy}
         onSaved={(config) => {
           pipeline.setConfig(config)
           void reload()
         }}
       />
+      <GlossarySheet book={book} open={glossaryOpen} onOpenChange={setGlossaryOpen} analysis={analysis} jobRunning={run.busy} onSaved={() => void refresh()} />
     </>
   )
 }

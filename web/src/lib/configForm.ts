@@ -1,8 +1,11 @@
-/** Pure logic of the Configure form: presets, dirty tracking and server field errors. */
+/** Pure logic of the book's sheets: presets, dirty tracking and server field errors. */
 import type { FieldError, GlossaryEntry, PipelineConfig, PresetOut } from '@/lib/api/types'
 import { mergeDeep, type Json } from '@/lib/pipelineDefaults'
 
-/** Field paths (as the server names them in `fields[].path`) that the form shows inputs for. */
+/**
+ * Field paths (as the server names them in `fields[].path`) that Book settings shows inputs for.
+ * The style notes are in the Glossary and style sheet.
+ */
 export const FORM_FIELDS = [
   'source_language',
   'target_language',
@@ -14,7 +17,6 @@ export const FORM_FIELDS = [
   'stages.translate.context.previous_blocks',
   'stages.translate.style_prompt',
   'stages.analyze.enabled',
-  'stages.analyze.style_notes',
   'stages.review.enabled',
   'stages.review.llm_pass',
   'stages.review.llm_scope',
@@ -72,7 +74,7 @@ export function sameData(a: unknown, b: unknown): boolean {
 /**
  * `current` with a preset's settings applied. What belongs to the book stays: the languages,
  * the engine and model (chosen per book, or the app's default engine at import), the whole
- * `output` section (set when exporting) and the analysis's style notes.
+ * `output` section (set when exporting), the style instructions and the analysis's style notes.
  */
 export function applyPreset(current: PipelineConfig, preset: PresetOut): PipelineConfig {
   const config = clone(preset.config) as Partial<PipelineConfig>
@@ -85,9 +87,15 @@ export function applyPreset(current: PipelineConfig, preset: PresetOut): Pipelin
   } as PipelineConfig
   next.engine = { ...clone(current.engine), ...config.engine, id: current.engine.id, model: current.engine.model }
   next.output = clone(current.output)
-  // The analysis's style notes describe this book, like the glossary: a preset keeps them.
+  // The style instructions and the analysis's style notes describe this book, like the
+  // glossary: a preset keeps them.
   const notes = current.stages.analyze?.style_notes ?? ''
-  next.stages = { ...next.stages, analyze: { ...next.stages.analyze, style_notes: notes } }
+  const style = current.stages.translate?.style_prompt ?? ''
+  next.stages = {
+    ...next.stages,
+    analyze: { ...next.stages.analyze, style_notes: notes },
+    translate: { ...next.stages.translate, style_prompt: style },
+  }
   return next
 }
 

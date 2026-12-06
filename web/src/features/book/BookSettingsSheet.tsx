@@ -1,16 +1,17 @@
 /**
- * Per-book settings in an inspector sheet: languages, engine, preset, chunking, style prompt, the
- * quality stages (analysis with its style notes and "Run analysis now", checks, LLM review and its
- * scope), bilingual headings and the glossary. The output format, the PDF page size and the
- * e-reader options are chosen on the Export page. Saves `pipeline.yaml`
- * (`PUT /api/projects/{slug}/pipeline`) and the glossary (`PUT .../glossary`); the server's
+ * Per-book settings in an inspector sheet: languages, engine, preset, chunking, style instructions
+ * (with the default for new books, `pipeline_defaults.stages.translate.style_prompt`), the
+ * quality stages (analysis first, checks, LLM review and its scope) and bilingual headings. The
+ * analysis's results (style notes, glossary) are edited in the Glossary and style sheet
+ * (./GlossarySheet.tsx); the output format, the PDF page size and the e-reader options are chosen
+ * on the Export page. Saves `pipeline.yaml` (`PUT /api/projects/{slug}/pipeline`); the server's
  * validation errors appear next to their fields.
  *
  * The preset list is the presets with the app's `pipeline_defaults` applied, as the server does
  * when a book is added, so a book added as "Careful" shows "Careful" here.
  */
-import { AlertCircle, Loader2, Sparkles } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { AlertCircle, Loader2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { LanguageSelect } from '@/components/LanguageSelect'
 import { Segmented } from '@/components/Segmented'
@@ -26,38 +27,24 @@ import { EngineModelSelect } from '@/features/translate/EngineModelSelect'
 import { getT, useT } from '@/i18n'
 import { ApiError, api, reportError } from '@/lib/api/client'
 import type { PipelineConfig, PresetOut, ProjectOut } from '@/lib/api/types'
-import {
-  applyPreset,
-  cleanGlossary,
-  clone,
-  fieldId,
-  glossaryPath,
-  isFormField,
-  mapFieldErrors,
-  matchingPreset,
-  presetsWithDefaults,
-  sameData,
-} from '@/lib/configForm'
-import { formatDateTime } from '@/lib/format'
+import { applyPreset, clone, fieldId, isFormField, mapFieldErrors, matchingPreset, presetsWithDefaults, sameData } from '@/lib/configForm'
 import { languageName } from '@/lib/languages'
+import { getPath } from '@/lib/pipelineDefaults'
 import { cn } from '@/lib/utils'
 import { PRESET_NAME } from '@/features/settings/labels'
 import { useAppSettings } from '@/stores/appSettings'
 import { useEngines } from '@/stores/engines'
-import { GlossaryEditor } from './GlossaryEditor'
-import { cellId, toRows, type GlossaryRow } from './glossaryRows'
+import { Field, Section } from './formParts'
 
 interface Props {
   book: ProjectOut
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** A translation runs: the analysis must wait. */
-  jobRunning: boolean
-  /** After a save or an analysis, with the stored configuration. */
+  /** After a save, with the stored configuration. */
   onSaved: (config: PipelineConfig) => void
 }
 
-export function BookSettingsSheet({ book, open, onOpenChange, jobRunning, onSaved }: Props) {
+export function BookSettingsSheet({ book, open, onOpenChange, onSaved }: Props) {
   const t = useT().book.settings
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -67,7 +54,7 @@ export function BookSettingsSheet({ book, open, onOpenChange, jobRunning, onSave
           <SheetDescription id="book-settings-description">{t.description(book.title)}</SheetDescription>
         </SheetHeader>
         {/* Mounted while open: every opening starts from the saved settings. */}
-        {open && <SettingsForm book={book} jobRunning={jobRunning} onSaved={onSaved} onClose={() => onOpenChange(false)} />}
+        {open && <SettingsForm book={book} onSaved={onSaved} onClose={() => onOpenChange(false)} />}
       </SheetContent>
     </Sheet>
   )
@@ -76,33 +63,25 @@ export function BookSettingsSheet({ book, open, onOpenChange, jobRunning, onSave
 interface Loaded {
   config: PipelineConfig
   saved: PipelineConfig
-  rows: GlossaryRow[]
-  savedGlossary: ReturnType<typeof cleanGlossary>
   presets: PresetOut[]
 }
 
-function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut; jobRunning: boolean; onSaved: Props['onSaved']; onClose: () => void }) {
+function SettingsForm({ book, onSaved, onClose }: { book: ProjectOut; onSaved: Props['onSaved']; onClose: () => void }) {
   const [form, setForm] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [pickedPreset, setPreset] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [otherErrors, setOtherErrors] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
-  const [analyzing, setAnalyzing] = useState(false)
   const engines = useEngines((s) => s.engines)
-  // Re-renders with the language: the preset names and the dates follow it.
+  // Re-renders with the language: the preset names follow it.
   const tt = useT()
   const t = tt.book.settings
   const appSettings = useAppSettings((s) => s.settings)
 
   const load = async () => {
-    const [pipeline, glossary, presets] = await Promise.all([
-      api.pipeline(book.slug, { toast: false }),
-      api.glossary(book.slug, { toast: false }),
-      api.presets({ toast: false }).catch(() => [] as PresetOut[]),
-    ])
-    setForm({ config: clone(pipeline), saved: clone(pipeline), rows: toRows(glossary.entries), savedGlossary: cleanGlossary(glossary.entries), presets })
-    return pipeline
+    const [pipeline, presets] = await Promise.all([api.pipeline(book.slug, { toast: false }), api.presets({ toast: false }).catch(() => [] as PresetOut[])])
+    setForm({ config: clone(pipeline), saved: clone(pipeline), presets })
   }
 
   // Load once per opening (the form is mounted while the sheet is open).
@@ -128,8 +107,8 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
       </div>
     )
 
-  const { config, rows } = form
-  const dirty = !sameData(config, form.saved) || !sameData(cleanGlossary(rows.map((r) => r.entry)), form.savedGlossary)
+  const { config } = form
+  const dirty = !sameData(config, form.saved)
   const presets = presetsWithDefaults(form.presets, appSettings?.pipeline_defaults)
   const activePreset = matchingPreset(config, presets)
   // Until one is picked: the preset the saved settings match (the one the book was added with),
@@ -152,19 +131,14 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
       return { ...f, config: draft }
     })
 
-  const showErrors = (error: unknown, scope: 'pipeline' | 'glossary') => {
+  const showErrors = (error: unknown) => {
     if (error instanceof ApiError && error.fields.length > 0) {
-      const fields = scope === 'glossary' ? error.fields.map((f) => ({ ...f, path: glossaryPath(f.path) ?? f.path })) : error.fields
-      const mapped = mapFieldErrors(fields, (path) => isFormField(path) || path.startsWith('glossary.'))
+      const mapped = mapFieldErrors(error.fields, isFormField)
       setErrors(mapped.byField)
       setOtherErrors(mapped.other)
       toast.error(getT().book.settings.needsFixing)
       const first = Object.keys(mapped.byField)[0]
-      if (first) {
-        const match = /^glossary\.(\d+)\.(\w+)$/.exec(first)
-        const id = match ? cellId(Number(match[1]), match[2]) : fieldId(first)
-        requestAnimationFrame(() => document.getElementById(id)?.focus())
-      }
+      if (first) requestAnimationFrame(() => document.getElementById(fieldId(first))?.focus())
     } else {
       reportError(error)
     }
@@ -174,46 +148,19 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
     setSaving(true)
     setErrors({})
     setOtherErrors([])
-    const entries = cleanGlossary(rows.map((r) => r.entry))
     let stored: PipelineConfig
     try {
       stored = await api.savePipeline(book.slug, config, { toast: false })
     } catch (error) {
-      showErrors(error, 'pipeline')
+      showErrors(error)
       setSaving(false)
       return
     }
     setForm((f) => (f ? { ...f, config: clone(stored), saved: clone(stored) } : f))
-    try {
-      const glossary = await api.saveGlossary(book.slug, entries, { toast: false })
-      setForm((f) => (f ? { ...f, rows: toRows(glossary.entries), savedGlossary: cleanGlossary(glossary.entries) } : f))
-    } catch (error) {
-      showErrors(error, 'glossary')
-      setSaving(false)
-      onSaved(stored)
-      return
-    }
     setSaving(false)
     onSaved(stored)
     const done = getT().book.settings
     toast(done.saved, { description: done.savedText })
-  }
-
-  const analyze = async () => {
-    setAnalyzing(true)
-    try {
-      const result = await api.analyze(book.slug)
-      const pipeline = await load()
-      onSaved(pipeline)
-      const done = getT().book.settings
-      toast(done.analysisDone(result.added.length), {
-        description: result.style_notes ? done.styleNotesUpdated : done.proposed(result.proposed),
-      })
-    } catch {
-      // The toast carries the server's message (rate limit, sign-in, a running job, ...).
-    } finally {
-      setAnalyzing(false)
-    }
   }
 
   const applySelectedPreset = () => {
@@ -227,6 +174,10 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
   const translate = config.stages.translate
   const review = config.stages.review
   const analyzeStage = config.stages.analyze
+  // The style instructions new books get (Settings, Translation), when there are some.
+  const setDefault = getPath(appSettings?.pipeline_defaults, 'stages.translate.style_prompt')
+  const defaultStyle = typeof setDefault === 'string' && setDefault.trim() ? setDefault : null
+  const styleDiffers = defaultStyle !== null && translate.style_prompt.trim() !== defaultStyle.trim()
 
   return (
     <>
@@ -379,7 +330,29 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
               </Select>
             </Field>
           )}
-          <Field label={t.style} path="stages.translate.style_prompt" error={err('stages.translate.style_prompt')} hint={t.styleHint}>
+          <Field
+            label={t.style}
+            path="stages.translate.style_prompt"
+            error={err('stages.translate.style_prompt')}
+            hint={
+              styleDiffers ? (
+                <span className="flex flex-wrap items-center gap-x-2">
+                  {t.styleHint} {t.styleDiffers}
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="xs"
+                    className="h-auto px-0"
+                    onClick={() => edit((d) => void (d.stages.translate.style_prompt = defaultStyle ?? ''))}
+                  >
+                    {t.useDefaultStyle}
+                  </Button>
+                </span>
+              ) : (
+                t.styleHint
+              )
+            }
+          >
             <Textarea
               id={fieldId('stages.translate.style_prompt')}
               rows={3}
@@ -396,7 +369,7 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
           <Toggle
             path="stages.analyze.enabled"
             label={t.analyzeFirst}
-            hint={t.analyzeHint}
+            hint={`${t.analyzeHint} ${t.analyzeWhere}`}
             checked={analyzeStage.enabled}
             onChange={(on) => edit((d) => void (d.stages.analyze.enabled = on))}
           />
@@ -428,34 +401,6 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
               </Select>
             </Field>
           )}
-          <Field label={t.styleNotes} path="stages.analyze.style_notes" error={err('stages.analyze.style_notes')} hint={t.styleNotesHint}>
-            <Textarea
-              id={fieldId('stages.analyze.style_notes')}
-              rows={3}
-              maxLength={10000}
-              aria-invalid={!!err('stages.analyze.style_notes') || undefined}
-              value={analyzeStage.style_notes}
-              onChange={(e) => edit((d) => void (d.stages.analyze.style_notes = e.target.value))}
-            />
-          </Field>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" variant="outline" size="sm" onClick={() => void analyze()} disabled={dirty || analyzing || jobRunning}>
-              {analyzing ? <Loader2 className="animate-spin" /> : <Sparkles />} {t.runAnalysis}
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              {jobRunning ? t.analysisWaits : dirty ? t.saveFirst : book.analyzed_at ? t.lastAnalyzed(formatDateTime(book.analyzed_at)) : t.notAnalyzed}{' '}
-              {t.entriesKept}
-            </span>
-          </div>
-        </Section>
-
-        <Section title={t.sections.glossary} description={t.glossaryText}>
-          <GlossaryEditor
-            rows={rows}
-            onChange={(next) => setForm((f) => (f ? { ...f, rows: next } : f))}
-            errors={errors}
-            filename={`${book.slug}-glossary.csv`}
-          />
         </Section>
 
         {otherErrors.length > 0 && (
@@ -481,54 +426,6 @@ function SettingsForm({ book, jobRunning, onSaved, onClose }: { book: ProjectOut
         </Button>
       </SheetFooter>
     </>
-  )
-}
-
-function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
-  const id = useId()
-  return (
-    <section aria-labelledby={id} className="space-y-4">
-      <div>
-        <h3 id={id} className="text-[0.92rem] font-semibold">
-          {title}
-        </h3>
-        {description && <p className="mt-0.5 text-[0.82rem] text-muted-foreground">{description}</p>}
-      </div>
-      {children}
-    </section>
-  )
-}
-
-/** A labelled control with a hint and the server's error. `inline` puts the control beside the label. */
-function Field({
-  label,
-  path,
-  hint,
-  error,
-  inline,
-  children,
-}: {
-  label: string
-  path: string
-  hint?: string
-  error?: string
-  inline?: boolean
-  children: ReactNode
-}) {
-  const id = fieldId(path)
-  return (
-    <div className="space-y-1.5">
-      <div className={cn(inline ? 'flex items-center justify-between gap-4' : 'space-y-2')}>
-        <Label htmlFor={id}>{label}</Label>
-        {children}
-      </div>
-      {hint && !error && <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
-      {error && (
-        <p id={`${id}-error`} className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
-    </div>
   )
 }
 

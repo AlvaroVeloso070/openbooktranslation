@@ -239,6 +239,23 @@ async def test_pipeline_defaults_apply_to_new_projects_only(api: Api, tmp_path: 
     assert existing.paths.pipeline.read_text(encoding="utf-8") == before
 
 
+async def test_default_style_instructions_go_to_new_projects(api: Api) -> None:
+    # Settings, Translation: the style instructions new books get; each book can change them.
+    await put(
+        api,
+        {
+            "default_target_language": "de",
+            "pipeline_defaults": {"stages": {"translate": {"style_prompt": "Plain modern prose."}}},
+        },
+    )
+
+    response = await upload(api, preset="quality")
+
+    assert response.status_code == 201, response.text
+    project = await api.store.open_project(response.json()["slug"])
+    assert project.load_pipeline().stages.translate.style_prompt == "Plain modern prose."
+
+
 async def test_the_form_wins_over_the_defaults(api: Api) -> None:
     await put(api, {"default_target_language": "de", "default_preset": "quality"})
 

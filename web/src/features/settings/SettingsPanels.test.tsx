@@ -110,6 +110,31 @@ describe('Translation defaults', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  it('saves the style instructions new books get, and removes them when emptied', async () => {
+    setup()
+    const { dialog, user } = await openAt('translation')
+    const style = await within(dialog).findByLabelText('Style instructions')
+    expect(style).toHaveValue('archaic') // the test presets'
+    await user.clear(style)
+    await user.type(style, '  Plain modern prose. ')
+    await user.tab()
+    await waitFor(async () => expect(await puts()).toEqual([{ pipeline_defaults: { stages: { translate: { style_prompt: 'Plain modern prose.' } } } }]))
+    expect(style).toHaveValue('Plain modern prose.')
+    // Not one of the approach's values: "Use the approach's values" leaves it alone.
+    expect(within(dialog).getByText(/follow the “Quick” approach/)).toBeInTheDocument()
+
+    // Leaving the field unchanged saves nothing.
+    await user.click(style)
+    await user.tab()
+    expect(server.calls('PUT /api/settings')).toHaveLength(1)
+
+    await user.clear(style)
+    await user.tab()
+    await waitFor(async () => expect(await puts()).toHaveLength(2))
+    expect((await puts())[1]).toEqual({ pipeline_defaults: {} })
+    await waitFor(() => expect(style).toHaveValue('archaic')) // the approach's again
+  })
+
   it('opens Engines to change the engine', async () => {
     setup({ default_engine: 'anthropic-api', default_model: 'claude-sonnet-5-5' })
     const { dialog, user } = await openAt('translation')

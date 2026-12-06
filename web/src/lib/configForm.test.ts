@@ -50,7 +50,6 @@ describe('presets', () => {
     const next = applyPreset(current, fast)
     expect(next.engine.effort).toBe('low')
     expect(next.stages.translate.chunk_tokens).toBe(2000)
-    expect(next.stages.translate.style_prompt).toBe('')
     expect(next.source_language).toBe('en')
     expect(next.target_language).toBe('de')
     // The input is not modified.
@@ -69,6 +68,16 @@ describe('presets', () => {
     current.engine = { ...current.engine, id: 'ollama', model: 'gemma4:e4b', effort: 'high' }
     const next = applyPreset(current, fast)
     expect(next.engine).toMatchObject({ id: 'ollama', model: 'gemma4:e4b', effort: 'low', concurrency: 1 })
+  })
+
+  it("keep the book's style instructions, also against the app's default", () => {
+    const current = config()
+    current.stages.translate.style_prompt = 'Keep the period feel.'
+    const [withDefault] = presetsWithDefaults([fast], { stages: { translate: { style_prompt: 'Plain modern prose.' } } })
+    const next = applyPreset(current, withDefault)
+    expect(next.stages.translate.style_prompt).toBe('Keep the period feel.')
+    expect(next.stages.translate.chunk_tokens).toBe(2000)
+    expect(matchingPreset(next, [withDefault])).toBe('fast')
   })
 
   it("keep the analysis's style notes", () => {

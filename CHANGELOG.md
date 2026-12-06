@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Ollama:** the suggested model is now `gemma4:e4b` (about 6.6 GB), checked on a whole book; it was `gemma3:4b`.
 - **Ollama:** Settings → Engines can download any model by name (**Download a model**, e.g. `qwen3:8b`), with progress and **Cancel download**, not only the suggested one.
 - **Book settings:** the output format, the PDF page size and the e-reader options are no longer shown there; they are chosen on the Export screen.
+- **Glossary and style:** the analysis, its style notes and the glossary moved out of Book settings. A **Glossary and style** card on the Translate screen shows the glossary's size, the style notes and the last analysis, with **Run analysis** and **Edit glossary**; the panel it opens has the style notes and the glossary, now with **Filter terms** and **Save and analyze**.
+- **Style instructions:** **Settings → Translation** sets the style instructions new books get; each book can change them in its Book settings (**Use the default** copies them back). Applying a preset now keeps the book's style instructions.
 
 ### Fixed
 

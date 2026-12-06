@@ -1,13 +1,18 @@
 /**
  * Translation defaults for books added from now on: target language and approach (`default_*`),
- * effort, parallel requests and chunking (`pipeline_defaults`). Existing books keep their own
- * settings. The engine and model are chosen in Engines.
+ * effort, parallel requests, style instructions and chunking (`pipeline_defaults`). Existing books
+ * keep their own settings. The engine and model are chosen in Engines.
+ *
+ * The style instructions are saved when the field loses focus; emptied, they leave
+ * `pipeline_defaults` (the approach's, empty, apply). "Use the approach's values" leaves them
+ * alone: they are not part of an approach.
  */
 import { useEffect, useState } from 'react'
 import { LanguageSelect } from '@/components/LanguageSelect'
 import { Segmented } from '@/components/Segmented'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
+import { Textarea } from '@/components/ui/textarea'
 import { useT } from '@/i18n'
 import { defaultTargetLanguage, languageName } from '@/lib/languages'
 import { schemaField } from '@/lib/pipelineDefaults'
@@ -20,6 +25,7 @@ import { useSettingsPanel, type SettingsPanel } from '../useSettingsPanel'
 
 type Effort = 'low' | 'medium' | 'high'
 const PIPELINE_PATHS = ['engine.effort', 'engine.concurrency', 'stages.translate.chunk_tokens', 'stages.translate.context.previous_blocks']
+const STYLE = 'stages.translate.style_prompt'
 
 export function TranslationPanel() {
   const t = useT()
@@ -114,6 +120,7 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
           </div>
         </Row>
       </Group>
+      <StyleGroup panel={panel} />
       <Group title={tr.chunks} description={tr.chunksDescription}>
         <Row label={tr.chunkSize} hint={tr.chunkSizeHint} htmlFor="def-chunk" error={problem('stages.translate.chunk_tokens')}>
           <div className="flex items-center gap-2">
@@ -151,5 +158,47 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
       )}
       <ResetDefaults panel={panel} paths={PIPELINE_PATHS} presetLabel={presetName(preset)} />
     </>
+  )
+}
+
+/** The style instructions new books get (`pipeline_defaults.stages.translate.style_prompt`). */
+function StyleGroup({ panel }: { panel: SettingsPanel }) {
+  const tr = useT().settings.translation
+  const stored = String(panel.effective(STYLE) ?? '')
+  const [draft, setDraft] = useState<string | null>(null)
+  const error = panel.error(`pipeline_defaults.${STYLE}`)
+
+  const commit = () => {
+    if (draft === null) return
+    const value = draft.trim()
+    if (value === stored.trim()) return setDraft(null)
+    const saved = value ? panel.setDefault(STYLE, value) : panel.resetDefaults([STYLE])
+    // The draft stays on screen until the store has the new value (or with the error).
+    void saved.then((ok) => ok && setDraft(null))
+  }
+
+  return (
+    <Group title={tr.style} description={tr.styleDescription}>
+      <div className="space-y-2 px-4 py-3">
+        <label htmlFor="def-style" className="text-[0.92rem]">
+          {tr.styleLabel}
+        </label>
+        <Textarea
+          id="def-style"
+          rows={3}
+          maxLength={10000}
+          value={draft ?? stored}
+          placeholder={tr.stylePlaceholder}
+          aria-invalid={error ? true : undefined}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+        />
+        {error && (
+          <p className="text-[0.8rem] leading-relaxed text-destructive" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </Group>
   )
 }

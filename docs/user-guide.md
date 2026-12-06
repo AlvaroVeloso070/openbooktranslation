@@ -265,16 +265,26 @@ Click **Start translation**. The screen shows live progress for the book and for
 - Finished parts are never sent again: closing the browser, stopping the app or a crash loses nothing.
 - If a part of the book cannot be translated (the engine refused it, or kept returning broken formatting), it is listed under the failed paragraphs, grouped by chapter and error, with a **Retry** button. The rest of the book goes on.
 
+#### Glossary and style
+
+The **Glossary and style** card under the book's title sums up how many glossary terms the book has (and how many came from the [analysis](#quality-stages)), whether it has style notes, and when it was analyzed. Before the first analysis it says what the analysis does, and whether it will run by itself before the first translation.
+
+- **Run analysis** (or **Analyze again**) runs the analysis at once, so you can look at the glossary and the style notes before translating. It waits while a translation runs. Your own glossary entries are kept; new terms are added.
+- **Edit glossary** (or **Glossary and style** in the toolbar) opens a panel with:
+  - the **style notes** the analysis wrote (you can edit them; they are sent with every request);
+  - the **glossary**: terms and how to translate them (names, places, invented words). Entries are sent only with the parts of the book where the term occurs. Entries proposed by the analysis are marked **From the analysis**. **Filter terms** finds an entry in a long glossary; **Import CSV** and **Export CSV** move it in and out of a spreadsheet.
+
+Click **Save** to keep your changes. With unsaved changes, the panel's analysis button reads **Save and analyze**: it saves them first.
+
 #### Book settings
 
 Click **Book settings** in the toolbar for everything else about this book:
 
 - **Languages:** the original language (`auto` reads it from the book) and the language to translate into.
-- **Translation:** apply a preset, the chunk size (how much text goes into one request), how many previous paragraphs are sent along for context, parallel requests, and free-form **style instructions** (for example "keep the archaic tone; translate idioms naturally").
+- **Translation:** apply a preset, the chunk size (how much text goes into one request), how many previous paragraphs are sent along for context, parallel requests, and free-form **style instructions** (for example "keep the archaic tone; translate idioms naturally"). A new book starts with the style instructions from **Settings → Translation**; when the book's differ from them, **Use the default** copies them in.
 - **Quality:** see [Quality stages](#quality-stages) below. The **Bilingual EPUB headings** setting (EPUB books) chooses "Original / Translation" or the translation only for headings and the table of contents.
-- **Glossary:** terms and how to translate them (names, places, invented words). Entries are sent only with the parts of the book where the term occurs. Entries proposed by the analysis are marked **From the analysis**. Import and export the glossary as CSV.
 
-The preset shown is the one the book was added with (**Quick** or **Careful**, with your defaults from Settings) as long as its settings still match it. Applying a preset keeps the book's languages, engine and model, style notes and glossary.
+The preset shown is the one the book was added with (**Quick** or **Careful**, with your defaults from Settings) as long as its settings still match it. Applying a preset keeps the book's languages, engine and model, style instructions, style notes and glossary.
 
 The output format, the PDF page size and the e-reader options (Kindle, Kobo, page numbers) are chosen on the **Export** screen.
 
@@ -283,7 +293,7 @@ Click **Save**; **Discard** drops unsaved changes.
 
 The `quality` preset (**Careful**) turns these on; each one is a switch in the **Quality** section of the book settings (and, for new books, in **Settings → Quality checks**).
 
-- **Analyze the book first.** Before the first run, one request reads the headings and the opening of every chapter and proposes glossary entries (names, places, key terms) and **style notes** (tone, register, how characters address each other). New entries are added to the glossary, marked **From the analysis**; your own entries are never changed. The style notes are sent with every translation request; edit them as you like. **Run analysis now** runs it at once (save your changes first), so you can review the glossary before translating.
+- **Analyze the book first.** Before the first run, one request reads the headings and the opening of every chapter and proposes glossary entries (names, places, key terms) and **style notes** (tone, register, how characters address each other). New entries are added to the glossary, marked **From the analysis**; your own entries are never changed. The style notes are sent with every translation request; edit them as you like. The [Glossary and style](#glossary-and-style) card on the Translate screen runs it at once, so you can review the glossary before translating.
 - **Check the translation.** After each run, free checks (no engine requests) flag parts that need a look: broken formatting markers, a translation much shorter or longer than the original, text left untranslated, glossary terms not used, and stray JSON or markup. They show in Review. Detecting untranslated text by language needs the optional `qa` extra (see below); without it, only text identical to the original is flagged.
 - **Let the engine correct its translation.** Then the engine gets the flagged parts (or every part, with **Paragraphs to send: All of them**) with what the checks found, and may return corrections. A correction is kept only when its formatting is intact, and your own edits are never touched. This costs extra requests.
 
@@ -367,7 +377,7 @@ The gear at the bottom of the sidebar (or ⌘/Ctrl+,) opens one window for every
 
 - **Appearance:** the **Interface language** (English, Português or Español: the language of the app, not of your books), the theme (Graphite, dark; Paper, light; or follow the system), the accent colour, the interface size and **Reduce motion**. Kept in this browser.
 - **Engines:** one card per engine, with how to set it up and its models. **Check now** checks it (a check may send one tiny request with your plan, so nothing is checked by itself); **Use for new books** makes it the default. The Claude, Codex and Gemini cards have **Use a different location…** for a tool the app does not find by itself (see [Engine health](#engine-health)). The **Anthropic API** card holds the [API key](#anthropic-api-key) field. The sidebar's footer shows the default engine and its last check.
-- **Translation**, **Quality checks** and **E-readers:** what new books get: the language to translate into, the approach (Quick or Careful), engine, model, effort, parallel requests, chunk size and context, the quality stages, the e-reader options. A book you already added keeps its own settings (change them in its **Book settings**).
+- **Translation**, **Quality checks** and **E-readers:** what new books get: the language to translate into, the approach (Quick or Careful), engine, model, effort, parallel requests, style instructions, chunk size and context, the quality stages, the e-reader options. A book you already added keeps its own settings (change them in its **Book settings**).
 - **Advanced:** the library folder, the address and the port (shown with where they come from; change them with the command-line options), how much detail the log has, and the largest book you can add.
 - **About:** the version, whether the server runs in demo mode, and [updates](#updates): the automatic check switch, **Check now**, and **Update and restart** when a newer release can be installed for you.
 
