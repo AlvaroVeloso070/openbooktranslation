@@ -22,6 +22,8 @@ from openbooktranslation.pipeline.jobs import JobAlreadyRunning
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult, run_analysis
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.review import (
+    MAX_REASON_CHARS,
+    FalseAlarm,
     LLMReviewer,
     ReviewOutcome,
     ReviewPass,
@@ -413,7 +415,9 @@ async def test_only_blocks_with_findings_are_sent(md_project: Project) -> None:
     first = json_payload(engine, 0)["blocks"][0]
     assert first["source"] == "Beta paragraph."
     assert first["translation"] == "[pt] Beta paragraph."
-    assert first["findings"] == ["\u201cBeta\u201d should be translated as \u201cBê\u201d."]
+    assert first["findings"] == [
+        {"check": "glossary", "message": "\u201cBeta\u201d should be translated as \u201cBê\u201d."}
+    ]
     assert "- Beta → Bê" in engine.json_calls[0][0]
     assert outcome.revised == [BETA, DELTA]
     assert outcome.sent == 2
@@ -449,6 +453,129 @@ async def test_dismissed_findings_are_not_shown_to_the_reviewer(md_project: Proj
     blocks = {b["id"]: b for i in range(2) for b in json_payload(engine, i)["blocks"]}
     assert blocks[DELTA]["findings"] == []
     assert len(blocks[BETA]["findings"]) == 1
+
+
+async def test_false_alarms_mark_findings_as_fine_with_a_record(md_project: Project) -> None:
+    job = await flagged_project(md_project)
+    engine = scripted(
+        *[
+            {
+                "translations": [
+                    {
+                        "id": BETA,
+                        "text": "[pt] Beta paragraph.",
+                        "false_alarms": [
+                            {"check": "glossary", "reason": "  Here it names the room.  "}
+                        ],
+                    }
+                ]
+            },
+            {
+                "translations": [
+                    {
+                        "id": DELTA,
+                        "text": "[pt] Delta paragraph.",
+                        # Neither was sent: Delta only has a glossary finding.
+                        "false_alarms": [
+                            {"check": "length_ratio", "reason": "short is fine"},
+                            {"check": "bogus", "reason": "?"},
+                        ],
+                    },
+                    # Not in this chunk: ignored.
+                    {"id": BETA, "text": "x", "false_alarms": [{"check": "glossary"}]},
+                ]
+            },
+        ],
+    )
+    outcome = ReviewOutcome()
+
+    await reviewer(md_project, engine, job).run(None, outcome)
+
+    assert (outcome.revised, outcome.confirmed) == ([], [BETA])
+    findings = await md_project.repo.findings_for([BETA, DELTA])
+    [beta] = findings[BETA]
+    assert beta.dismissed is True
+    assert beta.dismissal is not None
+    dismissal = beta.dismissal
+    assert (dismissal.by, dismissal.reason) == ("review", "Here it names the room.")
+    assert (dismissal.engine, dismissal.model, dismissal.job_id) == (
+        engine.id,
+        md_project.load_pipeline().engine.model,
+        job,
+    )
+    assert [f.dismissed for f in findings[DELTA]] == [False]
+    assert (await md_project.repo.finding_summary()).total == 1
+    assert (await md_project.repo.get_block(BETA)).translation == "[pt] Beta paragraph."
+    # A resumed job does not send it again; the user can still undo it.
+    assert BETA in await md_project.repo.revised_in_job(job)
+    assert await md_project.repo.undismiss_finding(BETA, "glossary") is True
+    assert (await md_project.repo.finding_summary()).total == 2
+
+
+def test_a_false_alarm_reason_is_trimmed_and_capped() -> None:
+    assert FalseAlarm(check="glossary", reason="  ok\t\r\n").reason == "ok"
+    assert FalseAlarm(check="glossary", reason="x" * 900).reason == "x" * MAX_REASON_CHARS
+    assert FalseAlarm(check="glossary").reason == ""
+
+
+async def test_a_false_alarm_on_a_corrected_block_holds_if_the_finding_remains(
+    md_project: Project,
+) -> None:
+    await flagged_project(md_project)
+    config = set_stages(md_project, review={"enabled": True, "llm_pass": True})
+    alarm = [{"check": "glossary", "reason": "not this sense"}]
+    engine = scripted(
+        *[
+            # Still without "Bê": the glossary finding comes back, and the alarm holds.
+            {
+                "translations": [
+                    {"id": BETA, "text": "[pt] Beta, parágrafo.", "false_alarms": alarm}
+                ]
+            },
+            # Now with "Dé": no finding left to mark.
+            {"translations": [{"id": DELTA, "text": "[pt] Dé.", "false_alarms": alarm}]},
+        ],
+    )
+    stage = ReviewPass(
+        repo=md_project.repo,
+        engine=engine,
+        config=config,
+        glossary=md_project.load_glossary(),
+        context=await review_context(md_project),
+        job_id=None,
+        emit=lambda type, data: None,
+    )
+
+    outcome = await stage.run()
+
+    assert (outcome.revised, outcome.confirmed) == ([BETA, DELTA], [BETA])
+    findings = await md_project.repo.findings_for([BETA, DELTA])
+    assert list(findings) == [BETA]
+    [beta] = findings[BETA]
+    assert beta.dismissal is not None
+    assert (beta.dismissal.by, beta.dismissal.reason) == ("review", "not this sense")
+
+
+async def test_a_false_alarm_with_broken_placeholders_is_dropped(md_project: Project) -> None:
+    glossary_beta(md_project)
+    md_project.save_glossary(
+        [*md_project.load_glossary(), GlossaryEntry(term="Alpha", translation="Á")]
+    )
+    job = await translate_all(md_project)
+    await run_qa(md_project.repo, await review_context(md_project))
+    alarm = [{"check": "glossary", "reason": "fine"}]
+    engine = scripted(
+        *[
+            {"translations": [{"id": ALPHA, "text": "Alfa sem marcas.", "false_alarms": alarm}]},
+            {"translations": []},
+        ],
+    )
+    outcome = ReviewOutcome()
+
+    await reviewer(md_project, engine, job).run(None, outcome)
+
+    assert (outcome.discarded, outcome.confirmed) == ([ALPHA], [])
+    assert not any(f.dismissed for f in (await md_project.repo.findings_for([ALPHA]))[ALPHA])
 
 
 async def test_all_done_blocks_are_sent_with_llm_scope_all(md_project: Project) -> None:
@@ -643,10 +770,46 @@ async def test_a_job_runs_qa_and_the_llm_pass_after_translating(
     )
     assert completed.data["llm_pass"] is True
     assert (completed.data["checked"], completed.data["revised"]) == (7, 2)
+    assert completed.data["confirmed"] == 0
     assert completed.data["findings"] == 2  # the revisions did not fix the glossary terms
     revisions = await md_project.repo.revisions_for([BETA, DELTA])
     assert {r[0].job_id for r in revisions.values()} == {job.id}
     assert (await md_project.repo.get_block(BETA)).translation == "[xx] Beta paragraph. (rev)"
+
+
+async def test_a_job_reports_the_findings_the_review_marked_as_fine(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    glossary_beta(md_project)
+    set_stages(md_project, review={"enabled": True, "llm_pass": True})
+
+    def answers(system: str, user: str, schema: type[BaseModel]) -> Any:
+        if schema is not ReviewResult:
+            return review_answers(system, user, schema)
+        blocks = json.loads(user)["blocks"]
+        return {
+            "translations": [
+                {
+                    "id": b["id"],
+                    "text": b["translation"],
+                    "false_alarms": [{"check": f["check"], "reason": "ok"} for f in b["findings"]],
+                }
+                for b in blocks
+            ]
+        }
+
+    manager = make_manager(JsonEngine(answers))
+    with manager.bus.subscribe() as sub:
+        await manager.start(md_project)
+        await manager.wait(md_project)
+        events = drain(sub)
+
+    completed = next(
+        e for e in events if e.type == "stage.completed" and e.data["stage"] == "review"
+    )
+    assert (completed.data["revised"], completed.data["confirmed"]) == (0, 2)
+    assert completed.data["findings"] == 0
+    assert not [e for e in events if e.type == "chunk.revised"]
 
 
 async def test_review_without_the_llm_pass_only_checks(

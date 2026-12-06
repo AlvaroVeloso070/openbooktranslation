@@ -385,6 +385,20 @@ class ProjectOut(ProjectSummaryOut):
 # ---------------------------------------------------------------- quality (E07)
 
 
+class DismissalOut(BaseModel):
+    """Who marked a finding as fine for the current translation, and why."""
+
+    by: Literal["user", "review"]
+    """``user``: the "mark as fine" action; ``review``: the LLM review pass judged the
+    finding a false alarm."""
+    reason: str | None = None
+    """The reviewer's explanation, in the target language (``null`` for the user's)."""
+    engine: str | None = None
+    model: str | None = None
+    job_id: int | None = None
+    created_at: datetime
+
+
 class FindingOut(BaseModel):
     id: int
     block_id: str
@@ -399,7 +413,10 @@ class FindingOut(BaseModel):
     placeholders); ``untranslated`` {detected_language} (``null``: the text is identical to
     the original); ``artifacts`` {match}. Empty for findings stored before E12."""
     dismissed: bool = False
-    """The user marked it as fine for the current translation (``PUT .../dismissals/{check}``)."""
+    """Marked as fine for the current translation: by the user (``PUT .../dismissals/{check}``)
+    or by the LLM review pass (see ``dismissal``)."""
+    dismissal: DismissalOut | None = None
+    """Who marked it as fine, and why; ``null`` while it is not dismissed."""
     created_at: datetime
 
     @classmethod

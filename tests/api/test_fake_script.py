@@ -19,7 +19,11 @@ from openbooktranslation.engines.errors import (
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
-from openbooktranslation.pipeline.stages.review import ReviewedBlock, ReviewResult
+from openbooktranslation.pipeline.stages.review import (
+    FalseAlarm,
+    ReviewedBlock,
+    ReviewResult,
+)
 from openbooktranslation.server import ServerOptions, create_app
 from openbooktranslation.server.fake_script import (
     FAKE_SCRIPT_ENV,
@@ -126,6 +130,33 @@ async def test_json_requests_answer_the_quality_stages() -> None:
     assert analysis == script.analysis
     assert revised.translations == [ReviewedBlock(id="b1", text="[pt-BR] Hi (ok)")]
     assert factory.calls == 3
+
+
+async def test_the_review_can_call_scripted_checks_false_alarms() -> None:
+    script = FakeScript.model_validate(
+        {"review_suffix": " (ok)", "review_false_alarms": ["glossary"]}
+    )
+    engine = FakeEngineFactory(script)(CONFIG)
+    glossary = {"check": "glossary", "message": "m"}
+    review = json.dumps(
+        {
+            "blocks": [
+                {"id": "b1", "source": "Hi", "translation": "Oi", "findings": [glossary]},
+                {"id": "b2", "source": "Yo", "translation": "Ei", "findings": []},
+            ]
+        }
+    )
+
+    result = await engine.complete_json("s", review, ReviewResult)
+
+    assert result.translations == [
+        ReviewedBlock(
+            id="b1",
+            text="Oi",
+            false_alarms=[FalseAlarm(check="glossary", reason="Scripted false alarm.")],
+        ),
+        ReviewedBlock(id="b2", text="Ei (ok)"),
+    ]
 
 
 async def test_json_requests_default_to_no_terms_and_no_corrections() -> None:

@@ -14,6 +14,7 @@ fake engine::
             "style_notes": "Plain prose.",
         },
         "review_suffix": " (reviewed)",
+        "review_false_alarms": ["glossary"],
         "book_metadata": {"title": "Fábulas", "authors": ["Esopo"]},
     }
 
@@ -23,7 +24,9 @@ fake engine::
 
 The quality stages (E07) ask for JSON: the analyze stage gets ``analysis`` (no terms and no
 style notes by default) and the LLM review pass corrects every block it is sent by appending
-``review_suffix`` to its translation (no corrections without it).
+``review_suffix`` to its translation (no corrections without it). A block sent with a finding
+of a check listed in ``review_false_alarms`` is kept as it is instead, and those findings are
+reported as false alarms.
 
 A job also asks for the book's title and authors in the target language (E16): the answer is
 ``book_metadata`` (none by default, so the exports keep the original title). That request is
@@ -106,6 +109,8 @@ class FakeScript(BaseModel):
         default_factory=lambda: AnalysisResult(terms=[], style_notes="")
     )
     review_suffix: str | None = None
+    review_false_alarms: list[str] = Field(default_factory=list[str])
+    """Checks whose findings the review pass calls false alarms (keeping the block as is)."""
     book_metadata: BookMetadataResult | None = None
     """The title and authors suggested in the target language (``None``: no suggestion)."""
 
@@ -130,6 +135,7 @@ class ScriptedFakeEngine(FakeEngine):
 
         self._analysis = script.analysis
         self._review_suffix = script.review_suffix
+        self._false_alarms = set(script.review_false_alarms)
         self._book_metadata = script.book_metadata
 
     def _count_call(self) -> None:
@@ -163,17 +169,26 @@ class ScriptedFakeEngine(FakeEngine):
             payload = self._analysis.model_dump()
         elif schema is ReviewResult:
             blocks: list[dict[str, Any]] = json.loads(user)["blocks"]
-            suffix = self._review_suffix
-            payload = {
-                "translations": []
-                if suffix is None
-                else [{"id": b["id"], "text": b["translation"] + suffix} for b in blocks]
-            }
+            payload = {"translations": [r for b in blocks if (r := self._review(b)) is not None]}
         else:
             return await super().complete_json(system, user, schema, model=model, effort=effort)
         self.json_calls.append((system, user))
         await self._delay()
         return validate_json_payload(payload, schema)
+
+    def _review(self, block: dict[str, Any]) -> dict[str, Any] | None:
+        """The scripted review of one block: false alarms, a correction, or nothing."""
+        findings: list[dict[str, Any]] = block.get("findings", [])
+        alarms = sorted({f["check"] for f in findings if f.get("check") in self._false_alarms})
+        if alarms:
+            return {
+                "id": block["id"],
+                "text": block["translation"],
+                "false_alarms": [{"check": c, "reason": "Scripted false alarm."} for c in alarms],
+            }
+        if self._review_suffix is None:
+            return None
+        return {"id": block["id"], "text": block["translation"] + self._review_suffix}
 
 
 class FakeEngineFactory:

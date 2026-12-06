@@ -5,8 +5,8 @@
 
 **LLM pass** (:class:`LLMReviewer`, ``stages.review.llm_pass``): the ``done`` blocks with
 findings (or all of them, with ``llm_scope: all``) are sent in chunks with their source,
-translation and findings; the engine answers ``{"translations": [{id, text}]}`` (the
-translate contract). A correction is applied only when:
+translation and findings; the engine answers ``{"translations": [{id, text, false_alarms}]}``
+(the translate contract, plus the findings it judged wrong). A correction is applied only when:
 
 - its id belongs to the chunk and its text differs from the current translation;
 - it passes placeholder validation against the block's spans;
@@ -14,6 +14,11 @@ translate contract). A correction is applied only when:
   nor changed).
 
 Each applied correction is recorded as a revision; the revised blocks are checked again.
+
+A false alarm (``{check, reason}``) marks the block's finding of that check as fine, recorded
+with the reason, engine, model and job (:meth:`Repository.review_dismissals`). Only checks the
+block was sent a finding of count. For a block the reviewer also corrected, the alarm applies
+after the new text is checked, and only if the finding is still there.
 Invalid output discards the chunk's corrections; other engine errors skip the chunk;
 :class:`RateLimited` and :class:`AuthRequired` propagate (the job pauses). On resume, blocks
 already revised by the same job are not sent again.
@@ -24,10 +29,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import AuthRequired, EngineError, InvalidOutput, RateLimited
@@ -49,9 +54,25 @@ from openbooktranslation.storage.repository import (
 logger = logging.getLogger(__name__)
 
 
+MAX_REASON_CHARS = 500
+
+
+class FalseAlarm(BaseModel):
+    """A finding the reviewer judged wrong for the block's translation."""
+
+    check: str
+    reason: str = ""
+
+    @field_validator("reason")
+    @classmethod
+    def _trim(cls, value: str) -> str:
+        return value.strip()[:MAX_REASON_CHARS]
+
+
 class ReviewedBlock(BaseModel):
     id: str
     text: str
+    false_alarms: list[FalseAlarm] = Field(default_factory=list[FalseAlarm])
 
 
 class ReviewResult(BaseModel):
@@ -78,6 +99,8 @@ class ReviewOutcome:
     sent: int = 0
     """Blocks sent to the LLM review pass."""
     revised: list[str] = field(default_factory=list[str])
+    confirmed: list[str] = field(default_factory=list[str])
+    """Blocks with findings the reviewer marked as false alarms."""
     discarded: list[str] = field(default_factory=list[str])
     """Blocks whose correction was rejected (invalid output or placeholders)."""
     failed_chunks: int = 0
@@ -134,7 +157,11 @@ def render_review_user(
                 "id": block.id,
                 "source": block.source,
                 "translation": block.translation or "",
-                "findings": [f.message for f in findings.get(block.id, []) if not f.dismissed],
+                "findings": [
+                    {"check": f.check, "message": f.message}
+                    for f in findings.get(block.id, [])
+                    if not f.dismissed
+                ],
             }
             for block in blocks
         ]
@@ -163,6 +190,9 @@ class LLMReviewer:
         self.job_id = job_id
         self._emit = emit
         self._should_stop = should_stop
+        self.pending_alarms: dict[str, tuple[str, dict[str, str]]] = {}
+        """False alarms of corrected blocks (``id → (new text, {check: reason})``): applied
+        once their new text is checked."""
 
     async def candidates(self, scope: Iterable[int] | None) -> list[BlockRecord]:
         """The ``done`` blocks to send: those with findings the user did not dismiss (or
@@ -231,24 +261,54 @@ class LLMReviewer:
 
         by_id = {block.id: block for block in blocks}
         changes: dict[str, tuple[str, str]] = {}
+        alarms: dict[str, dict[str, str]] = {}
+        seen: set[str] = set()
         for item in result.translations:
             block = by_id.get(item.id)
-            if block is None or block.translation is None or item.id in changes:
+            if block is None or block.translation is None or item.id in seen:
                 continue
+            seen.add(item.id)
+            sent = {f.check for f in findings.get(item.id, []) if not f.dismissed}
+            reasons = {a.check: a.reason for a in item.false_alarms if a.check in sent}
             if item.text == block.translation:
+                if reasons:
+                    alarms[item.id] = reasons
                 continue
             if validate(item.text, block.spans):
                 logger.info("LLM review of %s: correction breaks placeholders", item.id)
                 outcome.discarded.append(item.id)
                 continue
             changes[item.id] = (block.translation, item.text)
+            if reasons:
+                self.pending_alarms[item.id] = (item.text, reasons)
+        if alarms:
+            current = {key: (by_id[key].translation or "", value) for key, value in alarms.items()}
+            await self.confirm(current, outcome)
         if not changes:
             return
         model = self.config.engine.model
         revised = await self.repo.revise_translations(changes, self.engine.id, model, self.job_id)
         outcome.revised.extend(revised)
+        for block_id in changes:
+            if block_id not in revised:
+                self.pending_alarms.pop(block_id, None)
         if revised:
             self._emit("chunk.revised", {"block_ids": revised})
+
+    async def confirm(
+        self, alarms: Mapping[str, tuple[str, Mapping[str, str]]], outcome: ReviewOutcome
+    ) -> None:
+        """Record false alarms: ``block id → (the text judged, {check: reason})``."""
+        confirmed = await self.repo.review_dismissals(
+            alarms, self.engine.id, self.config.engine.model, self.job_id
+        )
+        outcome.confirmed.extend(confirmed)
+
+    async def confirm_pending(self, outcome: ReviewOutcome) -> None:
+        """Apply the false alarms of corrected blocks (their new text was checked again)."""
+        pending, self.pending_alarms = self.pending_alarms, {}
+        if pending:
+            await self.confirm(pending, outcome)
 
 
 class ReviewPass:
@@ -289,4 +349,5 @@ class ReviewPass:
                 if outcome.revised:
                     # Check the corrected blocks again (also when a pause interrupted the pass).
                     await run_qa(self.repo, self.context, block_ids=outcome.revised)
+                    await self._reviewer.confirm_pending(outcome)
         return outcome

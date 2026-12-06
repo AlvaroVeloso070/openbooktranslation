@@ -16,6 +16,7 @@ from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.prompts import (
     PromptTooLargeError,
     filter_glossary,
+    render_review_system,
     render_translate_system,
 )
 
@@ -140,3 +141,15 @@ def test_largest_allowed_style_prompt_fits() -> None:
         source_language="en", target_language="de", style_prompt="ü" * MAX_STYLE_PROMPT_CHARS
     )
     assert len(text.encode("utf-8")) < prompts.MAX_SYSTEM_PROMPT_BYTES < 128 * 1024
+
+
+def test_snapshot_review() -> None:
+    """The review pass explains the findings and how to report false alarms."""
+    text = render_review_system(
+        source_language="en",
+        target_language="pt-BR",
+        style_notes="Plain fable prose.",
+        glossary=filter_glossary(GLOSSARY, CHUNK),
+    )
+    assert '"false_alarms"' in text
+    assert_snapshot("review.txt", text)

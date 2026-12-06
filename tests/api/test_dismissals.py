@@ -9,7 +9,7 @@ import pytest
 from openbooktranslation.storage.project import Project
 
 from .conftest import Api
-from .test_quality import GAMMA, JSONISH, PLAIN, configure, flag_gamma, url
+from .test_quality import GAMMA, JSONISH, PLAIN, configure, flag_gamma, translate_all, url
 
 DISMISSAL = f"/blocks/{GAMMA}/dismissals/artifacts"
 
@@ -134,3 +134,33 @@ async def test_dismissal_errors(api: Api, flagged: Project) -> None:
     assert unknown_block.json()["error"]["code"] == "block_not_found"
     assert unknown_check.status_code == 422
     assert undo_unknown.status_code == 404
+
+
+async def test_a_finding_says_who_marked_it_as_fine(api: Api, tmp_path: Path) -> None:
+    project = await api.import_md(tmp_path)
+    await translate_all(api, project)
+    await api.client.put(
+        url(project, "/glossary"), json={"entries": [{"term": "Beta", "translation": "Bê"}]}
+    )
+    await api.client.post(url(project, "/qa"))
+    block = (await api.client.get(url(project, f"/blocks/{PLAIN}"))).json()
+    [finding] = block["findings"]
+    assert (finding["check"], finding["dismissal"]) == ("glossary", None)
+
+    alarms = {PLAIN: (block["translation"], {"glossary": "Here it is a common noun."})}
+    assert await project.repo.review_dismissals(alarms, "fake", "m", None) == [PLAIN]
+
+    [finding] = (await api.client.get(url(project, f"/blocks/{PLAIN}"))).json()["findings"]
+    assert finding["dismissed"] is True
+    dismissal = finding["dismissal"]
+    assert dismissal.pop("created_at")
+    assert dismissal == {
+        "by": "review",
+        "reason": "Here it is a common noun.",
+        "engine": "fake",
+        "model": "m",
+        "job_id": None,
+    }
+    mine = await api.client.put(url(project, f"/blocks/{PLAIN}/dismissals/glossary"))
+    [finding] = mine.json()["findings"]
+    assert (finding["dismissal"]["by"], finding["dismissal"]["reason"]) == ("user", None)

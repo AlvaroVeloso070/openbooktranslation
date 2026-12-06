@@ -21,6 +21,9 @@ describe('stage lines on the Run screen', () => {
     expect(stageText('review', 'completed', { llm_pass: true, findings: 5, flagged: 2, revised: 2 })).toBe(
       'Checks: 5 findings in 2 blocks; the engine corrected 2 blocks.',
     )
+    expect(stageText('review', 'completed', { llm_pass: true, findings: 0, flagged: 0, revised: 1, confirmed: 3 })).toBe(
+      'Checks: 0 findings in 0 blocks; the engine corrected 1 block and found false alarms in 3 blocks.',
+    )
     expect(stageText('review', 'failed', {})).toBe('The review stopped early.')
   })
 })
@@ -32,10 +35,16 @@ describe('stage lines in other languages', () => {
     expect(stageText('review', 'completed', { llm_pass: true, findings: 5, flagged: 2, revised: 1 })).toBe(
       'Verificações: 5 problemas em 2 blocos; o mecanismo corrigiu 1 bloco.',
     )
+    expect(stageText('review', 'completed', { llm_pass: true, findings: 0, flagged: 0, revised: 0, confirmed: 2 })).toBe(
+      'Verificações: 0 problemas em 0 blocos; o mecanismo corrigiu 0 blocos e achou alarmes falsos em 2 blocos.',
+    )
     expect(CHECK_LABELS.untranslated).toBe('Não traduzido')
     useLocale.setState({ locale: 'es' })
     expect(stageText('analyze', 'failed', {})).toBe('El análisis falló (error desconocido); la traducción continuó sin él.')
     expect(stageText('review', 'running', { llm_pass: true }, 3)).toBe('Revisando la traducción (3 bloques corregidos hasta ahora)…')
+    expect(stageText('review', 'completed', { llm_pass: true, findings: 1, flagged: 1, revised: 2, confirmed: 1 })).toBe(
+      'Comprobaciones: 1 problema en 1 bloque; el motor corrigió 2 bloques y encontró falsas alarmas en 1 bloque.',
+    )
     expect(CHECK_LABELS.glossary).toBe('Glosario')
   })
 })

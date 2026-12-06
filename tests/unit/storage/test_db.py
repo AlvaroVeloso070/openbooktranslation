@@ -269,7 +269,6 @@ async def test_migration_0005_adds_book_metadata_to_an_e15_era_project(tmp_path:
     """A project written before E16 (schema 4) keeps its rows and gets an empty
     ``book_metadata`` table: its exports use the original title until one is stored."""
     assert load_migrations()[4].name == "0005_book_metadata.sql"
-    assert latest_version() == 5
     path = tmp_path / "p.sqlite"
     _v1_project_database(path)
     with closing(connect(path)) as conn:
@@ -278,7 +277,7 @@ async def test_migration_0005_adds_book_metadata_to_an_e15_era_project(tmp_path:
         assert "book_metadata" not in _tables(conn)
 
     with closing(open_db(path)) as conn:
-        assert schema_version(conn) == 5
+        assert schema_version(conn) == latest_version()
         assert "book_metadata" in _tables(conn)
         assert conn.execute("SELECT count(*) FROM book_metadata").fetchone() == (0,)
 
@@ -288,6 +287,45 @@ async def test_migration_0005_adds_book_metadata_to_an_e15_era_project(tmp_path:
     saved = await repo.save_book_metadata("de", "Titel", ["Autorin"], origin="user", mode="insert")
     assert saved is not None
     assert (saved.title, saved.authors, saved.origin) == ("Titel", ["Autorin"], "user")
+
+
+async def test_migration_0006_keeps_the_dismissals_of_an_e16_era_project(tmp_path: Path) -> None:
+    """A project written before the review could mark findings as fine (schema 5) keeps its
+    dismissals, now recorded as the user's."""
+    assert load_migrations()[5].name == "0006_review_dismissals.sql"
+    path = tmp_path / "p.sqlite"
+    _v1_project_database(path)
+    with closing(connect(path)) as conn:
+        migrate(conn, load_migrations()[:5])
+        conn.executescript(
+            """
+            INSERT INTO qa_findings (block_id, "check", severity, message, created_at)
+            VALUES ('0000-00000', 'length_ratio', 'warning', 'm', '2026-06-01T00:00:00+00:00');
+            INSERT INTO qa_dismissals (block_id, "check", text_hash, created_at)
+            VALUES ('0000-00000', 'length_ratio', obt_text_hash('Hallo.'),
+                '2026-06-02T00:00:00+00:00');
+            """
+        )
+        assert schema_version(conn) == 5
+
+    with closing(open_db(path)) as conn:
+        assert schema_version(conn) == latest_version()
+
+    repo = Repository(path)
+    [old] = (await repo.findings_for(["0000-00000"]))["0000-00000"]
+    assert old.dismissed is True
+    assert old.dismissal is not None
+    assert (old.dismissal.by, old.dismissal.reason, old.dismissal.model) == ("user", None, None)
+
+
+def test_dismissed_by_is_constrained(tmp_path: Path) -> None:
+    path = tmp_path / "p.sqlite"
+    _v1_project_database(path)
+    with closing(open_db(path)) as conn, pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            'INSERT INTO qa_dismissals (block_id, "check", text_hash, created_at, dismissed_by)'
+            " VALUES ('0000-00000', 'glossary', 'h', 'now', 'robot')"
+        )
 
 
 def test_book_metadata_origin_is_constrained(tmp_path: Path) -> None:

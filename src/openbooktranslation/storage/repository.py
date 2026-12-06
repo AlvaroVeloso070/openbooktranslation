@@ -211,6 +211,23 @@ class JobRecord(BaseModel):
     finished_at: datetime | None
 
 
+DismissedBy = Literal["user", "review"]
+
+
+class DismissalRecord(BaseModel):
+    """A finding marked as fine: by the user, or by the LLM review pass as a false alarm."""
+
+    model_config = ConfigDict(frozen=True)
+
+    by: DismissedBy
+    reason: str | None = None
+    """The reviewer's explanation (``None`` for the user's dismissals)."""
+    engine: str | None = None
+    model: str | None = None
+    job_id: int | None = None
+    created_at: datetime
+
+
 class FindingRecord(BaseModel):
     """A stored QA finding."""
 
@@ -226,7 +243,10 @@ class FindingRecord(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict[str, Any])
     """The facts behind the message (E12), e.g. ``{"term": ..., "rendering": ...}``."""
     dismissed: bool = False
-    """The user marked it as fine for the block's current translation (E12)."""
+    """The user (E12) or the LLM review pass marked it as fine for the block's current
+    translation."""
+    dismissal: DismissalRecord | None = None
+    """Who marked it as fine, and why (``None`` while it is not dismissed)."""
 
 
 class FindingSummary(BaseModel):
@@ -418,9 +438,15 @@ _DISMISSED = (
 """SQL: whether finding ``f`` is dismissed for its block's current translation."""
 _FINDING_COLUMNS = (
     'f.id, f.block_id, b.document_idx, f."check", f.severity, f.message, f.created_at,'
-    f" f.data, {_DISMISSED}"
+    " f.data, d.dismissed_by, d.reason, d.engine, d.model, d.job_id, d.created_at"
 )
 _FINDING_FROM = " FROM qa_findings f JOIN blocks b ON b.id = f.block_id"
+_FINDING_DISMISSAL = (
+    " LEFT JOIN translations dt ON dt.block_id = f.block_id"
+    ' LEFT JOIN qa_dismissals d ON d.block_id = f.block_id AND d."check" = f."check"'
+    " AND d.text_hash = obt_text_hash(dt.text)"
+)
+"""Joins the dismissal that holds for the block's current translation (columns ``d.*``)."""
 _REVISION_COLUMNS = "id, block_id, job_id, old_text, new_text, engine, model, created_at"
 
 
@@ -434,7 +460,17 @@ def _finding_record(row: Sequence[Any]) -> FindingRecord:
         message=row[5],
         created_at=datetime.fromisoformat(row[6]),
         data=_DATA.validate_json(row[7]),
-        dismissed=bool(row[8]),
+        dismissed=row[8] is not None,
+        dismissal=None
+        if row[8] is None
+        else DismissalRecord(
+            by=row[8],
+            reason=row[9],
+            engine=row[10],
+            model=row[11],
+            job_id=row[12],
+            created_at=datetime.fromisoformat(row[13]),
+        ),
     )
 
 
@@ -1232,7 +1268,7 @@ class Repository:
             params.append(severity)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         select = (
-            f"SELECT {_FINDING_COLUMNS}{_FINDING_FROM}{clause}"
+            f"SELECT {_FINDING_COLUMNS}{_FINDING_FROM}{_FINDING_DISMISSAL}{clause}"
             " ORDER BY b.document_idx, b.seq, f.id LIMIT ? OFFSET ?"
         )
         count = f"SELECT count(*){_FINDING_FROM}{clause}"
@@ -1254,7 +1290,7 @@ class Repository:
             result: dict[str, list[FindingRecord]] = {}
             for part in _in_batches(ids):
                 rows = conn.execute(
-                    f"SELECT {_FINDING_COLUMNS}{_FINDING_FROM}"
+                    f"SELECT {_FINDING_COLUMNS}{_FINDING_FROM}{_FINDING_DISMISSAL}"
                     f" WHERE f.block_id IN ({_placeholders(len(part))}) ORDER BY f.id",
                     part,
                 )
@@ -1294,9 +1330,9 @@ class Repository:
         return await self._read(query)
 
     async def dismiss_finding(self, block_id: str, check: str) -> bool:
-        """Mark the block's ``check`` finding as fine for its current translation. ``False``
-        (nothing written) when the block has no such finding. Raises
-        :class:`UnknownBlockError`."""
+        """Mark the block's ``check`` finding as fine for its current translation (the user's
+        call: it replaces a review dismissal). ``False`` (nothing written) when the block has
+        no such finding. Raises :class:`UnknownBlockError`."""
         stamp = _ts(self.clock())
 
         def update(conn: sqlite3.Connection) -> bool:
@@ -1314,10 +1350,70 @@ class Repository:
             conn.execute(
                 'INSERT INTO qa_dismissals (block_id, "check", text_hash, created_at)'
                 ' VALUES (?, ?, ?, ?) ON CONFLICT (block_id, "check")'
-                " DO UPDATE SET text_hash = excluded.text_hash, created_at = excluded.created_at",
+                " DO UPDATE SET text_hash = excluded.text_hash, created_at = excluded.created_at,"
+                " dismissed_by = 'user', reason = NULL, engine = NULL, model = NULL,"
+                " job_id = NULL",
                 (block_id, check, digest, stamp),
             )
             return True
+
+        return await self._write(update)
+
+    async def review_dismissals(
+        self,
+        alarms: Mapping[str, tuple[str, Mapping[str, str]]],
+        engine: str,
+        model: str | None,
+        job_id: int | None,
+    ) -> list[str]:
+        """Record the false alarms the LLM review pass found: ``block id → (the translation
+        it judged, {check: reason})``.
+
+        A block's findings are marked as fine only while it is ``done`` with exactly that
+        translation (an ``edited`` block, or one changed meanwhile, is left alone), and only
+        for checks it has a finding of. A dismissal that already holds for the text (say,
+        the user's) is kept. Returns the ids of the blocks with a dismissal written.
+        """
+        ids = list(alarms)
+        stamp = _ts(self.clock())
+
+        def update(conn: sqlite3.Connection) -> list[str]:
+            _statuses(conn, ids)
+            written: list[str] = []
+            for block_id in ids:
+                text, reasons = alarms[block_id]
+                row: tuple[str] | None = conn.execute(
+                    "SELECT text FROM translations"
+                    " WHERE block_id = ? AND status = 'done' AND text = ?",
+                    (block_id, text),
+                ).fetchone()
+                if row is None:
+                    continue
+                digest = text_hash(row[0])
+                wrote = False
+                for check, reason in reasons.items():
+                    found = conn.execute(
+                        'SELECT 1 FROM qa_findings WHERE block_id = ? AND "check" = ? LIMIT 1',
+                        (block_id, check),
+                    ).fetchone()
+                    if found is None:
+                        continue
+                    cursor = conn.execute(
+                        'INSERT INTO qa_dismissals (block_id, "check", text_hash, created_at,'
+                        " dismissed_by, reason, engine, model, job_id)"
+                        " VALUES (?, ?, ?, ?, 'review', ?, ?, ?, ?)"
+                        ' ON CONFLICT (block_id, "check") DO UPDATE SET'
+                        " text_hash = excluded.text_hash, created_at = excluded.created_at,"
+                        " dismissed_by = 'review', reason = excluded.reason,"
+                        " engine = excluded.engine, model = excluded.model,"
+                        " job_id = excluded.job_id"
+                        " WHERE qa_dismissals.text_hash != excluded.text_hash",
+                        (block_id, check, digest, stamp, reason, engine, model, job_id),
+                    )
+                    wrote = wrote or cursor.rowcount > 0
+                if wrote:
+                    written.append(block_id)
+            return written
 
         return await self._write(update)
 
@@ -1396,10 +1492,16 @@ class Repository:
         return await self._read(query)
 
     async def revised_in_job(self, job_id: int) -> set[str]:
-        """The blocks the review pass of ``job_id`` revised."""
+        """The blocks the review pass of ``job_id`` revised, or whose findings it marked as
+        false alarms."""
 
         def query(conn: sqlite3.Connection) -> set[str]:
-            rows = conn.execute("SELECT block_id FROM revisions WHERE job_id = ?", (job_id,))
+            rows = conn.execute(
+                "SELECT block_id FROM revisions WHERE job_id = ?"
+                " UNION SELECT block_id FROM qa_dismissals"
+                " WHERE job_id = ? AND dismissed_by = 'review'",
+                (job_id, job_id),
+            )
             return {row[0] for row in rows}
 
         return await self._read(query)

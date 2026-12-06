@@ -150,6 +150,12 @@ function Tags({ b, findings }: { b: BlockOut; findings: FindingOut[] }) {
         <Sparkles /> {t.corrected}
       </span>,
     )
+  if (b.findings.some((f) => f.dismissed && f.dismissal?.by === 'review'))
+    tags.push(
+      <span key="confirmed" className="text-muted-foreground">
+        <Check /> {t.confirmed}
+      </span>,
+    )
   if (b.status === 'edited')
     tags.push(
       <span key="edit" className="text-primary">
@@ -188,21 +194,34 @@ function Details(props: RowProps & { findings: FindingOut[] }) {
           {f.message}
         </Note>
       ))}
-      {dismissed.map((f) => (
-        <Note
-          key={f.id}
-          icon={<Check className="text-faint" />}
-          label={t.markedAsFine(CHECK_LABELS[f.check])}
-          muted
-          action={
-            <Button variant="ghost" size="xs" onClick={() => actions.undismiss(b, f)}>
-              {messages.review.undo}
-            </Button>
-          }
-        >
-          {f.message}
-        </Note>
-      ))}
+      {dismissed.map((f) => {
+        const review = f.dismissal?.by === 'review' ? f.dismissal : null
+        return (
+          <Note
+            key={f.id}
+            icon={review ? <Sparkles className="text-muted-foreground" /> : <Check className="text-faint" />}
+            label={review ? t.markedAsFineByReview(CHECK_LABELS[f.check]) : t.markedAsFine(CHECK_LABELS[f.check])}
+            muted
+            action={
+              <Button variant="ghost" size="xs" onClick={() => actions.undismiss(b, f)}>
+                {messages.review.undo}
+              </Button>
+            }
+          >
+            {f.message}
+            {review && (
+              <>
+                {review.reason && <span className="mt-0.5 block italic text-foreground/80">{review.reason}</span>}
+                <span className="mt-0.5 block text-[0.8rem] text-faint">
+                  {[review.engine && engine.engineName(review.engine), review.model && engine.modelName(review.model), formatRelative(review.created_at)]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </>
+            )}
+          </Note>
+        )
+      })}
       {b.revision && (
         <Note
           icon={<Sparkles className="text-muted-foreground" />}

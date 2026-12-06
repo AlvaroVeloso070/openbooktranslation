@@ -1250,6 +1250,30 @@ export interface components {
             /** Backend */
             backend: string | null;
         };
+        /**
+         * DismissalOut
+         * @description Who marked a finding as fine for the current translation, and why.
+         */
+        DismissalOut: {
+            /**
+             * By
+             * @enum {string}
+             */
+            by: "user" | "review";
+            /** Reason */
+            reason?: string | null;
+            /** Engine */
+            engine?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Job Id */
+            job_id?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** DocumentOut */
         DocumentOut: {
             /** Idx */
@@ -1520,6 +1544,7 @@ export interface components {
              * @default false
              */
             dismissed: boolean;
+            dismissal?: components["schemas"]["DismissalOut"] | null;
             /**
              * Created At
              * Format: date-time

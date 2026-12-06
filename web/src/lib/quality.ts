@@ -20,7 +20,7 @@ export function stageText(stage: 'analyze' | 'review', status: 'running' | 'comp
   if (status === 'running') return data.llm_pass ? t.reviewing(revisedSoFar) : t.checking
   if (status === 'failed') return t.reviewFailed
   if (!data.llm_pass) return t.checksDone(num(data.findings), num(data.flagged))
-  return t.checksRevised(num(data.findings), num(data.flagged), num(data.revised))
+  return t.checksRevised(num(data.findings), num(data.flagged), num(data.revised), num(data.confirmed))
 }
 
 export interface DiffPart {

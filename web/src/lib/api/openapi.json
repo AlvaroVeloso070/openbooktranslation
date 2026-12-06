@@ -5840,6 +5840,74 @@
         "title": "CredentialStatus",
         "description": "What may be said about an engine's credentials (never the key itself)."
       },
+      "DismissalOut": {
+        "properties": {
+          "by": {
+            "type": "string",
+            "enum": [
+              "user",
+              "review"
+            ],
+            "title": "By"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "by",
+          "created_at"
+        ],
+        "title": "DismissalOut",
+        "description": "Who marked a finding as fine for the current translation, and why."
+      },
       "DocumentOut": {
         "properties": {
           "idx": {
@@ -6464,6 +6532,16 @@
             "type": "boolean",
             "title": "Dismissed",
             "default": false
+          },
+          "dismissal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DismissalOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "type": "string",

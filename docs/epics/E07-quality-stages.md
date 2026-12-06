@@ -119,7 +119,11 @@ As a user, I want these features in the interface.
 - **The LLM review only revises `done` blocks** whose text has not changed since the pass started; it never touches `edited` ones. Its chunks are half of `chunk_tokens` (source + translation per block).
 - **QA findings are not part of export reports**; they live in Review and `obt qa`.
 
+**Later:**
+- The LLM review pass can report `false_alarms` (`{check, reason}`) with each block; they mark the findings as fine with a record (`qa_dismissals.dismissed_by = 'review'`, reason, engine, model, job; migration `0006_review_dismissals.sql`), shown in Review as "marked as fine by the review" with Undo. The findings are sent as `{check, message}`. Motivation: glossary terms from the analysis that are right in one sense and wrong in another ("the house" is a room in one passage and the building in the next).
+
 **Follow-ups**
+- A dismissal the user undid can be marked as fine again by a later review pass (the review does not remember the undo).
 - Chapter summaries in the translate context (planned in architecture §4 as "optionally a chapter summary") were not built; the style notes cover the book-wide part.
 - QA is not exposed per job (`GET /jobs/{id}` has no findings counts); the Run screen uses the stage events and the project's totals.
 - Revisions can only be seen, not reverted with one click (the user can edit the block back; Undo works for edits and retranslations).

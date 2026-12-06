@@ -767,6 +767,7 @@ class JobManager:
             flagged=summary.blocks,
             sent=result.sent,
             revised=len(result.revised),
+            confirmed=len(result.confirmed),
             discarded=len(result.discarded),
         )
         return "stopped" if result.stopped else "completed"
