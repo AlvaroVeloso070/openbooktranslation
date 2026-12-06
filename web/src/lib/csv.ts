@@ -4,6 +4,7 @@
  * Columns: `term,translation,note`. A header row is optional on import (recognised by its
  * first cell being `term`); export always writes one.
  */
+import { getT } from '@/i18n'
 import type { GlossaryEntry } from '@/lib/api/types'
 
 export class CsvError extends Error {}
@@ -49,7 +50,7 @@ export function parseCsv(text: string): string[][] {
     }
     i += 1
   }
-  if (quoted) throw new CsvError('The file ends inside a quoted cell.')
+  if (quoted) throw new CsvError(getT().lib.csv.unterminated)
   if (cell !== '' || row.length > 0) {
     row.push(cell)
     rows.push(row)
@@ -72,8 +73,8 @@ export function csvToGlossary(text: string): GlossaryEntry[] {
   if (rows.length > 0 && rows[0][0]?.trim().toLowerCase() === 'term') rows.shift()
   return rows.map((cells, index) => {
     const [term = '', translation = '', note = ''] = cells
-    if (!term.trim()) throw new CsvError(`Row ${index + 1}: the term is empty.`)
-    if (cells.length > 3) throw new CsvError(`Row ${index + 1}: expected at most 3 columns.`)
+    if (!term.trim()) throw new CsvError(getT().lib.csv.emptyTerm(index + 1))
+    if (cells.length > 3) throw new CsvError(getT().lib.csv.tooManyColumns(index + 1))
     return { term: term.trim(), translation: translation.trim(), note: note.trim(), source: 'user' }
   })
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -21,7 +22,7 @@ from openbooktranslation.pipeline.jobs import JobAlreadyRunning
 from openbooktranslation.pipeline.runner import PipelineRunner
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.rebuild import export
-from openbooktranslation.storage.project import Project
+from openbooktranslation.storage.project import Project, ProjectStore
 from openbooktranslation.storage.repository import JobStatus, StatusCounts, TranslationStatus
 from tests.helpers.engines import HookEngine
 
@@ -234,6 +235,123 @@ async def test_broken_placeholders_from_the_engine_are_rejected_before_saving(
     translation = await md_project.repo.get_translation(alpha.id)
     assert (translation.status, translation.text) == (S.DONE, "Alfa ⟦1⟧negrito⟦/1⟧ palavra.")
     assert [r.blocks[0].id for r in engine.requests[:3]] == ["0000-00000", alpha.id, alpha.id]
+
+
+async def test_valid_blocks_are_saved_and_only_the_broken_one_is_retried(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    blocks = await md_project.repo.blocks(0)
+    doc0 = [b.id for b in blocks]
+    alpha = blocks[1].id
+    good = {b.id: f"ok {b.source}" for b in blocks}
+    engine = scripted(good | {alpha: "Alfa negrito palavra."}, {alpha: good[alpha]})
+    _, events = await run_job(make_manager, md_project, engine)
+
+    # (The second document then finds the script exhausted.)
+    assert [[b.id for b in req.blocks] for req in engine.requests][:2] == [doc0, [alpha]]
+    first, retry, *_ = engine.requests
+    assert first.feedback is None
+    assert retry.feedback is not None
+    assert retry.feedback.startswith("placeholders: block 0000-00001: missing placeholder ⟦")
+    for block_id in doc0:
+        translation = await md_project.repo.get_translation(block_id)
+        assert (translation.status, translation.text) == (S.DONE, good[block_id])
+    completed = [e.data["block_ids"] for e in events if e.type == "chunk.completed"]
+    assert completed[:2] == [[b for b in doc0 if b != alpha], [alpha]]
+
+
+async def test_a_block_that_keeps_failing_fails_alone(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    configure(md_project, max_retries=1)
+    blocks = await md_project.repo.blocks(0)
+    doc0 = [b.id for b in blocks]
+    alpha = blocks[1].id
+    # The stage's own span check (a result that skipped the engine's validation).
+    broken = TranslationResult(
+        translations={b.id: f"ok {b.source}" for b in blocks} | {alpha: "Alfa sem marca."}
+    )
+    engine = scripted(broken, TranslationResult(translations={alpha: "Ainda sem marca."}))
+    manager = make_manager(engine)
+    await manager.start(md_project, scope=[0])
+    await manager.wait(md_project)
+
+    # No split: only one block was left.
+    assert [[b.id for b in req.blocks] for req in engine.requests] == [doc0, [alpha]]
+    statuses = [(await md_project.repo.get_translation(i)).status for i in doc0]
+    assert statuses == [S.DONE, S.FAILED, S.DONE, S.DONE]
+    error = (await md_project.repo.get_translation(alpha)).error
+    assert error is not None
+    assert "missing placeholder ⟦1⟧" in error
+
+
+async def test_missing_answers_are_retried_and_the_rest_kept(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    blocks = await md_project.repo.blocks(0)
+    doc0 = [b.id for b in blocks]
+    good = {b.id: f"ok {b.source}" for b in blocks}
+    partial = TranslationResult(translations={k: v for k, v in good.items() if k != doc0[3]})
+    engine = scripted(partial, {doc0[3]: good[doc0[3]]})
+    manager = make_manager(engine)
+    await manager.start(md_project, scope=[0])
+    await manager.wait(md_project)
+
+    assert [[b.id for b in req.blocks] for req in engine.requests] == [doc0, [doc0[3]]]
+    feedback = engine.requests[1].feedback
+    assert feedback == f"missing_ids: missing id: {doc0[3]}"
+    statuses = {(await md_project.repo.get_translation(i)).status for i in doc0}
+    assert statuses == {S.DONE}
+
+
+async def test_split_halves_save_their_valid_blocks_too(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    configure(md_project, max_retries=0)
+    blocks = await md_project.repo.blocks(0)
+    doc0 = [b.id for b in blocks]
+    engine = scripted(
+        invalid("garbled"),
+        {doc0[0]: "Um", doc0[1]: "Alfa sem marca."},  # first half: one valid block
+        {doc0[2]: "Beta.", doc0[3]: "Gama."},
+    )
+    manager = make_manager(engine)
+    await manager.start(md_project, scope=[0])
+    await manager.wait(md_project)
+
+    assert [[b.id for b in req.blocks] for req in engine.requests] == [
+        doc0,
+        doc0[:2],
+        doc0[2:],
+    ]
+    assert engine.requests[1].feedback == "not_json: garbled"
+    statuses = [(await md_project.repo.get_translation(i)).status for i in doc0]
+    assert statuses == [S.DONE, S.FAILED, S.DONE, S.DONE]
+
+
+NESTED_MD = "# One\n\nIt ***was*** rough.\n\nAfter it.\n"
+
+
+async def test_nested_placeholders_are_sent_folded_and_saved_unfolded(
+    store: ProjectStore, tmp_path: Path, make_manager: ManagerFactory
+) -> None:
+    source = tmp_path / "in" / "nested.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(NESTED_MD, encoding="utf-8")
+    project = await store.create_project(source, "pt-BR")
+    configure(project, chunk_tokens=1)  # one block per chunk: the last one gets context
+    _, nested, after = await project.repo.blocks(0)
+    assert nested.source == "It ⟦1⟧⟦2⟧was⟦/2⟧⟦/1⟧ rough."
+    engine = HookEngine()  # answers "[xx] " + the text it was sent
+
+    await run_job(make_manager, project, engine)
+
+    sent = {block.id: block.text for req in engine.log for block in req.blocks}
+    assert sent[nested.id] == "It ⟦1⟧was⟦/1⟧ rough."
+    [last] = [req for req in engine.log if req.blocks[0].id == after.id]
+    assert ("It ⟦1⟧was⟦/1⟧ rough.", "[xx] It ⟦1⟧was⟦/1⟧ rough.") in last.context
+    translation = await project.repo.get_translation(nested.id)
+    assert translation.text == "[xx] It ⟦1⟧⟦2⟧was⟦/2⟧⟦/1⟧ rough."
 
 
 @pytest.mark.parametrize(

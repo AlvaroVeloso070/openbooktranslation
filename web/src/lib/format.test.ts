@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { useLocale } from '@/i18n'
 import {
   blockDocument,
   formatBytes,
@@ -12,8 +13,13 @@ import {
   hue,
   langCode,
   langName,
+  BOOK_FORMAT_LABEL,
+  OUTPUT_FORMAT_LABEL,
+  PDF_PAGE_SIZE_LABEL,
   validOutputFormats,
 } from './format'
+
+afterEach(() => useLocale.setState({ locale: 'en' }))
 
 describe('format', () => {
   it('names formats and knows which outputs a source allows', () => {
@@ -62,5 +68,27 @@ describe('format', () => {
     expect(hue('Three Fables')).toBe(hue('Three Fables'))
     expect(hue('Three Fables')).toBeGreaterThanOrEqual(0)
     expect(hue('Three Fables')).toBeLessThan(360)
+  })
+
+  it('follows the interface language', () => {
+    const now = Date.parse('2026-12-04T12:00:00Z')
+    useLocale.setState({ locale: 'pt' })
+    expect(formatNumber(1_234_567)).toBe('1.234.567')
+    expect(formatBytes(2048)).toBe('2,0 KB')
+    expect(formatUsd(null)).toBe('Incluído no seu plano')
+    expect(formatDate('2026-10-01T12:00:00Z')).toBe('1 de out. de 2026')
+    expect(formatRelative('2026-12-04T11:48:00Z', now)).toBe('há 12 min')
+    expect(formatRelative('2026-12-03T12:00:00Z', now)).toBe('Ontem')
+    expect(langName(null)).toBe('Idioma detectado')
+    expect(langName('de')).toBe('alemão')
+    expect(BOOK_FORMAT_LABEL.txt).toBe('Texto simples')
+    expect(formatLabel('bilingual-epub')).toBe('EPUB bilíngue')
+
+    useLocale.setState({ locale: 'es' })
+    expect(formatRelative('2026-11-30T12:00:00Z', now)).toBe('hace 4 días')
+    expect(formatUsd(null)).toBe('Incluido en tu plan')
+    expect(OUTPUT_FORMAT_LABEL.docx).toBe('Documento de Word')
+    expect(PDF_PAGE_SIZE_LABEL['us-letter']).toBe('Carta (EE. UU.)')
+    expect(Object.keys(PDF_PAGE_SIZE_LABEL)).toEqual(['a5', 'a4', 'us-letter', '6x9in'])
   })
 })

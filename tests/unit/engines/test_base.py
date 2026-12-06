@@ -87,6 +87,38 @@ def test_a_reviewer_note_follows_the_blocks_for_that_block_only() -> None:
     assert "block c" not in message
 
 
+def test_retry_feedback_comes_last() -> None:
+    req = TranslationRequest(
+        system="s",
+        model="m",
+        blocks=[BlockIn(id="a", text="⟦1⟧x⟦/1⟧", note="Keep it short.")],
+        feedback="  placeholders: block a: missing placeholder ⟦1⟧  ",
+    )
+
+    message = render_user_message(req)
+
+    *_, guidance, feedback = message.split("\n\n")
+    assert guidance.startswith("Reviewer guidance for block a ")
+    assert feedback.startswith(
+        "Your previous answer was rejected: placeholders: block a: missing placeholder ⟦1⟧\n"
+    )
+    assert "keeping every placeholder of each block exactly once" in feedback
+
+
+@pytest.mark.parametrize("feedback", [None, "", "   "])
+def test_no_retry_feedback_on_a_first_attempt(feedback: str | None) -> None:
+    req = TranslationRequest(system="s", model="m", blocks=[BlockIn(id="a", text="x")])
+    req = req.model_copy(update={"feedback": feedback})
+    assert "rejected" not in render_user_message(req)
+
+
+def test_retry_feedback_is_limited_to_2000_characters() -> None:
+    blocks = [BlockIn(id="a", text="x")]
+    TranslationRequest(system="s", model="m", blocks=blocks, feedback="f" * 2000)
+    with pytest.raises(ValidationError):
+        TranslationRequest(system="s", model="m", blocks=blocks, feedback="f" * 2001)
+
+
 def test_a_reviewer_note_is_limited_to_2000_characters() -> None:
     BlockIn(id="a", text="x", note="n" * 2000)
     with pytest.raises(ValidationError):

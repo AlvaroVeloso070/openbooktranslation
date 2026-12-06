@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { useLocale } from '@/i18n'
 import { chapterAt, chapterForPlace, formatMinutes, itemAtFraction, readerPosition, samePath, startFractions } from './readerLocation'
 
 describe('readerPosition', () => {
@@ -105,5 +106,18 @@ describe('chapterAt', () => {
     expect(chapterAt(toc, 0.49)).toBe('One')
     expect(chapterAt(toc, 0.5)).toBe('Two')
     expect(chapterAt([], 0.5)).toBe('')
+  })
+})
+
+describe('formatMinutes in other languages', () => {
+  afterEach(() => useLocale.setState({ locale: 'en' }))
+
+  it('speaks Portuguese and Spanish', () => {
+    useLocale.setState({ locale: 'pt' })
+    expect(formatMinutes(0, 'chapter')).toBe('Última página do capítulo')
+    expect(formatMinutes(61, 'book')).toBe('Faltam 1 h 1 min no livro')
+    useLocale.setState({ locale: 'es' })
+    expect(formatMinutes(7, 'chapter')).toBe('Quedan 7 min del capítulo')
+    expect(formatMinutes(0, 'book')).toBe('Casi terminado')
   })
 })

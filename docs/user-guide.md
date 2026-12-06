@@ -79,7 +79,7 @@ Click **OpenBookTranslation** in your app menu (or on the desktop). The app star
 
 The first time the app opens, a short **setup assistant** gets one engine ready. Every step has **Skip this step**, and closing the window (or **Not now**) ends it; it does not open by itself again. Reopen it at any time with **Set up an engine…** in **Settings → Engines** or in the command palette (⌘/Ctrl+K).
 
-1. **Welcome**: what the app does, and that the translating is done by an AI service you already use.
+1. **Welcome**: the language of the app (English, Português or Español; it starts in your browser's language and changes at once), what the app does, and that the translating is done by an AI service you already use.
 2. **Which AI do you already use?** Pick a card: *Claude Pro or Max* (your Claude subscription), *ChatGPT* (the Codex CLI), *A Google account* (the Gemini CLI), *Free and offline* (Ollama) or *An Anthropic API key*. Each card shows whether that engine already works on this computer; one that is **Ready** is selected for you.
 3. **Install** (only when its tool is missing): the exact command, who publishes it and the page that documents it. Nothing runs until you click **Install**; then you see the installer's output as it runs, with **Cancel install**. Installers that need your password open in a terminal window instead, where you answer them yourself.
 4. **Sign in** (only when it is not ready yet): **Open sign-in window** opens the vendor's own sign-in in a terminal window (for Claude, type `/login` there). The assistant says "Waiting for you to sign in…" and checks every 5 seconds, for up to 10 minutes, until the engine is ready; **Check again** checks at once. For an API key, this step is the key field; for Ollama, it downloads a first model.
@@ -205,10 +205,10 @@ Each chunk is one headless `gemini` run in an empty temporary folder, with no to
 Translates with a model running on your own computer, through [Ollama](https://ollama.com). Nothing leaves your machine, and there is nothing to pay; the quality depends on the model you pick and the speed on your hardware.
 
 1. Install Ollama and start it (the app, or `ollama serve`): **Install…** on its card (or `obt engines install ollama`), or by hand `curl -fsSL https://ollama.com/install.sh | sh` on macOS and Linux (it asks for your password) and `irm https://ollama.com/install.ps1 | iex` in PowerShell on Windows; see [ollama.com/download](https://ollama.com/download).
-2. Download a model: **Download gemma3:4b** on the card (about 3.4 GB; the suggested first model), or `ollama pull <model>` by hand. Larger models translate better but need more memory.
+2. Download a model: **Download gemma4:e4b** on the card (about 6.6 GB; the suggested first model), or any other model by typing its name (for example `qwen3:8b`) under **Download a model** and clicking **Download** (the card links to the [Ollama library](https://ollama.com/library), where the available models are listed); the card shows the progress and can cancel it. `ollama pull <model>` by hand works too. Larger models translate better but need more memory.
 3. In **Settings → Engines**, open **Ollama (local models)** and choose one of the models you have installed (or type its name, `gemma3`, `qwen3:14b`…, when Ollama is not running). **Check now** checks that Ollama answers.
 
-OpenBookTranslation talks to `http://127.0.0.1:11434`; set `OLLAMA_HOST` (as for the `ollama` command) if your Ollama listens elsewhere. It asks for a 16k-token context window so that a chunk and its answer fit. Keep *Parallel requests* at 1 unless your Ollama is set up to serve several requests at once.
+OpenBookTranslation talks to `http://127.0.0.1:11434`; set `OLLAMA_HOST` (as for the `ollama` command) if your Ollama listens elsewhere. It asks for a 16k-token context window so that a chunk and its answer fit. Keep *Parallel requests* at 1 unless your Ollama is set up to serve several requests at once. When you quit OpenBookTranslation, it asks Ollama to unload the models it used, so they stop taking memory; Ollama itself keeps running (quit it from its icon in the system tray or menu bar if you want).
 
 ### Fake (for trying the interface)
 
@@ -265,23 +265,35 @@ Click **Start translation**. The screen shows live progress for the book and for
 - Finished parts are never sent again: closing the browser, stopping the app or a crash loses nothing.
 - If a part of the book cannot be translated (the engine refused it, or kept returning broken formatting), it is listed under the failed paragraphs, grouped by chapter and error, with a **Retry** button. The rest of the book goes on.
 
+#### Glossary and style
+
+The **Glossary and style** card under the book's title sums up how many glossary terms the book has (and how many came from the [analysis](#quality-stages)), whether it has style notes, and when it was analyzed. Before the first analysis it says what the analysis does, and whether it will run by itself before the first translation.
+
+- **Run analysis** (or **Analyze again**) runs the analysis at once, so you can look at the glossary and the style notes before translating. It waits while a translation runs. Your own glossary entries are kept; new terms are added.
+- **Edit glossary** (or **Glossary and style** in the toolbar) opens a panel with:
+  - the **style notes** the analysis wrote (you can edit them; they are sent with every request);
+  - the **glossary**: terms and how to translate them (names, places, invented words). Entries are sent only with the parts of the book where the term occurs. Entries proposed by the analysis are marked **From the analysis**. **Filter terms** finds an entry in a long glossary; **Import CSV** and **Export CSV** move it in and out of a spreadsheet.
+
+Click **Save** to keep your changes. With unsaved changes, the panel's analysis button reads **Save and analyze**: it saves them first.
+
 #### Book settings
 
 Click **Book settings** in the toolbar for everything else about this book:
 
 - **Languages:** the original language (`auto` reads it from the book) and the language to translate into.
-- **Translation:** apply a preset, the chunk size (how much text goes into one request), how many previous paragraphs are sent along for context, parallel requests, the output format, and free-form **style instructions** (for example "keep the archaic tone; translate idioms naturally").
+- **Translation:** apply a preset, the chunk size (how much text goes into one request), how many previous paragraphs are sent along for context, parallel requests, and free-form **style instructions** (for example "keep the archaic tone; translate idioms naturally"). A new book starts with the style instructions from **Settings → Translation**; when the book's differ from them, **Use the default** copies them in.
 - **Quality:** see [Quality stages](#quality-stages) below. The **Bilingual EPUB headings** setting (EPUB books) chooses "Original / Translation" or the translation only for headings and the table of contents.
-- **E-readers:** whether EPUB exports are optimized for Kindle and Kobo, with page numbers (see [Reading on Kindle and Kobo](#reading-on-kindle-and-kobo)).
-- **Glossary:** terms and how to translate them (names, places, invented words). Entries are sent only with the parts of the book where the term occurs. Entries proposed by the analysis are marked **From the analysis**. Import and export the glossary as CSV.
+
+The preset shown is the one the book was added with (**Quick** or **Careful**, with your defaults from Settings) as long as its settings still match it. Applying a preset keeps the book's languages, engine and model, style instructions, style notes and glossary.
+
+The output format, the PDF page size and the e-reader options (Kindle, Kobo, page numbers) are chosen on the **Export** screen.
 
 Click **Save**; **Discard** drops unsaved changes.
-
 ### Quality stages
 
 The `quality` preset (**Careful**) turns these on; each one is a switch in the **Quality** section of the book settings (and, for new books, in **Settings → Quality checks**).
 
-- **Analyze the book first.** Before the first run, one request reads the headings and the opening of every chapter and proposes glossary entries (names, places, key terms) and **style notes** (tone, register, how characters address each other). New entries are added to the glossary, marked **From the analysis**; your own entries are never changed. The style notes are sent with every translation request; edit them as you like. **Run analysis now** runs it at once (save your changes first), so you can review the glossary before translating.
+- **Analyze the book first.** Before the first run, one request reads the headings and the opening of every chapter and proposes glossary entries (names, places, key terms) and **style notes** (tone, register, how characters address each other). New entries are added to the glossary, marked **From the analysis**; your own entries are never changed. The style notes are sent with every translation request; edit them as you like. The [Glossary and style](#glossary-and-style) card on the Translate screen runs it at once, so you can review the glossary before translating.
 - **Check the translation.** After each run, free checks (no engine requests) flag parts that need a look: broken formatting markers, a translation much shorter or longer than the original, text left untranslated, glossary terms not used, and stray JSON or markup. They show in Review. Detecting untranslated text by language needs the optional `qa` extra (see below); without it, only text identical to the original is flagged.
 - **Let the engine correct its translation.** Then the engine gets the flagged parts (or every part, with **Paragraphs to send: All of them**) with what the checks found, and may return corrections. A correction is kept only when its formatting is intact, and your own edits are never touched. This costs extra requests.
 
@@ -363,9 +375,9 @@ Send the `.epub` file to your Kindle with [Send to Kindle](https://www.amazon.co
 
 The gear at the bottom of the sidebar (or ⌘/Ctrl+,) opens one window for everything that is not about a single book. Changes are saved as you make them.
 
-- **Appearance:** the theme (Graphite, dark; Paper, light; or follow the system), the accent colour, the interface size and **Reduce motion**. Kept in this browser.
+- **Appearance:** the **Interface language** (English, Português or Español: the language of the app, not of your books), the theme (Graphite, dark; Paper, light; or follow the system), the accent colour, the interface size and **Reduce motion**. Kept in this browser.
 - **Engines:** one card per engine, with how to set it up and its models. **Check now** checks it (a check may send one tiny request with your plan, so nothing is checked by itself); **Use for new books** makes it the default. The Claude, Codex and Gemini cards have **Use a different location…** for a tool the app does not find by itself (see [Engine health](#engine-health)). The **Anthropic API** card holds the [API key](#anthropic-api-key) field. The sidebar's footer shows the default engine and its last check.
-- **Translation**, **Quality checks** and **E-readers:** what new books get: the language to translate into, the approach (Quick or Careful), engine, model, effort, parallel requests, chunk size and context, the quality stages, the e-reader options. A book you already added keeps its own settings (change them in its **Book settings**).
+- **Translation**, **Quality checks** and **E-readers:** what new books get: the language to translate into, the approach (Quick or Careful), engine, model, effort, parallel requests, style instructions, chunk size and context, the quality stages, the e-reader options. A book you already added keeps its own settings (change them in its **Book settings**).
 - **Advanced:** the library folder, the address and the port (shown with where they come from; change them with the command-line options), how much detail the log has, and the largest book you can add.
 - **About:** the version, whether the server runs in demo mode, and [updates](#updates): the automatic check switch, **Check now**, and **Update and restart** when a newer release can be installed for you.
 
@@ -440,7 +452,7 @@ Run `obt doctor`, or click **Check now** in **Settings → Engines** (the engine
 | Codex CLI: `not_installed` / `auth_required` | `obt engines install codex-cli`; then `obt engines login codex-cli --open` (or `codex login`) and sign in yourself |
 | Gemini CLI: `auth_required` | Set `GEMINI_API_KEY` (a paid key) before starting `obt serve`, or sign in with a Code Assist Standard/Enterprise license by running `gemini`. Google AI Pro/Ultra sign-ins no longer work with the Gemini CLI |
 | Ollama: `not_installed` | Start Ollama (the app, or `ollama serve`); set `OLLAMA_HOST` if it listens somewhere else |
-| Ollama: no model installed, or a model is missing | `ollama pull <model>` (for example `gemma3:4b`), then set that name as the engine's model |
+| Ollama: no model installed, or a model is missing | `ollama pull <model>` (for example `gemma4:e4b`), or **Download a model** on its card in Settings → Engines, then set that name as the engine's model |
 | `obt engines install` failed | Read its output; the vendor's own instructions (the `Source:` link) always work by hand. npm installs that fail with `EACCES` need a Node.js installed for your user (nvm, Homebrew) rather than the system's |
 | `error` with a message | Usually a network problem or a vendor outage. Try again later |
 

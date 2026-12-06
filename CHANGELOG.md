@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-06
+
+### Added
+
+- **Interface in Portuguese and Spanish:** the web UI is now available in English, Portuguese (Brazil) and Spanish. Pick the language on the setup assistant's welcome step or in **Settings → Appearance → Interface language**; the change is immediate and kept in this browser. Until you choose, it follows your browser's language. Dates, numbers and language names follow it too. Messages from the server, the CLI and the logs stay in English.
+
+### Changed
+
+- **Ollama:** the suggested model is now `gemma4:e4b` (about 6.6 GB), checked on a whole book; it was `gemma3:4b`.
+- **Ollama:** Settings → Engines can download any model by name (**Download a model**, e.g. `qwen3:8b`), with progress and **Cancel download**, not only the suggested one.
+- **Book settings:** the output format, the PDF page size and the e-reader options are no longer shown there; they are chosen on the Export screen.
+- **Glossary and style:** the analysis, its style notes and the glossary moved out of Book settings. A **Glossary and style** card on the Translate screen shows the glossary's size, the style notes and the last analysis, with **Run analysis** and **Edit glossary**; the panel it opens has the style notes and the glossary, now with **Filter terms** and **Save and analyze**.
+- **Style instructions:** **Settings → Translation** sets the style instructions new books get; each book can change them in its Book settings (**Use the default** copies them back). Applying a preset now keeps the book's style instructions.
+
+### Fixed
+
+- **Book settings:** a book added as **Careful** showed **Quick** as its preset. The preset is now recognised whatever engine, model and output options the book got, with the app's defaults from Settings applied as when the book was added; applying a preset keeps the book's engine and model instead of switching to Claude.
+- **Ollama:** the book analysis no longer fails with "the prompt is longer than the context length": the context window (`num_ctx`) now grows with the request, up to the model's own limit, and a request that cannot fit says which setting to lower.
+- **Analysis:** an answer with a missing `style_notes` field, or with a few malformed terms, no longer throws away the whole analysis; the valid terms are kept.
+- **Translation with small models:** when some blocks of a chunk lose their formatting marks (placeholders), the valid blocks are saved and only the broken ones are retried, with the reason they were rejected; nested marks around the same text (`<span><em>word</em></span>`) are sent as one; and marks a model invents are removed instead of failing the chunk.
+- **Ollama:** **Quit** (and Ctrl-C, or a restart for an update) now unloads the models the app used from memory; Ollama used to keep them loaded (several GB) after the app had stopped. Ollama itself keeps running; quit it from its tray icon if you want.
+- **Windows:** when the app runs from its shortcut (`obt-app`), the engines' command-line tools (`claude`, `codex`, `gemini`) no longer open console windows over the browser, which stole the focus and closed open menus.
+
 ## [0.1.0] - 2026-12-05
 
 The first release (MVP).
@@ -49,5 +72,6 @@ The first release (MVP).
 - The app contacts nothing by itself unless you turn on the update check; then only `pypi.org`, once a day at most.
 - PDF exports are compiled in a temporary folder that holds only the book's checked images, with no Typst packages, so a book cannot make the PDF read other files or the network; book text never becomes Typst markup. SVG images lose their links to other files first.
 
-[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/AlvaroVeloso070/openbooktranslation/releases/tag/v0.1.0

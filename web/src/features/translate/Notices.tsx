@@ -9,6 +9,7 @@ import { Link } from 'react-router'
 import { bookPath } from '@/app/routes'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { useT } from '@/i18n'
 import { formatTime } from '@/lib/format'
 import { formatCountdown, startCountdown } from '@/lib/run'
 import { cn } from '@/lib/utils'
@@ -60,6 +61,8 @@ interface RateLimitProps {
  * per book in this browser), the job resumes once when the countdown ends while the screen is open.
  */
 export function RateLimitNotice({ resumeAfter, message, autoResume, onAutoResume, onResume, busy }: RateLimitProps) {
+  // Also re-renders the countdown and the time in the current language.
+  const t = useT().translate.notices
   const [left, setLeft] = useState<number | null>(null)
   const auto = useRef(autoResume)
   const resume = useRef(onResume)
@@ -79,8 +82,8 @@ export function RateLimitNotice({ resumeAfter, message, autoResume, onAutoResume
   return (
     <Notice
       tone="warn"
-      label="Rate limit"
-      title="The engine’s usage limit was reached"
+      label={t.rateLimit}
+      title={t.rateLimitTitle}
       action={
         <>
           {resumeAfter && (
@@ -88,17 +91,17 @@ export function RateLimitNotice({ resumeAfter, message, autoResume, onAutoResume
               <Switch
                 size="sm"
                 checked={autoResume}
-                aria-label="Resume automatically"
+                aria-label={t.resumeAutomatically}
                 onCheckedChange={(on) => {
                   onAutoResume(on)
                   if (on && left === 0) onResume()
                 }}
               />
-              Resume automatically
+              {t.resumeAutomatically}
             </label>
           )}
           <Button size="sm" variant="outline" disabled={busy} onClick={onResume}>
-            Resume now
+            {t.resumeNow}
           </Button>
         </>
       }
@@ -106,16 +109,16 @@ export function RateLimitNotice({ resumeAfter, message, autoResume, onAutoResume
       <p className="text-[0.88rem] text-muted-foreground">
         {counting ? (
           <>
-            {autoResume ? 'Translation resumes on its own' : `It can be used again at ${formatTime(resumeAfter)},`} in{' '}
+            {autoResume ? t.resumesOnItsOwnIn : t.usableAgainAtIn(formatTime(resumeAfter))}{' '}
             <span className="font-medium text-foreground tabular" data-testid="countdown">
               {formatCountdown(left)}
             </span>
             .
           </>
         ) : resumeAfter ? (
-          'The limit should be lifted now.'
+          t.liftedNow
         ) : (
-          'The engine did not say when it can be used again. Try resuming in a while.'
+          t.noResumeTime
         )}
         {message && <span className="text-faint"> ({message})</span>}
       </p>
@@ -136,18 +139,19 @@ export function AuthNotice({
   onSettings: () => void
   busy: boolean
 }) {
+  const t = useT().translate
   return (
     <Notice
       tone="warn"
-      label="Sign-in needed"
-      title="Paused: the engine needs you to sign in"
+      label={t.notices.signInNeeded}
+      title={t.notices.signInTitle}
       action={
         <>
           <Button size="sm" variant="ghost" onClick={onSettings}>
-            Engine settings
+            {t.notices.engineSettings}
           </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={onResume}>
-            Resume
+            {t.resume}
           </Button>
         </>
       }
@@ -161,48 +165,48 @@ export function AuthNotice({
 }
 
 export function FailedNotice({ slug, failed, onRetry, disabled }: { slug: string; failed: number; onRetry: () => void; disabled: boolean }) {
+  const t = useT().translate.notices
   return (
     <Notice
       tone="warn"
-      label="Failed paragraphs"
+      label={t.failedParagraphs}
       action={
         <>
           <Button size="sm" variant="ghost" asChild>
-            <Link to={`${bookPath(slug, 'review')}`}>Review</Link>
+            <Link to={`${bookPath(slug, 'review')}`}>{t.review}</Link>
           </Button>
           <Button size="sm" variant="outline" disabled={disabled} onClick={onRetry}>
-            <RotateCcw /> Retry {failed.toLocaleString('en')}
+            <RotateCcw /> {t.retryCount(failed)}
           </Button>
         </>
       }
     >
-      <p>
-        {failed === 1 ? '1 paragraph' : `${failed.toLocaleString('en')} paragraphs`} could not be translated. They keep the original text until you retry them.
-      </p>
+      <p>{t.failedBody(failed)}</p>
     </Notice>
   )
 }
 
 export function DoneNotice({ slug }: { slug: string }) {
+  const t = useT().translate.notices
   return (
     <Notice
       tone="ok"
-      label="Translated"
+      label={t.translated}
       action={
         <>
           <Button size="sm" variant="ghost" asChild>
-            <Link to={bookPath(slug, 'review')}>Review</Link>
+            <Link to={bookPath(slug, 'review')}>{t.review}</Link>
           </Button>
           <Button size="sm" variant="outline" asChild>
-            <Link to={bookPath(slug, 'preview')}>Preview</Link>
+            <Link to={bookPath(slug, 'preview')}>{t.preview}</Link>
           </Button>
           <Button size="sm" asChild>
-            <Link to={bookPath(slug, 'export')}>Export</Link>
+            <Link to={bookPath(slug, 'export')}>{t.export}</Link>
           </Button>
         </>
       }
     >
-      <p>The whole book is translated. Read it here or export it for your e-reader.</p>
+      <p>{t.doneBody}</p>
     </Notice>
   )
 }

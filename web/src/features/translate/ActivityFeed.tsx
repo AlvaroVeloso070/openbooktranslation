@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { Link } from 'react-router'
 import { bookPath } from '@/app/routes'
 import { Button } from '@/components/ui/button'
+import { intlLocale, useT } from '@/i18n'
 import type { CheckName, ProjectOut } from '@/lib/api/types'
 import type { StageName, StageState } from '@/lib/jobStream'
 import { CHECK_LABELS, stageText } from '@/lib/quality'
@@ -12,7 +13,7 @@ import { describeActivity, type ActivityItem } from './activity'
 import { chapterTitle, type FailedGroup } from './runView'
 
 function time(at: number) {
-  return new Date(at).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+  return new Date(at).toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 }
 
 function Heading({ id, children }: { id: string; children: React.ReactNode }) {
@@ -25,6 +26,7 @@ function Heading({ id, children }: { id: string; children: React.ReactNode }) {
 
 /** Quality stages as they run, and the book's findings. */
 export function QualitySummary({ book, stages, revised }: { book: ProjectOut; stages: Partial<Record<StageName, StageState>>; revised: number }) {
+  const t = useT().translate
   const lines = (['analyze', 'review'] as const).flatMap((name) => {
     const s = stages[name]
     return s ? [{ name, text: stageText(name, s.status, s.data, revised), running: s.status === 'running' }] : []
@@ -34,7 +36,7 @@ export function QualitySummary({ book, stages, revised }: { book: ProjectOut; st
   if (lines.length === 0 && findings.total === 0) return null
   return (
     <section aria-labelledby="quality-title">
-      <Heading id="quality-title">Quality</Heading>
+      <Heading id="quality-title">{t.quality}</Heading>
       <div className="space-y-1.5 text-[0.88rem]">
         {lines.map((l) => (
           <p key={l.name} role="status" className="flex items-center gap-2 text-foreground/80">
@@ -44,10 +46,10 @@ export function QualitySummary({ book, stages, revised }: { book: ProjectOut; st
         ))}
         {findings.total > 0 && (
           <p className="text-foreground/80">
-            {findings.total === 1 ? '1 finding' : `${findings.total.toLocaleString('en')} findings`} to look at
+            {t.findingsToLookAt(findings.total)}
             {checks.length > 0 && `: ${checks.map(([check, n]) => `${CHECK_LABELS[check] ?? check} ${n}`).join(', ')}`}.{' '}
             <Link to={bookPath(book.slug, 'review')} className="text-primary underline underline-offset-4">
-              Review them
+              {t.reviewThem}
             </Link>
           </p>
         )}
@@ -70,17 +72,18 @@ export function FailedList({
   busy: boolean
   onRetry: (group: FailedGroup) => void
 }) {
+  const t = useT().translate
   if (failures.length === 0) return null
   return (
     <section aria-labelledby="failed-title">
-      <Heading id="failed-title">Could not translate</Heading>
-      {busy && <p className="mb-2 text-[0.82rem] text-muted-foreground">Retry is available when the translation is not running.</p>}
+      <Heading id="failed-title">{t.couldNotTranslate}</Heading>
+      {busy && <p className="mb-2 text-[0.82rem] text-muted-foreground">{t.retryWhenStopped}</p>}
       <ul className="divide-y divide-border/60">
         {failures.map((g) => (
           <li key={g.key} className="flex items-start gap-3 py-2">
             <div className="min-w-0 flex-1 text-[0.85rem]">
               <p className="truncate text-foreground/85">
-                {chapterTitle(book, g.doc)}, {g.blockIds.length === 1 ? '1 paragraph' : `${g.blockIds.length} paragraphs`}
+                {chapterTitle(book, g.doc)}, {t.paragraphs(g.blockIds.length)}
               </p>
               <p className="text-muted-foreground">{g.error}</p>
             </div>
@@ -89,9 +92,9 @@ export function FailedList({
               variant="outline"
               disabled={busy || retrying !== null}
               onClick={() => onRetry(g)}
-              aria-label={`Retry ${chapterTitle(book, g.doc)}, ${g.blockIds.length === 1 ? '1 paragraph' : `${g.blockIds.length} paragraphs`}`}
+              aria-label={t.retryGroup(chapterTitle(book, g.doc), t.paragraphs(g.blockIds.length))}
             >
-              {retrying === g.key ? <Loader2 className="animate-spin" /> : <RotateCcw />} Retry
+              {retrying === g.key ? <Loader2 className="animate-spin" /> : <RotateCcw />} {t.retry}
             </Button>
           </li>
         ))}
@@ -101,11 +104,13 @@ export function FailedList({
 }
 
 export function ActivityFeed({ book, items }: { book: ProjectOut; items: ActivityItem[] }) {
+  // The lines are written in the current language as they render.
+  const t = useT().translate
   return (
     <section aria-labelledby="activity-title">
-      <Heading id="activity-title">Activity</Heading>
+      <Heading id="activity-title">{t.activity}</Heading>
       {items.length === 0 ? (
-        <p className="py-2 text-[0.88rem] text-muted-foreground">Each chunk shows up here as the engine finishes it.</p>
+        <p className="py-2 text-[0.88rem] text-muted-foreground">{t.activityEmpty}</p>
       ) : (
         <ol
           aria-labelledby="activity-title"

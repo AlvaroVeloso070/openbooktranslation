@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { useLocale } from '@/i18n'
 import type { InlineSpan } from '@/lib/api/types'
 import {
   chipLabel,
@@ -134,5 +135,23 @@ describe('missing placeholders', () => {
     ])
     expect(missingPlaceholders('⟦1⟧Moral:⟦/1⟧ be ⟦2/⟧kind.', spans)).toEqual([])
     expect(missingPlaceholders('⟦1⟧Moral: be kind.⟦2/⟧', spans)).toEqual([{ kind: 'close', n: 1 }])
+  })
+})
+
+describe('chip labels and problems in other languages', () => {
+  afterEach(() => useLocale.setState({ locale: 'en' }))
+
+  it('speak Portuguese and Spanish', () => {
+    const spans: InlineSpan[] = [
+      { n: 1, tag: 'em', void: false },
+      { n: 2, tag: '#comment', void: true, raw: '' },
+    ]
+    useLocale.setState({ locale: 'pt' })
+    expect(chipLabel('open', 1, spans).description).toBe('início de em')
+    expect(chipLabel('void', 2, spans).text).toBe('comentário')
+    expect(describeProblem({ kind: 'missing', n: 1, message: '' }, spans)).toBe('O marcador “em” está faltando. Desfaça ou cancele a edição para recuperá-lo.')
+    useLocale.setState({ locale: 'es' })
+    expect(chipLabel('close', 1, spans).description).toBe('fin de em')
+    expect(describeProblem({ kind: 'duplicated', n: 1, message: '' }, spans)).toBe('El marcador “em” aparece más de una vez.')
   })
 })

@@ -13,6 +13,7 @@ from openbooktranslation.engines.output import (
     check_placeholders,
     check_spans,
     decode_json_output,
+    drop_unknown_placeholders,
     parse_json_output,
     parse_translation_output,
     spans_from_text,
@@ -98,6 +99,37 @@ class TestParseTranslationOutput:
         assert "0001-00001" in info.value.details
         assert "⟦1⟧" in info.value.details
 
+    def test_broken_placeholders_keep_the_valid_blocks(self) -> None:
+        items = good_items()
+        items[0]["text"] = "Ele disse nunca para ⟦2⟧⟦3⟧1⟦/3⟧⟦/2⟧."
+        with pytest.raises(InvalidOutput) as info:
+            parse_translation_output(dump(items), REQUEST)
+        assert info.value.valid == {"0001-00002": GOOD["0001-00002"]}
+
+    def test_every_broken_block_is_reported_up_to_three(self) -> None:
+        blocks = [BlockIn(id=f"b{i}", text=f"⟦1⟧{i}⟦/1⟧") for i in range(5)]
+        request = TranslationRequest(system="s", model="m", blocks=blocks)
+        items = [{"id": f"b{i}", "text": str(i)} for i in range(5)]
+        items[4]["text"] = "⟦1⟧4⟦/1⟧"
+        with pytest.raises(InvalidOutput) as info:
+            parse_translation_output(dump(items), request)
+        details = info.value.details
+        assert details.count("missing placeholder ⟦1⟧") == 3
+        assert details.startswith("block b0: ")
+        assert details.endswith(" | … (4 blocks)")
+        assert info.value.valid == {"b4": "⟦1⟧4⟦/1⟧"}
+
+    def test_placeholders_the_source_lacks_are_dropped(self) -> None:
+        items = good_items()
+        items[1]["text"] = "⟦7⟧Quebra⟦/7⟧⟦4/⟧de ⟦1⟧linha⟦/1⟧"
+        result = parse_translation_output(dump(items), REQUEST)
+        assert result["0001-00002"] == "Quebra⟦4/⟧de linha"
+
+    def test_complete_answers_have_no_valid_list(self) -> None:
+        with pytest.raises(InvalidOutput) as info:
+            parse_translation_output(dump(good_items()[:1]), REQUEST)
+        assert info.value.valid == {}
+
     @pytest.mark.parametrize("raw", ["Sure! Here is the translation.", "", "   ", "{not json"])
     def test_non_json(self, raw: str) -> None:
         assert reason_of(raw) is InvalidOutputReason.NOT_JSON
@@ -170,6 +202,19 @@ class TestCheckPlaceholders:
         # E01 escapes literal brackets by doubling them; they must survive as text.
         assert check_placeholders("a ⟦⟦1⟧⟧ b", "x ⟦⟦1⟧⟧ y") is None
         assert check_placeholders("a ⟦⟦1⟧⟧ b", "x ⟦1⟧ y") is not None
+
+    @pytest.mark.parametrize(
+        ("source", "translation", "expected"),
+        [
+            ("Chapter XII", "⟦1⟧Capítulo⟦/1⟧ ⟦2/⟧XII", "Capítulo XII"),
+            ("a ⟦1⟧b⟦/1⟧", "⟦1/⟧x ⟦1⟧y⟦/1⟧", "x ⟦1⟧y⟦/1⟧"),  # void where the source has a pair
+            ("a ⟦1⟧b⟦/1⟧ ⟦⟦", "x ⟦1⟧y⟦/1⟧ ⟦⟦", "x ⟦1⟧y⟦/1⟧ ⟦⟦"),  # nothing to drop
+            ("a ⟦1⟧b⟦/1⟧", "x ⟦1⟧y⟦/1⟧⟦/1⟧", "x ⟦1⟧y⟦/1⟧⟦/1⟧"),  # a repeat is not unknown
+            ("a ⟦1⟧b⟦/1⟧", "⟦9⟧x ⟦1⟧y ⟦", "⟦9⟧x ⟦1⟧y ⟦"),  # stray bracket: unchanged
+        ],
+    )
+    def test_drop_unknown_placeholders(self, source: str, translation: str, expected: str) -> None:
+        assert drop_unknown_placeholders(source, translation) == expected
 
     def test_check_spans_maps_placeholder_error_to_invalid_output(self) -> None:
         spans = spans_from_text("⟦1⟧a⟦/1⟧ ⟦2/⟧")

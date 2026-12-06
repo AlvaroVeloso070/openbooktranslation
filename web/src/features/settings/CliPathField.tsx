@@ -8,6 +8,7 @@ import { Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useT } from '@/i18n'
 import type { EngineOut } from '@/lib/api/types'
 import { isAbsolutePath } from '@/lib/paths'
 import { useEngines } from '@/stores/engines'
@@ -15,6 +16,8 @@ import { Cmd } from './parts'
 import type { SettingsPanel } from './useSettingsPanel'
 
 export function CliPathField({ engine, panel }: { engine: EngineOut; panel: SettingsPanel }) {
+  const t = useT()
+  const c = t.settings.cliPath
   const saved = panel.settings?.engines?.[engine.id]?.cli_path ?? null
   const [open, setOpen] = useState(saved !== null)
   const [typed, setTyped] = useState<string | null>(null)
@@ -28,7 +31,7 @@ export function CliPathField({ engine, panel }: { engine: EngineOut; panel: Sett
   if (!open)
     return (
       <Button size="sm" variant="link" className="h-auto px-0 text-[0.82rem]" onClick={() => setOpen(true)}>
-        Use a different location…
+        {c.open}
       </Button>
     )
 
@@ -45,7 +48,7 @@ export function CliPathField({ engine, panel }: { engine: EngineOut; panel: Sett
   const submit = () => {
     const path = value.trim()
     if (!path) return void store(null)
-    if (!isAbsolutePath(path)) return setProblem('Enter the full path, starting with / or a drive letter.')
+    if (!isAbsolutePath(path)) return setProblem(c.fullPath)
     setProblem(null)
     void store(path)
   }
@@ -60,11 +63,9 @@ export function CliPathField({ engine, panel }: { engine: EngineOut; panel: Sett
       }}
     >
       <label htmlFor={id} className="text-[0.88rem]">
-        Location of <Cmd>{tool}</Cmd>
+        {c.location} <Cmd>{tool}</Cmd>
       </label>
-      <p className="text-[0.8rem] leading-relaxed text-muted-foreground">
-        Only needed when it is installed outside your PATH and the usual install folders. The file itself or its folder.
-      </p>
+      <p className="text-[0.8rem] leading-relaxed text-muted-foreground">{c.hint}</p>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           id={id}
@@ -73,7 +74,7 @@ export function CliPathField({ engine, panel }: { engine: EngineOut; panel: Sett
             setTyped(e.target.value)
             setProblem(null)
           }}
-          placeholder={`/path/to/${tool}`}
+          placeholder={c.placeholder(tool)}
           spellCheck={false}
           autoComplete="off"
           aria-invalid={!!error}
@@ -81,11 +82,11 @@ export function CliPathField({ engine, panel }: { engine: EngineOut; panel: Sett
           className="h-8 min-w-0 flex-1 font-mono text-[0.82rem]"
         />
         <Button type="submit" size="sm" variant="outline" disabled={saving || value.trim() === (saved ?? '')}>
-          {saving && <Loader2 className="animate-spin" />} Save
+          {saving && <Loader2 className="animate-spin" />} {t.common.save}
         </Button>
         {saved !== null ? (
           <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void store(null)}>
-            Find it automatically
+            {c.auto}
           </Button>
         ) : (
           <Button
@@ -98,7 +99,7 @@ export function CliPathField({ engine, panel }: { engine: EngineOut; panel: Sett
               setProblem(null)
             }}
           >
-            Cancel
+            {t.common.cancel}
           </Button>
         )}
       </div>

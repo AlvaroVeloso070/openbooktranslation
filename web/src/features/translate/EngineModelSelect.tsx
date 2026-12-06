@@ -6,6 +6,7 @@
 import { Cloud, Cpu, FlaskConical, KeyRound, Loader2, SquareTerminal } from 'lucide-react'
 import { useEffect } from 'react'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { useT } from '@/i18n'
 import type { EngineOut } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { engineReady, HEALTH_TTL_MS, modelName, useEngines } from '@/stores/engines'
@@ -22,22 +23,6 @@ function engineKind(engine: EngineOut): EngineKind {
   if (engine.id.endsWith('-cli')) return 'cli'
   return 'api'
 }
-
-const ENGINE_KIND_LABEL: Record<EngineKind, string> = {
-  subscription: 'Your subscription',
-  cli: 'Its own sign-in',
-  api: 'API key',
-  local: 'On this computer',
-  test: 'For testing',
-}
-
-/** What a failed health check means, in a few words. */
-const HEALTH_LABEL = {
-  ok: 'Ready',
-  not_installed: 'Not installed',
-  auth_required: 'Needs setup',
-  error: 'Not responding',
-} as const
 
 const ICON: Record<EngineKind, typeof Cloud> = { subscription: Cloud, cli: SquareTerminal, api: KeyRound, local: Cpu, test: FlaskConical }
 
@@ -59,6 +44,8 @@ interface Props {
 }
 
 export function EngineModelSelect({ engine, model, onChange, className, disabled, id }: Props) {
+  // How each engine signs in (`kinds`), and what a failed health check means (`health`).
+  const t = useT().translate.select
   const engines = useEngines((s) => s.engines)
   const models = useEngines((s) => s.models)
   const health = useEngines((s) => s.health)
@@ -85,7 +72,7 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
       }}
       disabled={disabled}
     >
-      <SelectTrigger id={id} aria-label="Engine and model" className={cn('min-w-56', className)}>
+      <SelectTrigger id={id} aria-label={t.label} className={cn('min-w-56', className)}>
         <SelectValue>
           <span className="flex min-w-0 items-center gap-2">
             <Icon className="size-3.5 text-muted-foreground" />
@@ -95,8 +82,8 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
         </SelectValue>
       </SelectTrigger>
       <SelectContent position="popper" className="max-w-[26rem] min-w-72">
-        {override && <p className="px-3 pt-2 pb-1 text-xs text-warn">Demo mode: every job runs on the fake engine, whatever is chosen here.</p>}
-        {engines.length === 0 && <p className="px-3 py-2 text-sm text-muted-foreground">Loading the engines…</p>}
+        {override && <p className="px-3 pt-2 pb-1 text-xs text-warn">{t.demoMode}</p>}
+        {engines.length === 0 && <p className="px-3 py-2 text-sm text-muted-foreground">{t.loading}</p>}
         {engines.map((en, i) => {
           const entry = health[en.id]
           const ready = engineReady(entry)
@@ -111,8 +98,8 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
               <SelectLabel className="flex items-center justify-between gap-4">
                 <span className="font-medium text-foreground/80">{en.display_name}</span>
                 <span className={cn('flex items-center gap-1 text-xs', ready ? 'text-faint' : 'text-warn')}>
-                  {entry?.checking && <Loader2 className="size-3 animate-spin" aria-label="Checking" />}
-                  {ready || !result ? ENGINE_KIND_LABEL[engineKind(en)] : HEALTH_LABEL[result.status]}
+                  {entry?.checking && <Loader2 className="size-3 animate-spin" aria-label={t.checking} />}
+                  {ready || !result ? t.kinds[engineKind(en)] : t.health[result.status]}
                 </span>
               </SelectLabel>
               {!ready && result && (
@@ -124,11 +111,11 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
               {[...items, ...extra].map((m) => (
                 <SelectItem key={m.id} value={selectValue(en.id, m.id)} disabled={!ready && en.id !== engine} className="*:[span]:last:flex-1">
                   <span>{m.display_name}</span>
-                  {m.default && <span className="ml-auto pl-6 text-xs text-muted-foreground">Default</span>}
+                  {m.default && <span className="ml-auto pl-6 text-xs text-muted-foreground">{t.default}</span>}
                 </SelectItem>
               ))}
               {list && items.length === 0 && extra.length === 0 && (
-                <p className="px-2 pb-1.5 text-xs text-muted-foreground">{list.unavailable_reason ?? 'No models found.'}</p>
+                <p className="px-2 pb-1.5 text-xs text-muted-foreground">{list.unavailable_reason ?? t.noModels}</p>
               )}
             </SelectGroup>
           )

@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ExportFileOut, ExportOut, PipelineConfig, ProjectOut } from '@/lib/api/types'
+import { useLocale } from '@/i18n'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { config, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { deviceOf, ereaderFor } from './ereader'
@@ -402,6 +403,30 @@ describe('Export: PDF', () => {
     expect(tab).toHaveAttribute('target', '_blank')
     expect(tab).toHaveAttribute('rel', 'noopener noreferrer')
     expect(within(card).getByRole('link', { name: /Download/ })).toHaveAttribute('href', `${PDF_URL}?download=1`)
+  })
+})
+
+describe('Export: languages', () => {
+  it('speaks Portuguese and Spanish, and follows a change of language', async () => {
+    useLocale.setState({ locale: 'pt' })
+    setup()
+    const { user } = renderApp('/books/three-fables/export')
+    await screen.findByRole('heading', { level: 2, name: 'Exportar' })
+    await waitFor(() => expect(server.calls(`GET ${BASE}/pipeline`)).toHaveLength(1))
+    expect(screen.getByRole('heading', { name: /^Título e autor em / })).toBeInTheDocument()
+    const devices = screen.getByRole('radiogroup', { name: 'Leitura em' })
+    expect(within(devices).getByRole('radio', { name: /Qualquer app de leitura/ })).toBeInTheDocument()
+    expect(screen.getByText('Nada exportado ainda.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Exportar para Kindle' }))
+    const card = await screen.findByRole('region', { name: 'Relatório da exportação' })
+    expect(card).toHaveTextContent('Páginas212')
+    expect(card).toHaveTextContent('CapaSua imagem')
+    expect(card).toHaveTextContent('6 parágrafos mantêm o texto original')
+
+    act(() => useLocale.setState({ locale: 'es' }))
+    expect(screen.getByRole('region', { name: 'Informe de exportación' })).toHaveTextContent('Traducidos4 de 10')
+    expect(screen.getByRole('radiogroup', { name: 'Leer en' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: `Descargar ${EPUB_NAME}` })).toBeInTheDocument()
   })
 })
 

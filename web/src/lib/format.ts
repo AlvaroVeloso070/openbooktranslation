@@ -1,33 +1,17 @@
 /** Display helpers shared by the screens (from the MVP's `format.ts` and the v2 prototype). */
+import { getT, intlLocale, localized } from '@/i18n'
 import type { BookFormat, OutputFormat, PdfPageSize } from '@/lib/api/types'
 import { languageName } from './languages'
 
 export { formatCountdown } from './run'
 
-export const BOOK_FORMAT_LABEL: Record<BookFormat, string> = {
-  epub: 'EPUB',
-  pdf: 'PDF',
-  docx: 'Word',
-  md: 'Markdown',
-  txt: 'Plain text',
-}
+/** How a source format is named in the current language. */
+export const BOOK_FORMAT_LABEL: Record<BookFormat, string> = localized((t) => t.lib.formats.book)
 
-export const OUTPUT_FORMAT_LABEL: Record<OutputFormat, string> = {
-  epub: 'EPUB',
-  'bilingual-epub': 'Bilingual EPUB',
-  docx: 'Word document',
-  md: 'Markdown',
-  txt: 'Plain text',
-  pdf: 'PDF',
-}
+export const OUTPUT_FORMAT_LABEL: Record<OutputFormat, string> = localized((t) => t.lib.formats.output)
 
 /** The page sizes of the PDF output (E16), in the order the UI offers them. */
-export const PDF_PAGE_SIZE_LABEL: Record<PdfPageSize, string> = {
-  a5: 'A5',
-  a4: 'A4',
-  'us-letter': 'US Letter',
-  '6x9in': '6 × 9 in',
-}
+export const PDF_PAGE_SIZE_LABEL: Record<PdfPageSize, string> = localized((t) => t.lib.formats.pdfPageSize)
 
 /** How an output format is named in the UI. */
 export function formatLabel(format: string): string {
@@ -50,55 +34,57 @@ export function validOutputFormats(source: BookFormat): OutputFormat[] {
 }
 
 export function formatNumber(value: number): string {
-  return new Intl.NumberFormat('en').format(Math.round(value))
+  return new Intl.NumberFormat(intlLocale()).format(Math.round(value))
 }
 
 export function formatCompact(value: number): string {
-  return new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)
+  return new Intl.NumberFormat(intlLocale(), { notation: 'compact', maximumFractionDigits: 1 }).format(value)
 }
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  const oneDecimal = new Intl.NumberFormat(intlLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false })
+  if (bytes < 1024 * 1024) return `${oneDecimal.format(bytes / 1024)} KB`
+  return `${oneDecimal.format(bytes / 1024 / 1024)} MB`
 }
 
 export function formatUsd(value: number | null): string {
-  if (value === null) return 'Included in your plan'
-  return new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(value)
+  if (value === null) return getT().lib.includedInPlan
+  return new Intl.NumberFormat(intlLocale(), { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(value)
 }
 
 export function formatDateTime(iso: string): string {
   const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(intlLocale(), { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 export function formatDate(iso: string): string {
   const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString('en', { dateStyle: 'medium' })
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString(intlLocale(), { dateStyle: 'medium' })
 }
 
 export function formatTime(iso: string): string {
   const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit' })
 }
 
 /** A wall-clock time (ms since the epoch), e.g. the expected finish. */
 export function formatClock(ms: number): string {
-  return new Date(ms).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })
+  return new Date(ms).toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit' })
 }
 
 /** "Just now", "12 min ago", "3 h ago", "Yesterday", "4 days ago", then the date. */
 export function formatRelative(iso: string, now = Date.now()): string {
   const date = Date.parse(iso)
   if (Number.isNaN(date)) return iso
+  const t = getT().lib.relative
   const minutes = Math.round((now - date) / 60_000)
-  if (minutes < 1) return 'Just now'
-  if (minutes < 60) return `${minutes} min ago`
+  if (minutes < 1) return t.justNow
+  if (minutes < 60) return t.minutesAgo(minutes)
   const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours} h ago`
+  if (hours < 24) return t.hoursAgo(hours)
   const days = Math.round(hours / 24)
-  if (days < 7) return days === 1 ? 'Yesterday' : `${days} days ago`
+  if (days < 7) return days === 1 ? t.yesterday : t.daysAgo(days)
   return formatDate(iso)
 }
 
@@ -109,7 +95,7 @@ export function langCode(tag: string | null): string {
 }
 
 export function langName(tag: string | null): string {
-  if (!tag || tag === 'auto') return 'Detected language'
+  if (!tag || tag === 'auto') return getT().lib.detectedLanguage
   return languageName(tag)
 }
 

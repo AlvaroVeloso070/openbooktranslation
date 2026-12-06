@@ -479,6 +479,7 @@ def test_launch_gui_runs_launch_without_streams(monkeypatch: pytest.MonkeyPatch)
 
     calls: list[tuple[list[str], str]] = []
     monkeypatch.setattr(cli, "app", lambda args, prog_name: calls.append((args, prog_name)))
+    monkeypatch.setattr(cli, "_relaunch_windowless", lambda _argv: False)  # not on Windows
     monkeypatch.setattr(sys, "argv", ["obt-app", "--after-update"])
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
@@ -490,6 +491,122 @@ def test_launch_gui_runs_launch_without_streams(monkeypatch: pytest.MonkeyPatch)
     assert sys.stderr is not None
     sys.stdout.close()
     sys.stderr.close()
+
+
+def test_launch_gui_hands_over_to_the_windowless_child(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from openbooktranslation import cli
+
+    relaunched: list[list[str]] = []
+    calls: list[object] = []
+    monkeypatch.setattr(cli, "app", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(cli, "_relaunch_windowless", lambda argv: relaunched.append(argv) or True)
+    monkeypatch.setattr(sys, "argv", ["obt-app", "--after-update"])
+
+    cli.launch_gui()
+
+    assert relaunched == [["--after-update"]]
+    assert calls == []  # this process does not serve
+
+
+class SpawnRecorder:
+    def __init__(self, error: OSError | None = None) -> None:
+        self.error = error
+        self.calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def __call__(self, args: list[str], **kwargs: object) -> object:
+        self.calls.append((args, kwargs))
+        if self.error is not None:
+            raise self.error
+        return object()
+
+
+def test_relaunch_windowless_starts_a_hidden_console_child(tmp_path: Path) -> None:
+    import subprocess
+
+    from openbooktranslation.cli import CREATE_NO_WINDOW, _relaunch_windowless
+
+    python = tmp_path / "python.exe"
+    python.write_bytes(b"")
+    spawn = SpawnRecorder()
+
+    started = _relaunch_windowless(
+        ["--after-update"],
+        platform="win32",
+        executable=str(tmp_path / "pythonw.exe"),
+        spawn=spawn,
+    )
+
+    assert started is True
+    [(args, kwargs)] = spawn.calls
+    assert args == [
+        str(python),
+        "-I",
+        "-m",
+        "openbooktranslation",
+        "launch",
+        "--windowless",
+        "--after-update",
+    ]
+    assert kwargs["creationflags"] == CREATE_NO_WINDOW == 0x08000000
+    assert kwargs["stdin"] is subprocess.DEVNULL
+    assert kwargs["stdout"] is subprocess.DEVNULL
+    assert kwargs["stderr"] is subprocess.DEVNULL
+
+
+def test_relaunch_windowless_only_on_windows(tmp_path: Path) -> None:
+    from openbooktranslation.cli import _relaunch_windowless
+
+    (tmp_path / "python.exe").write_bytes(b"")
+    spawn = SpawnRecorder()
+    for platform in ("linux", "darwin"):
+        started = _relaunch_windowless(
+            [], platform=platform, executable=str(tmp_path / "pythonw.exe"), spawn=spawn
+        )
+        assert started is False
+    assert spawn.calls == []
+
+
+def test_relaunch_windowless_falls_back_without_a_console_python(tmp_path: Path) -> None:
+    from openbooktranslation.cli import _relaunch_windowless
+
+    spawn = SpawnRecorder()
+    started = _relaunch_windowless(
+        [], platform="win32", executable=str(tmp_path / "pythonw.exe"), spawn=spawn
+    )
+    assert started is False
+    assert spawn.calls == []
+
+
+def test_relaunch_windowless_falls_back_when_the_child_cannot_start(tmp_path: Path) -> None:
+    from openbooktranslation.cli import _relaunch_windowless
+
+    (tmp_path / "python.exe").write_bytes(b"")
+    spawn = SpawnRecorder(OSError("denied"))
+    started = _relaunch_windowless(
+        [], platform="win32", executable=str(tmp_path / "pythonw.exe"), spawn=spawn
+    )
+    assert started is False
+    assert len(spawn.calls) == 1
+
+
+def test_launch_windowless_is_the_gui_launch(
+    monkeypatch: pytest.MonkeyPatch, data_dir: Path
+) -> None:
+    seen: list[LaunchOptions] = []
+
+    def fake_launch(_settings: Settings, options: LaunchOptions, **_kwargs: object) -> int:
+        seen.append(options)
+        return 0
+
+    monkeypatch.setattr(launcher, "launch", fake_launch)
+    plain = runner.invoke(app, ["--data-dir", str(data_dir), "launch", "--no-browser"])
+    hidden = runner.invoke(app, ["--data-dir", str(data_dir), "launch", "--windowless"])
+
+    assert plain.exit_code == 0, plain.output
+    assert hidden.exit_code == 0, hidden.output
+    assert [options.gui for options in seen] == [False, True]
 
 
 # ---------------------------------------------------------------- the real thing

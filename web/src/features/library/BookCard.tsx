@@ -6,6 +6,7 @@ import { bookPath } from '@/app/routes'
 import { CoverArt } from '@/components/CoverArt'
 import { Bar } from '@/components/Motion'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
+import { useT } from '@/i18n'
 import type { LibraryBook } from '@/lib/api/types'
 import { BOOK_FORMAT_LABEL, formatRelative, langCode } from '@/lib/format'
 import { percent, percentLabel, STATUS_LABEL, type BookStatus } from '@/lib/progress'
@@ -21,16 +22,17 @@ interface CardProps {
 
 function BookMenu({ book, onDelete, children }: { book: LibraryBook; onDelete: (book: LibraryBook) => void; children: ReactNode }) {
   const navigate = useNavigate()
+  const t = useT().library.card
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="w-48">
-        <ContextMenuItem onSelect={() => navigate(bookPath(book.slug))}>Open</ContextMenuItem>
-        <ContextMenuItem onSelect={() => navigate(bookPath(book.slug, 'preview'))}>Preview</ContextMenuItem>
-        <ContextMenuItem onSelect={() => navigate(bookPath(book.slug, 'export'))}>Export…</ContextMenuItem>
+        <ContextMenuItem onSelect={() => navigate(bookPath(book.slug))}>{t.open}</ContextMenuItem>
+        <ContextMenuItem onSelect={() => navigate(bookPath(book.slug, 'preview'))}>{t.preview}</ContextMenuItem>
+        <ContextMenuItem onSelect={() => navigate(bookPath(book.slug, 'export'))}>{t.export}</ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onSelect={() => onDelete(book)}>
-          Delete…
+          {t.delete}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -38,6 +40,7 @@ function BookMenu({ book, onDelete, children }: { book: LibraryBook; onDelete: (
 }
 
 function StatusText({ book, status }: { book: LibraryBook; status: BookStatus }) {
+  const t = useT().library.card
   return (
     <span
       className={cn(
@@ -54,9 +57,9 @@ function StatusText({ book, status }: { book: LibraryBook; status: BookStatus })
       {status === 'new'
         ? STATUS_LABEL.new
         : status === 'attention'
-          ? `${book.progress.failed} failed`
+          ? t.failed(book.progress.failed)
           : status === 'paused'
-            ? `Paused · ${percentLabel(book.progress)}`
+            ? t.paused(percentLabel(book.progress))
             : percentLabel(book.progress)}
     </span>
   )
@@ -69,6 +72,8 @@ function formatLine(book: LibraryBook): string {
 }
 
 export function BookCard({ book, index, onDelete }: CardProps) {
+  // Re-renders with the language: the format, status and chapter labels follow it.
+  const t = useT()
   const status = statusOf(book)
   const pct = percent(book.progress)
   return (
@@ -104,7 +109,7 @@ export function BookCard({ book, index, onDelete }: CardProps) {
           </div>
           <div className="mt-3 px-0.5">
             <p className="line-clamp-2 font-book text-[0.98rem] leading-snug text-foreground/90">{book.title}</p>
-            <p className="mt-0.5 truncate text-[0.85rem] text-muted-foreground">{book.authors.join(', ') || 'Unknown author'}</p>
+            <p className="mt-0.5 truncate text-[0.85rem] text-muted-foreground">{book.authors.join(', ') || t.library.card.unknownAuthor}</p>
             <p className="mt-1 truncate text-[0.78rem] text-faint">{formatLine(book)}</p>
             <div className="mt-1 flex items-center justify-between gap-2 text-[0.8rem]">
               <span className="text-faint">
@@ -122,6 +127,7 @@ export function BookCard({ book, index, onDelete }: CardProps) {
 export const LIST_COLUMNS = 'grid-cols-[2.25rem_minmax(0,2.4fr)_minmax(0,1fr)_6.5rem_minmax(7rem,1.2fr)_6.5rem]'
 
 export function BookRow({ book, index, onDelete }: CardProps) {
+  const t = useT()
   const status = statusOf(book)
   const pct = percent(book.progress)
   const chapters = chaptersLabel(book)
@@ -152,7 +158,7 @@ export function BookRow({ book, index, onDelete }: CardProps) {
           />
           <div className="min-w-0">
             <p className="truncate font-book text-[0.98rem] text-foreground/90">{book.title}</p>
-            <p className="truncate text-[0.85rem] text-muted-foreground">{book.authors.join(', ') || 'Unknown author'}</p>
+            <p className="truncate text-[0.85rem] text-muted-foreground">{book.authors.join(', ') || t.library.card.unknownAuthor}</p>
           </div>
           <span className="truncate text-[0.85rem] text-muted-foreground">
             {langCode(book.source_language)} → {langCode(book.target_language)}

@@ -1,5 +1,6 @@
 import { screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useLocale } from '@/i18n'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { useLibrary } from '@/stores/library'
@@ -27,6 +28,17 @@ describe('Book screens', () => {
     })
     renderApp('/books/gone')
     expect(await screen.findByRole('heading', { name: 'This book is not in your library' })).toBeInTheDocument()
+  })
+
+  it('says so in Spanish', async () => {
+    useLocale.setState({ locale: 'es' })
+    mockApi({
+      'GET /api/projects': [],
+      'GET /api/projects/gone': () => jsonResponse(404, { error: { code: 'project_not_found', message: 'no project gone' } }),
+    })
+    renderApp('/books/gone')
+    expect(await screen.findByRole('heading', { name: 'Este libro no está en tu biblioteca' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Volver a la biblioteca' })).toHaveAttribute('href', '/')
   })
 
   it('shows other errors with their message', async () => {

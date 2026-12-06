@@ -4,10 +4,12 @@ For each chunk:
 
 1. ``mark_in_progress`` (blocks that were edited or translated meanwhile are left out);
 2. render the system prompt (glossary filtered to the chunk), gather the continuity context
-   and call ``engine.translate``;
+   and call ``engine.translate``; pairs of placeholders that wrap the same content
+   (``⟦1⟧⟦2⟧x⟦/2⟧⟦/1⟧``) are sent folded into one and unfolded in the answer;
 3. check every translation against the block's stored placeholder spans;
 4. on success, ``save_translations`` and ``record_usage``;
-5. on :class:`InvalidOutput`, retry up to ``max_retries`` times, then split the chunk in half
+5. on :class:`InvalidOutput`, save the blocks whose answers were valid, then retry the others
+   up to ``max_retries`` times, telling the model what was wrong; then split them in half
    once (one attempt per half) before marking the blocks ``failed``;
 6. :class:`RateLimited` and :class:`AuthRequired` propagate (the job manager pauses the job);
    any other :class:`EngineError` (including :class:`ContentRefused`) marks the blocks
@@ -35,6 +37,7 @@ from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.prompts import filter_glossary, render_translate_system
+from openbooktranslation.placeholders import NestedMap, collapse_nested, expand_nested
 from openbooktranslation.storage.errors import InvalidTransition
 from openbooktranslation.storage.repository import BlockRecord, Repository
 
@@ -44,6 +47,15 @@ Emit = Callable[[EventType, dict[str, Any]], None]
 """``emit(event_type, data)``: publishes an event for the current job."""
 
 _MAX_CLAIM_ROUNDS = 5
+_MAX_FEEDBACK_DETAILS = 1500
+
+
+def _feedback(error: InvalidOutput) -> str:
+    """The retry feedback for an invalid answer: what was wrong with it."""
+    details = error.details
+    if len(details) > _MAX_FEEDBACK_DETAILS:
+        details = details[:_MAX_FEEDBACK_DETAILS] + "…"
+    return f"{error.reason.value}: {details}"
 
 
 @dataclass
@@ -89,7 +101,7 @@ class TranslateStage:
         if not blocks:
             return outcome
         retries = self.config.stages.translate.max_retries
-        error = await self._attempt(blocks, outcome, attempts=1 + retries)
+        error, blocks = await self._attempt(blocks, outcome, attempts=1 + retries)
         if error is None:
             return outcome
         if len(blocks) > 1:
@@ -101,9 +113,11 @@ class TranslateStage:
                 1 + retries,
             )
             for half in (blocks[:middle], blocks[middle:]):
-                half_error = await self._attempt(half, outcome, attempts=1)
+                half_error, rest = await self._attempt(
+                    half, outcome, attempts=1, feedback=_feedback(error)
+                )
                 if half_error is not None:
-                    await self._fail(half, half_error, outcome)
+                    await self._fail(rest, half_error, outcome)
             return outcome
         await self._fail(blocks, error, outcome)
         return outcome
@@ -126,36 +140,60 @@ class TranslateStage:
         raise RuntimeError("could not claim the blocks of a chunk")  # pragma: no cover - race
 
     async def _attempt(
-        self, blocks: list[BlockRecord], outcome: ChunkOutcome, *, attempts: int
-    ) -> InvalidOutput | None:
-        """Try up to ``attempts`` times. Returns ``None`` when the blocks were handled (saved
-        or failed), or the last :class:`InvalidOutput` when every attempt was invalid."""
+        self,
+        blocks: list[BlockRecord],
+        outcome: ChunkOutcome,
+        *,
+        attempts: int,
+        feedback: str | None = None,
+    ) -> tuple[InvalidOutput | None, list[BlockRecord]]:
+        """Try up to ``attempts`` times.
+
+        After an invalid answer, the blocks that were translated correctly are saved and only
+        the others are tried again, with the rejection details as feedback. Returns
+        ``(None, [])`` when every block was handled (saved or failed), or the last
+        :class:`InvalidOutput` and the blocks still untranslated.
+        """
         last: InvalidOutput | None = None
         for attempt in range(1, attempts + 1):
             try:
-                result = await self._call(blocks, outcome)
+                result = await self._call(blocks, outcome, feedback)
             except InvalidOutput as exc:
                 logger.info(
-                    "invalid output for %s..%s (attempt %d/%d): %s",
+                    "invalid output for %s..%s (attempt %d/%d): %s%s",
                     blocks[0].id,
                     blocks[-1].id,
                     attempt,
                     attempts,
                     exc.reason.value,
+                    f" ({len(exc.valid)} block(s) kept)" if exc.valid else "",
                 )
                 logger.debug("invalid output details: %s", exc.details)
                 last = exc
+                feedback = _feedback(exc)
+                if exc.valid:
+                    good = [block for block in blocks if block.id in exc.valid]
+                    await self._save(good, TranslationResult(translations=exc.valid), outcome)
+                    blocks = [block for block in blocks if block.id not in exc.valid]
+                    if not blocks:  # pragma: no cover - a partial answer always misses one
+                        return None, []
                 continue
             except (RateLimited, AuthRequired):
                 raise
             except EngineError as exc:
                 await self._fail(blocks, exc, outcome)
-                return None
+                return None, []
             await self._save(blocks, result, outcome)
-            return None
-        return last
+            return None, []
+        return last, blocks
 
-    async def _call(self, blocks: list[BlockRecord], outcome: ChunkOutcome) -> TranslationResult:
+    async def _call(
+        self, blocks: list[BlockRecord], outcome: ChunkOutcome, feedback: str | None = None
+    ) -> TranslationResult:
+        """One engine call. The blocks are sent with their redundant nested placeholders
+        folded (:func:`collapse_nested`) and the answers are unfolded and checked against
+        each block's spans; raises :class:`InvalidOutput` (with the valid blocks in
+        ``valid``) when some answers are missing or broken."""
         settings = self.config.stages.translate
         texts = [block.source for block in blocks]
         system = render_translate_system(
@@ -168,24 +206,61 @@ class TranslateStage:
         context = await build_context(
             Chunk(tuple(blocks)), self.repo, settings.context.previous_blocks
         )
+        folded = {block.id: collapse_nested(block.source) for block in blocks}
         request = TranslationRequest(
             system=system,
-            context=context,
+            context=[
+                (collapse_nested(source)[0], collapse_nested(translation)[0])
+                for source, translation in context
+            ],
             blocks=[
-                BlockIn(id=block.id, text=block.source, note=self.notes.get(block.id))
+                BlockIn(id=block.id, text=folded[block.id][0], note=self.notes.get(block.id))
                 for block in blocks
             ],
             model=self.config.engine.model,
             effort=self.config.engine.effort,
+            feedback=feedback,
         )
         outcome.calls += 1
-        result = await self.engine.translate(request)
-        missing = [block.id for block in blocks if block.id not in result.translations]
-        if missing:
-            raise InvalidOutput(InvalidOutputReason.MISSING_IDS, f"missing ids: {missing}")
+        try:
+            result = await self.engine.translate(request)
+        except InvalidOutput as exc:
+            if not exc.valid:
+                raise
+            good, _ = self._checked(blocks, exc.valid, folded)
+            raise InvalidOutput(exc.reason, exc.details, valid=good) from exc
+        good, problems = self._checked(blocks, result.translations, folded)
+        if problems:
+            missing = any(block.id not in result.translations for block in blocks)
+            reason = InvalidOutputReason.PLACEHOLDERS
+            if missing:
+                reason = InvalidOutputReason.MISSING_IDS
+            raise InvalidOutput(reason, " | ".join(problems[:3]), valid=good)
+        return result.model_copy(update={"translations": good})
+
+    @staticmethod
+    def _checked(
+        blocks: Sequence[BlockRecord],
+        translations: Mapping[str, str],
+        folded: Mapping[str, tuple[str, NestedMap]],
+    ) -> tuple[dict[str, str], list[str]]:
+        """The answers that keep their block's spans (unfolded), and the problems of the
+        others."""
+        good: dict[str, str] = {}
+        problems: list[str] = []
         for block in blocks:
-            check_spans(block.id, result.translations[block.id], block.spans)
-        return result
+            text = translations.get(block.id)
+            if text is None:
+                problems.append(f"missing id: {block.id}")
+                continue
+            text = expand_nested(text, folded[block.id][1])
+            try:
+                check_spans(block.id, text, block.spans)
+            except InvalidOutput as exc:
+                problems.append(exc.details)
+                continue
+            good[block.id] = text
+        return good, problems
 
     async def _save(
         self, blocks: list[BlockRecord], result: TranslationResult, outcome: ChunkOutcome

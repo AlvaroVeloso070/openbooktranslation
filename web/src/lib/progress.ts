@@ -1,3 +1,4 @@
+import { localized } from '@/i18n'
 import type { JobOut, StatusCounts } from '@/lib/api/types'
 
 /** Share of the book that is translated (edited blocks count as translated), 0–100. */
@@ -24,10 +25,5 @@ export function bookStatus(counts: StatusCounts, job: JobOut | null): BookStatus
   return 'paused'
 }
 
-export const STATUS_LABEL: Record<BookStatus, string> = {
-  new: 'Not started',
-  translating: 'Translating',
-  paused: 'Paused',
-  done: 'Translated',
-  attention: 'Needs attention',
-}
+/** A book's status in words, in the current language. */
+export const STATUS_LABEL: Record<BookStatus, string> = localized((t) => t.lib.status)

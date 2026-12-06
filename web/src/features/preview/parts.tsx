@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Slider } from '@/components/ui/slider'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useT } from '@/i18n'
 import type { TocEntry } from '@/lib/foliate'
 import { cn } from '@/lib/utils'
 import type { ReaderPrefs } from '@/stores/reader'
@@ -65,11 +66,12 @@ export function PageSpread({ stage, look }: { stage: RefObject<HTMLDivElement | 
 }
 
 export function PageZone({ side, onClick }: { side: 'left' | 'right'; onClick: () => void }) {
+  const l = useT().preview.look
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-label={side === 'left' ? 'Previous page' : 'Next page'}
+      aria-label={side === 'left' ? l.previousPage : l.nextPage}
       className={cn(
         'group absolute inset-y-0 z-10 flex w-[9%] items-center outline-none',
         side === 'left' ? 'left-0 justify-start pl-3' : 'right-0 justify-end pr-3',
@@ -93,10 +95,11 @@ export function ProgressScrubber({
   onScrub: (f: number) => void
   onCommit: (f: number) => void
 }) {
+  const l = useT().preview.look
   return (
     <div className="relative">
       <Slider
-        aria-label="Position in the book"
+        aria-label={l.position}
         min={0}
         max={1000}
         step={1}
@@ -123,51 +126,52 @@ export function ProgressScrubber({
 }
 
 export function LookPopover({ prefs, onChange }: { prefs: ReaderPrefs; onChange: (patch: Partial<ReaderPrefs>) => void }) {
+  const l = useT().preview.look
   return (
     <Popover>
       <Tooltip>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Text and layout">
+            <Button variant="ghost" size="icon-sm" aria-label={l.textAndLayout}>
               <Type />
             </Button>
           </PopoverTrigger>
         </TooltipTrigger>
-        <TooltipContent>Text and layout</TooltipContent>
+        <TooltipContent>{l.textAndLayout}</TooltipContent>
       </Tooltip>
       <PopoverContent align="end" className="w-72 space-y-4">
         <div className="space-y-2">
           <div className="flex items-baseline justify-between text-sm">
-            <span>Text size</span>
+            <span>{l.textSize}</span>
             <span className="text-muted-foreground tabular">{prefs.fontSize}%</span>
           </div>
           <div className="flex items-center gap-3">
             <span className="font-book text-xs">A</span>
-            <Slider aria-label="Text size" min={70} max={180} step={5} value={[prefs.fontSize]} onValueChange={([v]) => onChange({ fontSize: v })} />
+            <Slider aria-label={l.textSize} min={70} max={180} step={5} value={[prefs.fontSize]} onValueChange={([v]) => onChange({ fontSize: v })} />
             <span className="font-book text-lg">A</span>
           </div>
         </div>
         <div className="space-y-2">
-          <span className="text-sm">Typeface</span>
+          <span className="text-sm">{l.typeface}</span>
           <Segmented
             fill
-            aria-label="Typeface"
+            aria-label={l.typeface}
             value={prefs.typeface}
             onValueChange={(typeface) => onChange({ typeface })}
             items={[
-              { value: 'publisher', label: 'Book’s own' },
+              { value: 'publisher', label: l.publisher },
               { value: 'serif', label: <span className="font-book">Literata</span>, ariaLabel: 'Literata' },
-              { value: 'sans', label: 'Sans' },
+              { value: 'sans', label: l.sans },
             ]}
           />
         </div>
         <div className="space-y-2">
           <div className="flex items-baseline justify-between text-sm">
-            <span>Line spacing</span>
+            <span>{l.lineSpacing}</span>
             <span className="text-muted-foreground tabular">{prefs.lineHeight.toFixed(1)}</span>
           </div>
           <Slider
-            aria-label="Line spacing"
+            aria-label={l.lineSpacing}
             min={1.2}
             max={2.2}
             step={0.1}
@@ -176,16 +180,16 @@ export function LookPopover({ prefs, onChange }: { prefs: ReaderPrefs; onChange:
           />
         </div>
         <div className="space-y-2">
-          <span className="text-sm">Margins</span>
+          <span className="text-sm">{l.margins}</span>
           <Segmented
             fill
-            aria-label="Margins"
+            aria-label={l.margins}
             value={prefs.margin}
             onValueChange={(margin) => onChange({ margin })}
             items={[
-              { value: 'narrow', label: 'Narrow' },
-              { value: 'normal', label: 'Normal' },
-              { value: 'wide', label: 'Wide' },
+              { value: 'narrow', label: l.narrow },
+              { value: 'normal', label: l.normal },
+              { value: 'wide', label: l.wide },
             ]}
           />
         </div>

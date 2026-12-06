@@ -26,6 +26,10 @@ for (const theme of ['dark', 'light'] as Theme[]) {
     await expect(page.getByRole('dialog', { name: 'Book settings' }).getByRole('switch', { name: 'Analyze the book first' })).toBeVisible()
     await check('book settings')
     await page.keyboard.press('Escape')
+    await page.getByRole('region', { name: 'Glossary and style' }).getByRole('button', { name: 'Edit glossary' }).click()
+    await expect(page.getByRole('dialog', { name: 'Glossary and style' }).getByRole('textbox', { name: 'Style notes' })).toBeVisible()
+    await check('glossary and style')
+    await page.keyboard.press('Escape')
     await translate(page, slug)
     await check('translate (done)')
 

@@ -2,11 +2,12 @@
  * The Translate screen (`/books/:slug`): the book, its engine, model and effort, the run controls,
  * live progress from the job's event stream (overall and per chapter, time left, speed, tokens and
  * cost), the quality stages, failed paragraphs with Retry, the activity feed, and the banners for
- * rate limits (with auto-resume) and sign-in. "Book settings" opens the inspector sheet.
+ * rate limits (with auto-resume) and sign-in. The "Glossary and style" card runs the analysis
+ * and opens its sheet (style notes, glossary); "Book settings" opens the inspector sheet.
  */
-import { Loader2, Pause, Play, SlidersHorizontal, Square } from 'lucide-react'
+import { Loader2, Pause, Play, SlidersHorizontal, Sparkles, Square } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { CoverArt } from '@/components/CoverArt'
 import { AnimatedNumber, Bar } from '@/components/Motion'
@@ -15,7 +16,12 @@ import { Toolbar } from '@/components/Toolbar'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { BookSettingsSheet } from '@/features/book/BookSettingsSheet'
+import { GlossarySheet } from '@/features/book/GlossarySheet'
+import { useAnalysis } from '@/features/book/useAnalysis'
 import { useBook } from '@/features/book/useBook'
+import { useGlossary } from '@/features/book/useGlossary'
+import { getT, useT } from '@/i18n'
+import { api } from '@/lib/api/client'
 import type { PipelineConfig, ProjectOut } from '@/lib/api/types'
 import { formatRemaining } from '@/lib/eta'
 import { BOOK_FORMAT_LABEL, formatClock, formatCompact, formatDate, formatNumber, langName } from '@/lib/format'
@@ -25,6 +31,7 @@ import { useEngines } from '@/stores/engines'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import { ActivityFeed, FailedList, QualitySummary } from './ActivityFeed'
+import { AnalysisCard } from './AnalysisCard'
 import { ChapterList } from './ChapterList'
 import { EngineModelSelect } from './EngineModelSelect'
 import { AuthNotice, DoneNotice, FailedNotice, Notice, RateLimitNotice } from './Notices'
@@ -34,11 +41,7 @@ import { useTranslateRun, type TranslateRun } from './useTranslateRun'
 
 type Effort = PipelineConfig['engine']['effort']
 
-const EFFORTS: { value: Effort; label: string }[] = [
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-]
+const EFFORTS: Effort[] = ['low', 'medium', 'high']
 
 export function TranslatePage() {
   const { book, reload } = useBook()
@@ -48,19 +51,51 @@ export function TranslatePage() {
 
 function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Promise<ProjectOut | null> }) {
   const [inspector, setInspector] = useState(false)
+  const [glossaryOpen, setGlossaryOpen] = useState(false)
   const run = useTranslateRun(book, reload)
   const pipeline = usePipeline(book.slug)
+  const glossary = useGlossary(book.slug)
+  const tt = useT()
+  const t = tt.translate
+
+  /** After the analysis or a save in the Glossary and style sheet: the glossary, style notes and `analyzed_at`. */
+  const refresh = async () => {
+    const [config] = await Promise.all([api.pipeline(book.slug, { toast: false }).catch(() => null), glossary.reload(), reload()])
+    if (config) pipeline.setConfig(config)
+  }
+  const analysis = useAnalysis(book.slug, refresh)
+
+  // A run that starts with the analysis changes the glossary and the style notes too.
+  const analyzeStage = run.state.stages.analyze?.status
+  const latestRefresh = useRef(refresh)
+  useEffect(() => {
+    latestRefresh.current = refresh
+  })
+  useEffect(() => {
+    if (analyzeStage === 'completed') void latestRefresh.current()
+  }, [analyzeStage])
 
   return (
     <>
-      <Toolbar title="Translate" subtitle={book.title}>
+      <Toolbar title={t.title} subtitle={book.title}>
+        <Button variant="ghost" size="sm" onClick={() => setGlossaryOpen(true)}>
+          <Sparkles /> {tt.book.analysis.title}
+        </Button>
         <Button variant="ghost" size="sm" onClick={() => setInspector(true)}>
-          <SlidersHorizontal /> Book settings
+          <SlidersHorizontal /> {t.bookSettings}
         </Button>
       </Toolbar>
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[68rem] px-10 pt-8 pb-20">
           <Header book={book} run={run} pipeline={pipeline} reload={reload} />
+          <AnalysisCard
+            book={book}
+            entries={glossary.entries}
+            config={pipeline.config}
+            analysis={analysis}
+            jobRunning={run.busy}
+            onEdit={() => setGlossaryOpen(true)}
+          />
           <ProgressPanel book={book} run={run} />
           <div className="mt-10 grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
             <ChapterList book={book} running={run.state.running} />
@@ -76,12 +111,12 @@ function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Pro
         book={book}
         open={inspector}
         onOpenChange={setInspector}
-        jobRunning={run.busy}
         onSaved={(config) => {
           pipeline.setConfig(config)
           void reload()
         }}
       />
+      <GlossarySheet book={book} open={glossaryOpen} onOpenChange={setGlossaryOpen} analysis={analysis} jobRunning={run.busy} onSaved={() => void refresh()} />
     </>
   )
 }
@@ -97,6 +132,8 @@ function Header({
   pipeline: ReturnType<typeof usePipeline>
   reload: () => Promise<unknown>
 }) {
+  // Also re-renders the language names and the date in the current language.
+  const t = useT().translate
   const engines = useEngines((s) => s.engines)
   const config = pipeline.config
   const engineId = config?.engine.id ?? book.engine.id
@@ -113,14 +150,14 @@ function Header({
         <h2 className="font-book text-[2.1rem] leading-[1.1] tracking-[-0.015em] text-foreground/95">{book.title}</h2>
         {book.authors.length > 0 && <p className="mt-1.5 text-[1.02rem] text-muted-foreground">{book.authors.join(', ')}</p>}
         <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-[0.88rem]">
-          <Fact term="Languages">
+          <Fact term={t.facts.languages}>
             {langName(book.source_language)} → {langName(book.target_language)}
           </Fact>
-          <Fact term="Book">
+          <Fact term={t.facts.book}>
             {BOOK_FORMAT_LABEL[book.source_format]}
-            {book.chapters > 0 && `, ${book.chapters} ${book.chapters === 1 ? 'chapter' : 'chapters'}`}
+            {book.chapters > 0 && `, ${t.chapters(book.chapters)}`}
           </Fact>
-          <Fact term="Added">{formatDate(book.created_at)}</Fact>
+          <Fact term={t.facts.added}>{formatDate(book.created_at)}</Fact>
         </dl>
         <div className="mt-auto flex flex-wrap items-center gap-2 pt-5">
           <EngineModelSelect
@@ -132,7 +169,7 @@ function Header({
               if (!stored) return
               await reload()
               const name = engines.find((e) => e.id === id)?.display_name ?? id
-              toast(id === engineId ? `Using ${model} for this book` : `Using ${name} for this book`)
+              toast(getT().translate.usingForBook(id === engineId ? model : name))
             }}
           />
           <Tooltip>
@@ -140,19 +177,15 @@ function Header({
               <span>
                 <Segmented
                   size="md"
-                  aria-label="Effort"
+                  aria-label={t.effort}
                   value={config?.engine.effort ?? 'medium'}
                   disabled={!supportsEffort || locked}
                   onValueChange={(effort) => void pipeline.saveEngine({ effort })}
-                  items={EFFORTS}
+                  items={EFFORTS.map((value) => ({ value, label: t.efforts[value] }))}
                 />
               </span>
             </TooltipTrigger>
-            <TooltipContent>
-              {supportsEffort
-                ? 'How long the model thinks before translating. Higher is slower and more careful.'
-                : `${engine?.display_name ?? 'This engine'} has no effort setting.`}
-            </TooltipContent>
+            <TooltipContent>{supportsEffort ? t.effortHint : t.noEffort(engine?.display_name ?? t.thisEngine)}</TooltipContent>
           </Tooltip>
           <Controls run={run} pct={pct} />
         </div>
@@ -162,6 +195,7 @@ function Header({
 }
 
 function Controls({ run, pct }: { run: TranslateRun; pct: number }) {
+  const t = useT().translate
   const status = run.job?.status ?? null
   const { controls, pending } = run
   const active = status === 'running' || status === 'paused'
@@ -172,23 +206,23 @@ function Controls({ run, pct }: { run: TranslateRun; pct: number }) {
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="ghost" disabled={!controls.cancel} onClick={run.cancel}>
-              {spin('cancel') ?? <Square className="size-3.5" />} Stop
+              {spin('cancel') ?? <Square className="size-3.5" />} {t.stop}
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Stop the translation. Finished paragraphs are kept.</TooltipContent>
+          <TooltipContent>{t.stopHint}</TooltipContent>
         </Tooltip>
       )}
       {status === 'running' ? (
         <Button variant="secondary" className="min-w-28" disabled={!controls.pause} onClick={run.pause}>
-          {spin('pause') ?? <Pause />} Pause
+          {spin('pause') ?? <Pause />} {t.pause}
         </Button>
       ) : status === 'paused' ? (
         <Button className="min-w-28" disabled={!controls.resume} onClick={run.resume}>
-          {spin('resume') ?? <Play />} Resume
+          {spin('resume') ?? <Play />} {t.resume}
         </Button>
       ) : run.remaining > 0 || run.overall.total === 0 ? (
         <Button className="min-w-36" disabled={!controls.start} onClick={() => void run.start()}>
-          {spin('start') ?? <Play />} {pct > 0 ? 'Continue translation' : 'Start translation'}
+          {spin('start') ?? <Play />} {pct > 0 ? t.continueTranslation : t.startTranslation}
         </Button>
       ) : null}
     </div>
@@ -205,6 +239,8 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
 }
 
 function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
+  // Also re-renders the status line, the time left and the cost in the current language.
+  const t = useT().translate
   const now = useNow(1000)
   const override = useServer((s) => s.health?.engine_override ?? null)
   const engines = useEngines((s) => s.engines)
@@ -224,7 +260,7 @@ function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
   }, [])
 
   return (
-    <section className="mt-10" aria-label="Progress">
+    <section className="mt-10" aria-label={t.progress}>
       <AnimatePresence initial={false}>
         {phase === 'rate_limited' && (
           <RateLimitNotice
@@ -244,25 +280,27 @@ function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
           <AuthNotice
             key="auth"
             message={state.pause?.message ?? null}
-            hint={state.pause?.hint ?? engine?.setup_hint ?? 'Sign in to the engine, then resume.'}
+            hint={state.pause?.hint ?? engine?.setup_hint ?? t.signInThenResume}
             onResume={run.resume}
             onSettings={() => useUi.getState().openSettings('engines', book.engine.id)}
             busy={run.pending !== null}
           />
         )}
         {phase === 'paused' && (
-          <Notice key="paused" tone="info" label="Paused">
-            <p>Paused. Nothing is sent to the engine until you resume, and settings you change now apply when you resume.</p>
+          <Notice key="paused" tone="info" label={t.paused}>
+            <p>{t.pausedBody}</p>
           </Notice>
         )}
         {phase === 'job_failed' && (
-          <Notice key="failed-job" tone="danger" label="Run failed" title="The run stopped because of an error">
-            <p className="text-[0.88rem] text-muted-foreground">{run.job?.reason ?? 'Unknown error.'} Continue to pick up where it stopped.</p>
+          <Notice key="failed-job" tone="danger" label={t.runFailed} title={t.runStoppedByError}>
+            <p className="text-[0.88rem] text-muted-foreground">
+              {run.job?.reason ?? t.unknownError} {t.pickUp}
+            </p>
           </Notice>
         )}
         {phase === 'interrupted' && (
-          <Notice key="interrupted" tone="info" label="Interrupted">
-            <p>The last run was interrupted when the server stopped. Continue to pick up where it stopped.</p>
+          <Notice key="interrupted" tone="info" label={t.interrupted}>
+            <p>{t.interruptedBody}</p>
           </Notice>
         )}
         {!running && !paused && phase !== 'starting' && book.progress.failed > 0 && (
@@ -273,7 +311,7 @@ function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
 
       <div className="flex items-end justify-between gap-6">
         <div className="flex items-baseline gap-5">
-          <span className="sr-only">{percentText(overall)} translated</span>
+          <span className="sr-only">{t.percentTranslated(percentText(overall))}</span>
           <AnimatedNumber
             value={pct}
             format={(n) => `${n >= 100 ? 100 : Math.floor(n)}%`}
@@ -284,44 +322,39 @@ function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
               {phaseText(phase, book, overall.failed)}
             </p>
             <p className="text-[0.88rem] text-muted-foreground" data-testid="run-count">
-              {formatNumber(overall.done)} of {formatNumber(overall.total)} paragraphs
+              {t.paragraphCount(formatNumber(overall.done), formatNumber(overall.total))}
             </p>
           </div>
         </div>
         {(running || paused) && (
           <div className="pb-1 text-right" data-testid="time-left">
-            <p className="text-[0.95rem] text-foreground/85">{paused ? 'Paused' : formatRemaining(eta.remainingMs)}</p>
+            <p className="text-[0.95rem] text-foreground/85">{paused ? t.paused : formatRemaining(eta.remainingMs)}</p>
             <p className="text-[0.88rem] text-muted-foreground">
-              {paused
-                ? 'Time left is measured again when it resumes'
-                : eta.remainingMs !== null
-                  ? `Done around ${formatClock(now + eta.remainingMs)}`
-                  : 'Measuring the speed over the first chunks'}
+              {paused ? t.timeLeftOnResume : eta.remainingMs !== null ? t.doneAround(formatClock(now + eta.remainingMs)) : t.measuring}
             </p>
           </div>
         )}
       </div>
 
-      <div role="progressbar" aria-label="Book translated" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)} className="mt-5">
+      <div role="progressbar" aria-label={t.bookTranslated} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)} className="mt-5">
         <Bar value={pct} active={running} className="h-1.5" />
       </div>
 
       <dl className="mt-5 grid grid-cols-2 gap-4 text-[0.85rem] md:grid-cols-4">
-        <Stat term="Speed">{running && run.paragraphsPerMinute !== null ? `${formatNumber(run.paragraphsPerMinute)} paragraphs a minute` : '—'}</Stat>
-        <Stat term="Sent">
-          <AnimatedNumber value={usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens} format={(n) => formatCompact(Math.round(n))} /> tokens
+        <Stat term={t.stats.speed}>{running && run.paragraphsPerMinute !== null ? t.perMinute(formatNumber(run.paragraphsPerMinute)) : '—'}</Stat>
+        <Stat term={t.stats.sent}>
+          <AnimatedNumber value={usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens} format={(n) => formatCompact(Math.round(n))} />{' '}
+          {t.tokens}
         </Stat>
-        <Stat term="Received">
-          <AnimatedNumber value={usage.output_tokens} format={(n) => formatCompact(Math.round(n))} /> tokens
+        <Stat term={t.stats.received}>
+          <AnimatedNumber value={usage.output_tokens} format={(n) => formatCompact(Math.round(n))} /> {t.tokens}
         </Stat>
-        <Stat term="Cost">{costText(usage, engine)}</Stat>
+        <Stat term={t.stats.cost}>{costText(usage, engine)}</Stat>
       </dl>
 
       {(override || reconnecting) && (
         <p className="mt-4 text-[0.82rem] text-muted-foreground" role="status">
-          {reconnecting
-            ? 'Reconnecting to the live updates…'
-            : 'Demo mode: this server runs every job on the fake engine, which marks the text with the target language.'}
+          {reconnecting ? t.reconnecting : t.demoMode}
         </p>
       )}
     </section>

@@ -12,6 +12,7 @@
  */
 import createClient from 'openapi-fetch'
 import { toast } from 'sonner'
+import { getT } from '@/i18n'
 import type { paths } from './schema'
 import type {
   BookMetadataIn,
@@ -47,7 +48,13 @@ export class ApiError extends Error {
   }
 }
 
+/** The message of a network failure, in English (see {@link networkErrorMessage} for the current language). */
 export const NETWORK_ERROR_MESSAGE = 'Cannot reach the local server. Check that `obt serve` is still running.'
+
+/** The message of a network failure in the current language. */
+export function networkErrorMessage(): string {
+  return getT().lib.network
+}
 
 function isErrorInfo(value: unknown): value is ErrorInfo {
   if (typeof value !== 'object' || value === null) return false
@@ -61,12 +68,12 @@ export function toApiError(status: number, body: unknown): ApiError {
   if (isErrorInfo(info)) return new ApiError(status, info)
   return new ApiError(status, {
     code: `http_${status}`,
-    message: `The server answered with an unexpected error (HTTP ${status}).`,
+    message: getT().lib.httpError(status),
   })
 }
 
 export function networkError(): ApiError {
-  return new ApiError(0, { code: 'network_error', message: NETWORK_ERROR_MESSAGE })
+  return new ApiError(0, { code: 'network_error', message: networkErrorMessage() })
 }
 
 export interface CallOptions {

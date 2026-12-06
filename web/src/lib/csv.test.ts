@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { useLocale } from '@/i18n'
 import type { GlossaryEntry } from '@/lib/api/types'
 import { CsvError, csvToGlossary, glossaryToCsv, parseCsv } from './csv'
 
@@ -41,5 +42,16 @@ describe('glossary CSV', () => {
       ['a', 'b'],
       ['c', 'd'],
     ])
+  })
+})
+
+describe('CSV errors in other languages', () => {
+  afterEach(() => useLocale.setState({ locale: 'en' }))
+
+  it('name the row in Portuguese and Spanish', () => {
+    useLocale.setState({ locale: 'pt' })
+    expect(() => csvToGlossary('a,b,c,d')).toThrow('Linha 1: são permitidas no máximo 3 colunas.')
+    useLocale.setState({ locale: 'es' })
+    expect(() => parseCsv('"open')).toThrow('El archivo termina dentro de una celda entre comillas.')
   })
 })

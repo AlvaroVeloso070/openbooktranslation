@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SettingsOut } from '@/features/settings/settingsApi'
+import { useLocale } from '@/i18n'
 import { jsonResponse, job, summary } from '@/lib/testing/fixtures'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { settingsOut, settingsRoutes } from '@/lib/testing/settings'
@@ -219,5 +220,31 @@ describe('After an update', () => {
     renderApp('/')
     expect(await screen.findByText('OpenBookTranslation 1.5.0 is available')).toBeInTheDocument()
     expect(localStorage.getItem(AVAILABLE_KEY)).toBe('1.5.0')
+  })
+})
+
+describe('In Spanish', () => {
+  it('asks before quitting, quits and says so', async () => {
+    setup()
+    useLocale.setState({ locale: 'es' })
+    const { user } = renderApp('/')
+    await screen.findByRole('navigation', { name: 'Principal' })
+    act(() => useUi.getState().set({ quitConfirmOpen: true }))
+    const confirm = await screen.findByRole('dialog', { name: '¿Salir mientras se traduce un libro?' })
+    expect(within(confirm).getByRole('button', { name: 'Cancelar' })).toBeInTheDocument()
+    await user.click(within(confirm).getByRole('button', { name: 'Salir' }))
+    expect(await screen.findByRole('heading', { name: 'OpenBookTranslation se ha detenido' })).toBeInTheDocument()
+  })
+
+  it('says how an update went', async () => {
+    setup({ after_update: { ok: false, old_version: '1.3.0', new_version: null, error: null, at: '2026-12-05T11:00:00Z' } })
+    useLocale.setState({ locale: 'es' })
+    renderApp('/')
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'La actualización no funcionó',
+        expect.objectContaining({ description: expect.stringMatching(/^Error desconocido\. Sigues en la versión 1\.4\.0;/) }),
+      ),
+    )
   })
 })

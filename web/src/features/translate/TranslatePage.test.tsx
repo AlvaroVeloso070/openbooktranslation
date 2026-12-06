@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useLocale } from '@/i18n'
 import type { EngineOut, JobEvent, JobOut, ProjectOut } from '@/lib/api/types'
 import { AUTO_RESUME_KEY } from '@/lib/run'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
@@ -360,6 +361,39 @@ describe('Translate screen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue translation' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Another process is using this book.', undefined))
     expect(screen.getByRole('button', { name: 'Continue translation' })).toBeEnabled()
+  })
+})
+
+describe('Translate screen in other languages', () => {
+  it('follows a change of language while open', async () => {
+    api({}, project())
+    await open()
+    expect(screen.getByRole('button', { name: 'Continue translation' })).toBeInTheDocument()
+
+    act(() => useLocale.setState({ locale: 'pt' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Traduzir' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Continuar tradução' })).toBeInTheDocument()
+    expect(screen.getByTestId('run-count')).toHaveTextContent('4 de 10 parágrafos')
+    expect(screen.getByTestId('run-status')).toHaveTextContent('Parada')
+    expect(screen.getByRole('progressbar', { name: 'Livro traduzido' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Capítulos' })).toBeInTheDocument()
+  })
+
+  it('writes the run, the activity and the banners in Spanish', async () => {
+    useLocale.setState({ locale: 'es' })
+    api()
+    await open()
+    snapshot(job())
+    expect(screen.getByRole('button', { name: /Pausar/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Medio' })).toBeInTheDocument()
+    emit(event('chunk.completed', { block_ids: ['0001-00001', '0001-00002'], tokens: 40, usage: null, model: 'm' }))
+    expect(within(screen.getByRole('region', { name: 'Progreso' })).getByText('Velocidad')).toBeInTheDocument()
+    const feed = screen.getByRole('list', { name: 'Actividad' })
+    expect(within(feed).getByText('Two: 2 párrafos')).toBeInTheDocument()
+
+    emit(event('job.paused', { reason: 'user' }))
+    expect(await screen.findByRole('region', { name: 'En pausa' })).toHaveTextContent(/No se envía nada al motor/)
+    expect(within(feed).getByText('En pausa')).toBeInTheDocument()
   })
 })
 

@@ -21,6 +21,9 @@ DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
 MAX_NOTE_CHARS = 2000
 """Longest reviewer note sent with a block (E12)."""
 
+MAX_FEEDBACK_CHARS = 2000
+"""Longest retry feedback sent with a request (the rejection details of the previous answer)."""
+
 
 class BlockIn(BaseModel):
     """One block to translate: its stable id and its text (with placeholders)."""
@@ -46,6 +49,9 @@ class TranslationRequest(BaseModel):
     blocks: list[BlockIn] = Field(min_length=1)
     model: str
     effort: Effort | None = None
+    feedback: str | None = Field(default=None, max_length=MAX_FEEDBACK_CHARS)
+    """Why the previous answer for these blocks was rejected (a retry after invalid output);
+    rendered after the blocks so the model can fix it."""
 
     @model_validator(mode="after")
     def _unique_ids(self) -> TranslationRequest:
@@ -162,7 +168,7 @@ OUTPUT_INSTRUCTIONS = (
 def render_user_message(req: TranslationRequest) -> str:
     """Render the user turn for a translate call: fixed instructions + the chunk as JSON,
     then the reviewer's note of a block, if any (after the glossary, in the system prompt,
-    and the context, in the JSON).
+    and the context, in the JSON), then the retry feedback, if any.
 
     The prompt templates proper (system prompt, style, glossary) are rendered by the pipeline
     (E04) into ``req.system``; this only fixes the input/output contract.
@@ -181,6 +187,12 @@ def render_user_message(req: TranslationRequest) -> str:
                 " translation; apply it to that block only, and keep to the reply format"
                 f" above):\n{block.note.strip()}"
             )
+    if req.feedback and req.feedback.strip():
+        message += (
+            f"\n\nYour previous answer was rejected: {req.feedback.strip()}\nAnswer again in"
+            " the same format, keeping every placeholder of each block exactly once and never"
+            " adding placeholders that its text does not have."
+        )
     return message
 
 

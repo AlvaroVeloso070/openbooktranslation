@@ -13,6 +13,7 @@
  *   `pending` set until the stream reports the outcome (`job.paused`, `job.cancelled`, ...), so a
  *   screen keeps its buttons disabled until then.
  */
+import { getT } from '@/i18n'
 import { eventsUrl } from '@/lib/api/client'
 import type { EventType, JobEvent, JobOut, JobProgressCounts, JobSnapshot, JobStatus } from '@/lib/api/types'
 
@@ -277,7 +278,7 @@ export class JobStream {
           ...this.#state.failedChunks,
           {
             blockIds: Array.isArray(data.block_ids) ? (data.block_ids as string[]) : [],
-            error: str(data.error) ?? 'The engine could not translate this chunk.',
+            error: str(data.error) ?? getT().lib.chunkFailed,
             kind: str(data.kind) ?? 'EngineError',
           },
         ]

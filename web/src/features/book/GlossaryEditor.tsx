@@ -2,20 +2,20 @@
  * The glossary table: add, remove and edit terms inline; import and export CSV
  * (`term,translation,note`, see lib/csv.ts). Imported terms replace existing ones with the same
  * term (case-insensitive). Entries the analysis proposed are marked, so they are easy to review.
+ * With `filterable`, a filter shows only the rows whose term, translation or note contain the
+ * text (rows with an error always show); the rows keep their numbers.
  */
-import { Download, Plus, Sparkles, Upload, X } from 'lucide-react'
-import { useRef } from 'react'
+import { Download, Plus, Search, Sparkles, Upload, X } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { getT, useT } from '@/i18n'
 import { CsvError, csvToGlossary, glossaryToCsv } from '@/lib/csv'
 import { cn } from '@/lib/utils'
 import { cellId, mergeImported, newRow, type GlossaryRow } from './glossaryRows'
 
-const COLUMNS = [
-  { id: 'term', label: 'Term' },
-  { id: 'translation', label: 'Translation' },
-  { id: 'note', label: 'Note' },
-] as const
+/** The columns (labels: `t.book.glossary.columns`). */
+const COLUMNS = [{ id: 'term' }, { id: 'translation' }, { id: 'note' }] as const
 
 interface Props {
   rows: GlossaryRow[]
@@ -24,16 +24,28 @@ interface Props {
   errors?: Record<string, string>
   filename: string
   disabled?: boolean
+  /** Show a filter over the rows. */
+  filterable?: boolean
 }
 
-export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled }: Props) {
+export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled, filterable }: Props) {
+  const t = useT().book.glossary
   const fileInput = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const [query, setQuery] = useState('')
+  const needle = filterable ? query.trim().toLocaleLowerCase() : ''
+
+  const hasError = (index: number) => COLUMNS.some((c) => errors[`glossary.${index}.${c.id}`])
+  const shown = (row: GlossaryRow, index: number) =>
+    !needle || hasError(index) || COLUMNS.some((c) => (row.entry[c.id] ?? '').toLocaleLowerCase().includes(needle))
+  const visible = rows.filter(shown).length
 
   const update = (index: number, column: (typeof COLUMNS)[number]['id'], value: string) =>
     onChange(rows.map((r, i) => (i === index ? { ...r, entry: { ...r.entry, [column]: value } } : r)))
 
   const add = () => {
+    // A new (empty) term must be visible.
+    setQuery('')
     onChange([...rows, newRow({ term: '', translation: '', note: '', kind: null, source: 'user' })])
     // Focus the new term once it is rendered.
     requestAnimationFrame(() => list.current?.querySelector<HTMLInputElement>(`#${cellId(rows.length, 'term')}`)?.focus())
@@ -44,11 +56,10 @@ export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled
       const imported = csvToGlossary(await file.text())
       const merged = mergeImported(rows, imported)
       onChange(merged.rows)
-      toast(`Imported ${imported.length} ${imported.length === 1 ? 'term' : 'terms'}`, {
-        description: `${merged.added} new, ${merged.replaced} replaced. Save to keep them.`,
-      })
+      const g = getT().book.glossary
+      toast(g.imported(imported.length), { description: g.importedText(merged.added, merged.replaced) })
     } catch (error) {
-      toast.error(`Could not import “${file.name}”`, { description: error instanceof CsvError ? error.message : String(error) })
+      toast.error(getT().book.glossary.importFailed(file.name), { description: error instanceof CsvError ? error.message : String(error) })
     }
   }
 
@@ -66,13 +77,13 @@ export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1">
         <Button variant="outline" size="xs" onClick={add} disabled={disabled}>
-          <Plus /> Add term
+          <Plus /> {t.addTerm}
         </Button>
         <Button variant="ghost" size="xs" onClick={() => fileInput.current?.click()} disabled={disabled}>
-          <Upload /> Import CSV
+          <Upload /> {t.importCsv}
         </Button>
         <Button variant="ghost" size="xs" onClick={exportCsv} disabled={rows.length === 0}>
-          <Download /> Export CSV
+          <Download /> {t.exportCsv}
         </Button>
         <input
           ref={fileInput}
@@ -80,30 +91,44 @@ export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled
           accept=".csv,text/csv"
           className="sr-only"
           tabIndex={-1}
-          aria-label="Glossary CSV file"
+          aria-label={t.csvFile}
           onChange={(e) => {
             const file = e.target.files?.[0]
             if (file) void importFile(file).finally(() => (e.target.value = ''))
           }}
         />
+        {filterable && rows.length > 0 && (
+          <label className="relative ml-auto flex items-center">
+            <Search className="pointer-events-none absolute left-2 size-3.5 text-faint" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t.filter}
+              aria-label={t.filter}
+              className="h-6 w-44 rounded-md bg-foreground/[0.05] pl-7 pr-2 text-[0.82rem] outline-none placeholder:text-faint focus:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </label>
+        )}
       </div>
       {rows.length === 0 ? (
-        <p className="text-[0.82rem] leading-relaxed text-muted-foreground">
-          No terms yet. Add names and recurring terms so they are translated the same way every time. The analysis fills this in too.
-        </p>
+        <p className="text-[0.82rem] leading-relaxed text-muted-foreground">{t.empty}</p>
+      ) : visible === 0 ? (
+        <p className="text-[0.82rem] leading-relaxed text-muted-foreground">{t.noMatch(query.trim())}</p>
       ) : (
-        <div ref={list} role="table" aria-label="Glossary" className="divide-y divide-border rounded-lg border border-border">
+        <div ref={list} role="table" aria-label={t.table} className="divide-y divide-border rounded-lg border border-border">
           <div role="row" className="grid grid-cols-[1fr_1fr_0.8fr_1.75rem] text-[0.75rem] text-faint">
             {COLUMNS.map((c) => (
               <span key={c.id} role="columnheader" className="px-2.5 py-1">
-                {c.label}
+                {t.columns[c.id]}
               </span>
             ))}
             <span role="columnheader" className="sr-only">
-              Actions
+              {t.actions}
             </span>
           </div>
           {rows.map((row, index) => {
+            if (!shown(row, index)) return null
             const fromAnalysis = row.entry.source === 'analyze'
             const rowErrors = COLUMNS.flatMap((c) => {
               const message = errors[`glossary.${index}.${c.id}`]
@@ -118,7 +143,7 @@ export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled
                       <span key={c.id} role="cell" className={cn('min-w-0', ci > 0 && 'border-l border-border')}>
                         <input
                           id={cellId(index, c.id)}
-                          aria-label={`${c.label} ${index + 1}`}
+                          aria-label={`${t.columns[c.id]} ${index + 1}`}
                           value={row.entry[c.id] ?? ''}
                           disabled={disabled}
                           aria-invalid={error ? true : undefined}
@@ -135,7 +160,7 @@ export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled
                   <span role="cell" className="grid place-items-center">
                     <button
                       type="button"
-                      aria-label={`Remove term ${index + 1}`}
+                      aria-label={t.removeTerm(index + 1)}
                       disabled={disabled}
                       onClick={() => onChange(rows.filter((_, i) => i !== index))}
                       className="grid size-6 place-items-center rounded text-faint opacity-0 transition-opacity group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -146,7 +171,8 @@ export function GlossaryEditor({ rows, onChange, errors = {}, filename, disabled
                 </div>
                 {fromAnalysis && (
                   <p className="flex items-center gap-1 px-2.5 pb-1 text-[0.72rem] text-primary">
-                    <Sparkles className="size-3" /> From the analysis{row.entry.kind ? ` · ${row.entry.kind}` : ''}
+                    <Sparkles className="size-3" /> {t.fromAnalysis}
+                    {row.entry.kind ? ` · ${row.entry.kind}` : ''}
                   </p>
                 )}
                 {rowErrors.map((e) => (

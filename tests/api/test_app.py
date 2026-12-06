@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from openbooktranslation import __version__
+from openbooktranslation.engines import ollama
 from openbooktranslation.engines.base import EngineHealth, HealthStatus
 from openbooktranslation.engines.fake import FakeEngine
 from openbooktranslation.engines.registry import EngineInfo, EngineRegistry, get_engine_info
@@ -110,6 +111,27 @@ async def test_the_lifespan_shuts_the_job_manager_down(settings: Settings) -> No
     async with app.router.lifespan_context(app):
         assert calls == []
     assert calls == ["shutdown"]
+
+
+async def test_the_lifespan_unloads_the_ollama_models_after_the_jobs_stop(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = JobManager()
+    calls: list[str] = []
+
+    async def shutdown() -> None:
+        calls.append("jobs stopped")
+
+    async def release() -> None:
+        calls.append("ollama models unloaded")
+
+    manager.shutdown = shutdown  # type: ignore[method-assign]
+    monkeypatch.setattr(ollama, "release_loaded_models", release)
+    app = create_app(settings, job_manager=manager, options=ServerOptions(static_dir=None))
+
+    async with app.router.lifespan_context(app):
+        assert calls == []
+    assert calls == ["jobs stopped", "ollama models unloaded"]
 
 
 def test_an_invalid_engine_override_is_refused(settings: Settings) -> None:

@@ -1,7 +1,9 @@
 /**
  * The Translate screen's activity feed: one line per job event worth showing (chunks done or
- * failed, pauses, stages, the end of the run), newest first.
+ * failed, pauses, stages, the end of the run), newest first. An item keeps what happened; its
+ * text is written when it is shown ({@link describeActivity}), in the current language.
  */
+import { getT } from '@/i18n'
 import type { JobEvent, JobOut } from '@/lib/api/types'
 import { blockDocument } from '@/lib/format'
 import { stageText } from '@/lib/quality'
@@ -20,9 +22,16 @@ export interface ActivityItem {
   blocks?: number
   /** Why a chunk or the job failed. */
   error?: string
-  /** The line for a quality stage. */
-  text?: string
+  /** A quality stage (analysis, checks) or the title stage. */
+  stage?: StageEvent
   tone?: Tone
+}
+
+/** A stage event, kept to describe it later. */
+export interface StageEvent {
+  name: 'analyze' | 'review' | 'metadata'
+  status: 'running' | 'completed' | 'failed'
+  data: Record<string, unknown>
 }
 
 export type Tone = 'warn' | 'ok' | 'muted'
@@ -48,7 +57,7 @@ export function activityFromEvent(event: JobEvent): Omit<ActivityItem, 'id'> | n
       if (blockIds.length === 0) return null
       const doc = blockDocument(blockIds[0])
       if (event.type === 'chunk.completed') return { at, kind: 'chunk', doc, blocks: blockIds.length }
-      return { at, kind: 'failed', doc, blocks: blockIds.length, error: str(data.error) ?? 'The engine could not translate it.' }
+      return { at, kind: 'failed', doc, blocks: blockIds.length, error: str(data.error) ?? undefined }
     }
     case 'job.paused': {
       const reason = str(data.reason)
@@ -64,11 +73,12 @@ export function activityFromEvent(event: JobEvent): Omit<ActivityItem, 'id'> | n
     case 'stage.started':
     case 'stage.completed':
     case 'stage.failed': {
-      const stage = str(data.stage)
-      if (stage === 'metadata') return metadataActivity(event.type, data, at)
-      if (stage !== 'analyze' && stage !== 'review') return null
+      const name = str(data.stage)
+      if (name !== 'analyze' && name !== 'review' && name !== 'metadata') return null
       const status = event.type === 'stage.started' ? 'running' : event.type === 'stage.completed' ? 'completed' : 'failed'
-      return { at, kind: 'stage', text: stageText(stage, status, data), tone: status === 'failed' ? 'warn' : 'muted' }
+      // The title stage's `saved: false`: the engine suggested nothing (or a title was stored meanwhile).
+      if (name === 'metadata' && status === 'completed' && !(data.saved === true && str(data.title))) return null
+      return { at, kind: 'stage', stage: { name, status, data }, tone: status === 'failed' ? 'warn' : 'muted' }
     }
     default:
       return null
@@ -79,15 +89,18 @@ export function activityFromEvent(event: JobEvent): Omit<ActivityItem, 'id'> | n
  * The line for the title stage (E16): a job asks the engine for the book's title and authors in
  * the target language before translating, when none are stored. A failure never stops the job.
  */
-function metadataActivity(type: JobEvent['type'], data: Record<string, unknown>, at: number): Omit<ActivityItem, 'id'> | null {
-  if (type === 'stage.started') return { at, kind: 'stage', text: 'Translating the title…', tone: 'muted' }
-  if (type === 'stage.failed') {
+function metadataText({ status, data }: StageEvent): string {
+  const t = getT().translate.feed
+  if (status === 'running') return t.titleRunning
+  if (status === 'failed') {
     const error = str(data.error)
-    return { at, kind: 'stage', text: error ? `Could not translate the title: ${error}` : 'Could not translate the title.', tone: 'warn' }
+    return error ? t.titleFailedWith(error) : t.titleFailed
   }
-  // `saved: false`: the engine suggested nothing (or a title was stored meanwhile).
-  const title = str(data.title)
-  return data.saved === true && title ? { at, kind: 'stage', text: `Title translated: “${title}”`, tone: 'muted' } : null
+  return t.titleTranslated(str(data.title) ?? '')
+}
+
+function stageLine(stage: StageEvent): string {
+  return stage.name === 'metadata' ? metadataText(stage) : stageText(stage.name, stage.status, stage.data)
 }
 
 /**
@@ -113,34 +126,34 @@ export function pushActivity(feed: readonly ActivityItem[], item: ActivityItem):
   return [item, ...feed].slice(0, FEED_LIMIT)
 }
 
-const paragraphs = (n: number) => `${n} ${n === 1 ? 'paragraph' : 'paragraphs'}`
 const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
 
-/** The text and tone of a feed line. `chapter` names a document by its index. */
+/** The text (in the current language) and tone of a feed line. `chapter` names a document by its index. */
 export function describeActivity(item: ActivityItem, chapter: (idx: number) => string): { text: string; tone?: Tone } {
+  const t = getT().translate
   const where = item.doc !== undefined ? `${chapter(item.doc)}: ` : ''
   switch (item.kind) {
     case 'chunk':
-      return { text: `${where}${paragraphs(item.blocks ?? 0)}` }
+      return { text: `${where}${t.feed.chunk(item.blocks ?? 0)}` }
     case 'failed':
-      return { text: `${where}${paragraphs(item.blocks ?? 0)} failed. ${sentence(item.error ?? '')}`, tone: 'warn' }
+      return { text: `${where}${t.feed.chunkFailed(item.blocks ?? 0)} ${sentence(item.error ?? t.feed.engineCouldNotTranslate)}`, tone: 'warn' }
     case 'started':
-      return { text: 'Translation started', tone: 'muted' }
+      return { text: t.feed.started, tone: 'muted' }
     case 'paused':
-      return { text: 'Paused', tone: 'muted' }
+      return { text: t.feed.paused, tone: 'muted' }
     case 'rate_limited':
-      return { text: 'Rate limit reached, waiting', tone: 'warn' }
+      return { text: t.feed.rateLimited, tone: 'warn' }
     case 'auth_required':
-      return { text: 'The engine needs you to sign in', tone: 'warn' }
+      return { text: t.feed.authRequired, tone: 'warn' }
     case 'resumed':
-      return { text: 'Resumed', tone: 'muted' }
+      return { text: t.feed.resumed, tone: 'muted' }
     case 'completed':
-      return { text: 'Translation finished', tone: 'ok' }
+      return { text: t.feed.completed, tone: 'ok' }
     case 'cancelled':
-      return { text: 'Stopped. Finished paragraphs are kept.', tone: 'muted' }
+      return { text: t.feed.cancelled, tone: 'muted' }
     case 'job_failed':
-      return { text: item.error ? `The run stopped: ${item.error}` : 'The run stopped because of an error', tone: 'warn' }
+      return { text: item.error ? t.feed.jobFailedWith(item.error) : t.runStoppedByError, tone: 'warn' }
     case 'stage':
-      return { text: item.text ?? '', tone: item.tone }
+      return { text: item.stage ? stageLine(item.stage) : '', tone: item.tone }
   }
 }

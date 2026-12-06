@@ -6,6 +6,7 @@
  */
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEvent, type Ref } from 'react'
 import { toast } from 'sonner'
+import { getT } from '@/i18n'
 import type { InlineSpan } from '@/lib/api/types'
 import { CHIP_MIME, deleteAdjacentChip, insertText, isChip, moveChip, rangeAtPoint, rangeText, readText, render } from '@/lib/chipEditor'
 import { cn } from '@/lib/utils'
@@ -195,7 +196,7 @@ export function ChipEditor({ value, spans, label, describedBy, invalid, onChange
         const target = rangeAtPoint(el.current!.ownerDocument, event.clientX, event.clientY)
         if (!target) return
         const result = moveChip(el.current!, chip, target)
-        if (result === 'rejected') toast.error('That move would make two formatting spans overlap, so it was undone.')
+        if (result === 'rejected') toast.error(getT().review.overlap)
         else if (result === 'moved') changed()
       }}
       onDragEnd={() => {

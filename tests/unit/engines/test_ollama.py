@@ -3,7 +3,9 @@ transport (no socket is opened)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 
 import httpx2
 import pytest
@@ -26,13 +28,22 @@ from openbooktranslation.engines.errors import (
 )
 from openbooktranslation.engines.ollama import (
     AUTH_HINT,
+    CONTEXT_HINT,
     DEFAULT_NUM_CTX,
+    DEFAULT_TEMPERATURE,
     INSTALL_HINT,
     MODEL_HINT,
     OllamaEngine,
     ollama_base_url,
+    release_loaded_models,
 )
-from tests.helpers.ollama_mock import OllamaMock, chat_response, tags_response
+from tests.helpers.ollama_mock import (
+    OllamaMock,
+    chat_response,
+    show_response,
+    tags_response,
+    unload_response,
+)
 
 NOW = 1_800_000_000.0
 REQUEST = TranslationRequest(
@@ -101,18 +112,18 @@ async def test_translate_sends_a_structured_chat_request() -> None:
     assert body["model"] == "gemma3"  # the Claude model id was replaced by the default
     assert body["stream"] is False
     assert body["format"] == TRANSLATION_OUTPUT_SCHEMA
-    assert body["options"] == {"num_ctx": DEFAULT_NUM_CTX}
+    assert body["options"] == {"num_ctx": DEFAULT_NUM_CTX, "temperature": DEFAULT_TEMPERATURE}
     system, user = body["messages"]
     assert system == {"role": "system", "content": REQUEST.system}
     assert user["role"] == "user"
     assert '"id": "b1"' in user["content"]
 
 
-async def test_explicit_model_and_no_num_ctx() -> None:
+async def test_explicit_model_and_no_options() -> None:
     mock = OllamaMock(chat=chat_response(GOOD, model="qwen3:8b"))
     request = REQUEST.model_copy(update={"model": "qwen3:8b"})
 
-    result = await engine_for(mock, num_ctx=None).translate(request)
+    result = await engine_for(mock, num_ctx=None, temperature=None).translate(request)
 
     body = mock.bodies()[0]
     assert body["model"] == "qwen3:8b"
@@ -184,6 +195,126 @@ async def test_complete_json_uses_the_schema_as_format() -> None:
     body = mock.bodies()[0]
     assert body["format"] == Answer.model_json_schema()
     assert body["model"] == "llama3.3"
+
+
+# ---------------------------------------------------------------- context window
+
+
+class Terms(BaseModel):
+    terms: list[str]
+
+
+TERMS = chat_response('{"terms": []}')
+BIG_USER = "x" * 100_000
+"""~25 000 estimated tokens, times 1.25, + 8192 for the answer = 39 444 needed → 40 960."""
+
+
+def paths(mock: OllamaMock) -> list[str]:
+    return [request.url.path for request in mock.requests]
+
+
+async def test_a_small_request_keeps_the_default_window_without_asking_the_model() -> None:
+    mock = OllamaMock(chat=TERMS, show=show_response(131072))
+
+    await engine_for(mock).complete_json("S", "Terms?", Terms)
+
+    assert paths(mock) == ["/api/chat"]
+    assert mock.bodies()[0]["options"]["num_ctx"] == DEFAULT_NUM_CTX
+
+
+async def test_a_large_request_grows_the_window_in_steps() -> None:
+    mock = OllamaMock(chat=TERMS, show=show_response(131072))
+    engine = engine_for(mock)
+
+    await engine.complete_json("S", BIG_USER, Terms, model="gemma4:e4b")
+    await engine.complete_json("S", BIG_USER, Terms, model="gemma4:e4b")
+
+    # The model's context length is asked once.
+    assert paths(mock) == ["/api/show", "/api/chat", "/api/chat"]
+    show, first, second = mock.bodies()
+    assert show == {"model": "gemma4:e4b"}
+    assert first["options"]["num_ctx"] == second["options"]["num_ctx"] == 40960
+
+
+async def test_the_window_never_exceeds_the_model_context() -> None:
+    mock = OllamaMock(chat=TERMS, show=show_response(40000))
+
+    await engine_for(mock).complete_json("S", BIG_USER, Terms)
+
+    assert mock.bodies()[1]["options"]["num_ctx"] == 40000
+
+
+async def test_a_request_too_large_for_the_model_is_refused_before_sending() -> None:
+    mock = OllamaMock(chat=TERMS, show=show_response(32768))
+
+    with pytest.raises(EngineError) as info:
+        await engine_for(mock).complete_json("S", BIG_USER, Terms)
+
+    assert type(info.value) is EngineError
+    assert "needs about 39444 tokens" in info.value.message
+    assert "'gemma3' holds 32768" in info.value.message
+    assert CONTEXT_HINT in info.value.message
+    assert paths(mock) == ["/api/show"]
+
+
+@pytest.mark.parametrize(
+    "show",
+    [
+        None,  # 404
+        OllamaMock.refused,
+        httpx2.Response(200, content=b"not json"),
+        httpx2.Response(200, json=["a"]),
+        httpx2.Response(200, json={"model_info": {"gemma3.context_length": "big"}}),
+        httpx2.Response(200, json={"model_info": {"gemma3.context_length": 0}}),
+        httpx2.Response(200, json={"details": {}}),
+    ],
+)
+async def test_an_unknown_model_context_does_not_cap_the_window(show: object) -> None:
+    mock = OllamaMock(chat=TERMS, show=show)  # type: ignore[arg-type]
+
+    await engine_for(mock).complete_json("S", BIG_USER, Terms)
+
+    assert mock.bodies()[-1]["options"]["num_ctx"] == 40960
+
+
+async def test_a_large_chunk_leaves_room_for_its_translation() -> None:
+    text = "y" * 40_000  # ~10 000 tokens; the answer needs about as many again, twice
+    request = REQUEST.model_copy(update={"blocks": [BlockIn(id="b1", text=text)]})
+    mock = OllamaMock(
+        chat=chat_response(json.dumps({"translations": [{"id": "b1", "text": "z"}]})),
+        show=show_response(131072),
+    )
+
+    await engine_for(mock).translate(request)
+
+    num_ctx = mock.bodies()[-1]["options"]["num_ctx"]
+    # ≈ 12 600 for the prompt (times 1.25) + 21 024 for the answer → 5 steps of 8192.
+    assert num_ctx == 40960
+
+
+async def test_without_num_ctx_the_window_is_left_to_ollama() -> None:
+    mock = OllamaMock(chat=TERMS, show=show_response(8192))
+
+    await engine_for(mock, num_ctx=None).complete_json("S", BIG_USER, Terms)
+
+    assert paths(mock) == ["/api/chat"]
+    assert "num_ctx" not in mock.bodies()[0]["options"]
+
+
+async def test_ollama_context_errors_tell_what_to_change() -> None:
+    detail = (
+        "the prompt is longer than the context length currently available to the model; "
+        "shorten the prompt, adjust the context length in settings, or use a model with a "
+        "longer context length"
+    )
+    mock = OllamaMock(chat=httpx2.Response(400, json={"error": detail}))
+
+    with pytest.raises(EngineError) as info:
+        await engine_for(mock).translate(REQUEST)
+
+    assert type(info.value) is EngineError
+    assert info.value.message.startswith("Ollama error (400): the prompt is longer")
+    assert info.value.message.endswith(CONTEXT_HINT)
 
 
 # ---------------------------------------------------------------- errors
@@ -342,3 +473,100 @@ async def test_health_refused_by_a_proxy() -> None:
     health = await engine_for(OllamaMock(tags=httpx2.Response(403, text="forbidden"))).health()
     assert health.status is HealthStatus.AUTH_REQUIRED
     assert health.hint == AUTH_HINT
+
+
+# ---------------------------------------------------------------- unloading on quit
+
+
+def unload_bodies(mock: OllamaMock) -> list[dict[str, object]]:
+    return [
+        json.loads(request.content)
+        for request in mock.requests
+        if request.url.path == "/api/generate"
+    ]
+
+
+async def test_release_unloads_each_model_used_once() -> None:
+    mock = OllamaMock(chat=chat_response(GOOD), generate=unload_response())
+    engine = engine_for(mock)
+    await engine.translate(REQUEST)
+    await engine.translate(REQUEST)
+    await engine.translate(REQUEST.model_copy(update={"model": "qwen3:8b"}))
+
+    await release_loaded_models()
+
+    bodies = sorted(unload_bodies(mock), key=str)
+    assert bodies == [
+        {"model": "gemma3", "keep_alive": 0},
+        {"model": "qwen3:8b", "keep_alive": 0},
+    ]
+    urls = {str(r.url) for r in mock.requests if r.url.path == "/api/generate"}
+    assert urls == {"http://127.0.0.1:11434/api/generate"}
+
+    await release_loaded_models()  # nothing left to unload
+    assert len(unload_bodies(mock)) == 2
+
+
+async def test_release_without_any_model_used_sends_nothing() -> None:
+    mock = OllamaMock(tags=tags_response(["gemma3:latest"]), generate=unload_response())
+    await engine_for(mock).health()
+
+    await release_loaded_models()
+
+    assert unload_bodies(mock) == []
+
+
+async def test_a_chat_cancelled_mid_flight_still_gets_its_model_unloaded() -> None:
+    mock = OllamaMock(chat=OllamaMock.hang, generate=unload_response())
+    task = asyncio.create_task(engine_for(mock).translate(REQUEST))
+    await mock.started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    await release_loaded_models()
+
+    assert unload_bodies(mock) == [{"model": "gemma3", "keep_alive": 0}]
+
+
+async def test_a_request_refused_before_sending_loads_nothing() -> None:
+    mock = OllamaMock(chat=TERMS, show=show_response(32768), generate=unload_response())
+    with pytest.raises(EngineError):
+        await engine_for(mock).complete_json("S", BIG_USER, Terms)
+
+    await release_loaded_models()
+
+    assert unload_bodies(mock) == []
+
+
+def unload_failed(kind: str) -> object:
+    def answer(_: OllamaMock, request: httpx2.Request) -> httpx2.Response:
+        if kind == "refused":
+            raise httpx2.ConnectError("[Errno 111] Connection refused", request=request)
+        if kind == "timeout":
+            raise httpx2.ReadTimeout("timed out", request=request)
+        return httpx2.Response(500, json={"error": "boom"})
+
+    return answer
+
+
+@pytest.mark.parametrize("kind", ["refused", "timeout", "error"])
+async def test_a_failed_unload_is_ignored(kind: str, caplog: pytest.LogCaptureFixture) -> None:
+    mock = OllamaMock(chat=chat_response(GOOD), generate=unload_failed(kind))  # type: ignore[arg-type]
+    await engine_for(mock).translate(REQUEST)
+
+    with caplog.at_level(logging.INFO, logger="openbooktranslation.engines.ollama"):
+        await release_loaded_models()
+
+    assert len(unload_bodies(mock)) == 1
+    assert "unloaded" not in caplog.text
+
+
+async def test_a_successful_unload_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    mock = OllamaMock(chat=chat_response(GOOD), generate=unload_response())
+    await engine_for(mock).translate(REQUEST)
+
+    with caplog.at_level(logging.INFO, logger="openbooktranslation.engines.ollama"):
+        await release_loaded_models()
+
+    assert "unloaded 1 Ollama model(s) from memory" in caplog.text

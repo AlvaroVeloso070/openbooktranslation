@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { getT } from '@/i18n'
 import { ApiError, api, reportError } from '@/lib/api/client'
 import type { JobEvent, JobOut, ProjectOut } from '@/lib/api/types'
 import { createEta, estimate, pauseEta, rate, recordChunk, resumeEta, type EtaState } from '@/lib/eta'
@@ -128,7 +129,7 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
     if (TERMINAL.has(event.type)) {
       endedByEvent.current = event.job_id
       scheduleRefresh(0, true)
-      if (event.type === 'job.completed') toast('Translation finished')
+      if (event.type === 'job.completed') toast(getT().translate.finished)
     } else if (event.type === 'chunk.failed') {
       scheduleRefresh(REFRESH_MS, true)
     } else {
@@ -151,7 +152,7 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
     scheduleRefresh(0, true)
     const item = activityFromEndedJob(ended)
     if (item) setFeed((f) => pushActivity(f, { ...item, id: ++feedId.current }))
-    if (ended.status === 'completed') toast('Translation finished')
+    if (ended.status === 'completed') toast(getT().translate.finished)
   }, [ended, knownId, knownStatus, scheduleRefresh])
 
   const job = state.job ?? (started && started.id === jobId ? started : (book.latest_job ?? null))
@@ -222,7 +223,7 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
     }
     if (!live.current) return
     if (ok > 0) {
-      toast(`Translated ${ok} of ${group.blockIds.length} ${group.blockIds.length === 1 ? 'paragraph' : 'paragraphs'} again`)
+      toast(getT().translate.translatedAgain(ok, group.blockIds.length))
       setRetried((r) => new Set([...r, ...group.blockIds.slice(0, ok)]))
     }
     await refresh(true)

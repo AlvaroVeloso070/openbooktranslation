@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { useLocale } from '@/i18n'
 import { counts, job, summary } from '@/lib/testing/fixtures'
 import { activeBooks, chaptersLabel, livePercent, matchesQuery, statusOf, visibleBooks } from './libraryView'
 
@@ -79,5 +80,12 @@ describe('library view', () => {
     expect(chaptersLabel({ ...fresh, chapters: 0 })).toBeNull()
     expect(chaptersLabel({ ...fresh, chapters: 1 })).toBe('1 chapter')
     expect(chaptersLabel({ ...fresh, chapters: 12 })).toBe('12 chapters')
+    useLocale.setState({ locale: 'pt' })
+    try {
+      expect(chaptersLabel({ ...fresh, chapters: 1 })).toBe('1 capítulo')
+      expect(chaptersLabel({ ...fresh, chapters: 12 })).toBe('12 capítulos')
+    } finally {
+      useLocale.setState({ locale: 'en' })
+    }
   })
 })

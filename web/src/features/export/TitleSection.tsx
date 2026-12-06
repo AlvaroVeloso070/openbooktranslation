@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { getT, useT } from '@/i18n'
 import { ApiError, api, reportError } from '@/lib/api/client'
 import type { BookMetadataOut, OutputFormat, ProjectOut } from '@/lib/api/types'
 import { languageName } from '@/lib/languages'
@@ -24,12 +25,6 @@ import { exportExtension } from './fileName'
 const MAX_TITLE = 500
 const MAX_AUTHOR = 300
 const MAX_AUTHORS = 20
-
-const ORIGIN_TEXT: Record<'engine' | 'user' | 'none', string> = {
-  engine: 'Suggested by the engine',
-  user: 'Edited by you',
-  none: 'Original title',
-}
 
 type Working = 'save' | 'suggest' | 'reset' | null
 
@@ -46,6 +41,8 @@ export function TitleSection({
   /** An export is being built. */
   busy: boolean
 }) {
+  const tt = useT()
+  const t = tt.export.title
   const metadata = book.metadata
   const [editing, setEditing] = useState(false)
   const [working, setWorking] = useState<Working>(null)
@@ -58,7 +55,7 @@ export function TitleSection({
       const out = await api.suggestMetadata(book.slug, replaceEdit, { toast: false })
       setConfirmReplace(false)
       await reload()
-      toast('Title suggested', { description: `“${out.title}”` })
+      toast(getT().export.title.suggested, { description: `“${out.title}”` })
     } catch (error) {
       if (error instanceof ApiError && error.code === 'metadata_edited') setConfirmReplace(true)
       else {
@@ -75,7 +72,8 @@ export function TitleSection({
     try {
       await api.resetMetadata(book.slug)
       await reload()
-      toast('Back to the original title', { description: 'The next translation run suggests one again.' })
+      const done = getT().export.title
+      toast(done.reset, { description: done.resetText })
     } catch {
       // The toast says why.
     } finally {
@@ -89,7 +87,8 @@ export function TitleSection({
       await api.saveMetadata(book.slug, { title, authors })
       await reload()
       setEditing(false)
-      toast('Title saved', { description: 'Exports from now on use it.' })
+      const done = getT().export.title
+      toast(done.saved, { description: done.savedText })
     } catch {
       // The toast says why.
     } finally {
@@ -100,7 +99,7 @@ export function TitleSection({
   return (
     <section className="mt-9" aria-labelledby="ex-title-heading">
       <h3 id="ex-title-heading" className="mb-3 text-[0.95rem] font-semibold">
-        Title and author in {languageName(metadata.language)}
+        {t.heading(languageName(metadata.language))}
       </h3>
       <div className="rounded-xl border border-border bg-card/40 p-4" data-testid="title-card">
         {editing ? (
@@ -113,7 +112,7 @@ export function TitleSection({
                   {metadata.title}
                 </p>
                 <p className={cn('mt-0.5 text-[0.9rem]', metadata.authors.length > 0 ? 'text-muted-foreground' : 'text-faint')} data-testid="metadata-authors">
-                  {metadata.authors.length > 0 ? metadata.authors.join(', ') : 'No author'}
+                  {metadata.authors.length > 0 ? metadata.authors.join(', ') : t.noAuthor}
                 </p>
               </div>
               <span
@@ -123,23 +122,22 @@ export function TitleSection({
                 )}
                 data-testid="metadata-origin"
               >
-                {ORIGIN_TEXT[metadata.origin ?? 'none']}
+                {t.origins[metadata.origin ?? 'none']}
               </span>
             </div>
             <p className="mt-3 break-all text-[0.82rem] text-muted-foreground" data-testid="metadata-file-name">
-              Files are named “{metadata.file_stem}
-              {exportExtension(format)}”
+              {t.filesNamed(`${metadata.file_stem}${exportExtension(format)}`)}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="outline" onClick={() => setEditing(true)} disabled={disabled}>
-                <Pencil /> Edit
+                <Pencil /> {tt.common.edit}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => void suggest(false)} disabled={disabled}>
-                {working === 'suggest' ? <Loader2 className="animate-spin" /> : <Sparkles />} Suggest with engine
+                {working === 'suggest' ? <Loader2 className="animate-spin" /> : <Sparkles />} {t.suggest}
               </Button>
               {metadata.origin !== null && (
                 <Button size="sm" variant="ghost" onClick={() => void reset()} disabled={disabled}>
-                  {working === 'reset' ? <Loader2 className="animate-spin" /> : <RotateCcw />} Use the original
+                  {working === 'reset' ? <Loader2 className="animate-spin" /> : <RotateCcw />} {t.useOriginal}
                 </Button>
               )}
             </div>
@@ -150,17 +148,15 @@ export function TitleSection({
       <Dialog open={confirmReplace} onOpenChange={(open) => !open && working === null && setConfirmReplace(false)}>
         <DialogContent className="sm:max-w-md" showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle>Replace your edit?</DialogTitle>
-            <DialogDescription>
-              You edited the title and authors. The engine’s suggestion replaces “{metadata.title}”. Exports from now on use the new title.
-            </DialogDescription>
+            <DialogTitle>{t.replaceTitle}</DialogTitle>
+            <DialogDescription>{t.replaceText(metadata.title)}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setConfirmReplace(false)} disabled={working !== null}>
-              Keep my edit
+              {t.keepEdit}
             </Button>
             <Button onClick={() => void suggest(true)} disabled={working !== null}>
-              {working === 'suggest' && <Loader2 className="animate-spin" />} Replace
+              {working === 'suggest' && <Loader2 className="animate-spin" />} {t.replace}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -183,10 +179,12 @@ function TitleForm({
   onSave: (title: string, authors: string[]) => Promise<void>
   onCancel: () => void
 }) {
+  const tt = useT()
+  const t = tt.export.title
   const [title, setTitle] = useState(metadata.title)
   const [authors, setAuthors] = useState<string[]>(metadata.authors.length > 0 ? metadata.authors : [''])
   const trimmed = title.trim()
-  const titleProblem = trimmed === '' ? 'Enter a title.' : null
+  const titleProblem = trimmed === '' ? t.enterTitle : null
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -200,9 +198,9 @@ function TitleForm({
   const setAuthor = (i: number, value: string) => setAuthors((list) => list.map((a, j) => (j === i ? value : a)))
 
   return (
-    <form onSubmit={submit} aria-label="Edit the title and authors" className="space-y-4">
+    <form onSubmit={submit} aria-label={t.form} className="space-y-4">
       <div className="space-y-1.5">
-        <Label htmlFor="ex-meta-title">Title</Label>
+        <Label htmlFor="ex-meta-title">{t.title}</Label>
         <Input
           id="ex-meta-title"
           value={title}
@@ -220,15 +218,15 @@ function TitleForm({
         )}
       </div>
       <fieldset className="space-y-1.5">
-        <legend className="mb-1.5 text-sm font-medium leading-none">Authors</legend>
+        <legend className="mb-1.5 text-sm font-medium leading-none">{t.authors}</legend>
         {authors.map((author, i) => (
           <div key={i} className="flex items-center gap-2">
-            <Input value={author} maxLength={MAX_AUTHOR} onChange={(e) => setAuthor(i, e.target.value)} aria-label={`Author ${i + 1}`} disabled={disabled} />
+            <Input value={author} maxLength={MAX_AUTHOR} onChange={(e) => setAuthor(i, e.target.value)} aria-label={t.author(i + 1)} disabled={disabled} />
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label={`Remove author ${i + 1}`}
+              aria-label={t.removeAuthor(i + 1)}
               onClick={() => setAuthors((list) => list.filter((_, j) => j !== i))}
               disabled={disabled}
             >
@@ -243,15 +241,15 @@ function TitleForm({
           onClick={() => setAuthors((list) => [...list, ''])}
           disabled={disabled || authors.length >= MAX_AUTHORS}
         >
-          <Plus /> Add author
+          <Plus /> {t.addAuthor}
         </Button>
       </fieldset>
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={disabled || !!titleProblem}>
-          {saving && <Loader2 className="animate-spin" />} Save
+          {saving && <Loader2 className="animate-spin" />} {tt.common.save}
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={saving}>
-          Cancel
+          {tt.common.cancel}
         </Button>
       </div>
     </form>

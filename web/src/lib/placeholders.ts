@@ -7,6 +7,7 @@
  * `tokenize` and `validate` mirror the Python functions, so the editor can flag the same
  * problems before saving that the server would answer with a 422.
  */
+import { getT } from '@/i18n'
 import type { InlineSpan, PlaceholderProblem } from '@/lib/api/types'
 
 export const OPEN = '⟦'
@@ -206,22 +207,31 @@ export interface ChipLabel {
 
 const MAX_CHIP_TEXT = 24
 
+/** The tag's name as a reader sees it: comments and processing instructions in words. */
+function shownName(tag: string): string {
+  const t = getT().lib.placeholders
+  if (tag === '#comment') return t.comment
+  if (tag === '#pi') return t.processingInstruction
+  return localName(tag)
+}
+
 export function chipLabel(kind: Exclude<TokenKind, 'text'>, n: number, spans: readonly InlineSpan[]): ChipLabel {
+  const t = getT().lib.placeholders
   const span = spans.find((s) => s.n === n)
   if (!span) {
     const shown = placeholder(kind, n)
-    return { text: shown, title: `Unknown placeholder ${shown}`, description: `unknown ${shown}` }
+    return { text: shown, title: t.unknownTitle(shown), description: t.unknownDescription(shown) }
   }
-  const name = localName(span.tag)
+  const name = shownName(span.tag)
   if (kind === 'open') {
     return {
       text: name,
       title: `<${name}${attrText(span)}>`,
-      description: `start of ${name}`,
+      description: t.start(name),
     }
   }
   if (kind === 'close') {
-    return { text: `/${name}`, title: `</${name}>`, description: `end of ${name}` }
+    return { text: `/${name}`, title: `</${name}>`, description: t.end(name) }
   }
   if (span.raw != null) {
     const inner = span.tag.startsWith('#') ? span.raw.trim() : rawText(span.raw)
@@ -229,7 +239,7 @@ export function chipLabel(kind: Exclude<TokenKind, 'text'>, n: number, spans: re
     return {
       text: short || name,
       title: span.tag.startsWith('#') ? `${name}: ${span.raw}` : span.raw,
-      description: `${name} (kept as is): ${inner}`,
+      description: t.keptAsIs(name, inner),
     }
   }
   return { text: name, title: `<${name}${attrText(span)}/>`, description: name }
@@ -238,16 +248,17 @@ export function chipLabel(kind: Exclude<TokenKind, 'text'>, n: number, spans: re
 /** A problem in words a reviewer understands. */
 export function describeProblem(problem: PlaceholderProblem, spans: readonly InlineSpan[]): string {
   const span = problem.n == null ? undefined : spans.find((s) => s.n === problem.n)
-  const name = span ? `“${localName(span.tag)}”` : `#${problem.n}`
+  const t = getT().lib.placeholders
+  const name = span ? `“${shownName(span.tag)}”` : `#${problem.n}`
   switch (problem.kind) {
     case 'missing':
-      return `The ${name} marker is missing. Undo, or cancel the edit to get it back.`
+      return t.missing(name)
     case 'duplicated':
-      return `The ${name} marker appears more than once.`
+      return t.duplicated(name)
     case 'unknown':
-      return `The text contains a marker (#${problem.n}) that the original does not have.`
+      return t.unknown(problem.n)
     case 'bad_nesting':
-      return `The ${name} markers overlap another formatting span; keep each pair inside the other.`
+      return t.badNesting(name)
     default:
       return problem.message
   }

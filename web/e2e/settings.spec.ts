@@ -38,6 +38,35 @@ test('the theme is switched in Settings and kept across a reload', async ({ page
   await expect(html).toHaveClass(/\bdark\b/)
 })
 
+test('the interface language is switched in Settings and kept across a reload', async ({ page }) => {
+  await page.goto('/')
+  const html = page.locator('html')
+  // The browser speaks English (Playwright's default locale), so the app does too.
+  await expect(html).toHaveAttribute('lang', 'en')
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await settings.getByRole('radiogroup', { name: 'Interface language' }).getByRole('radio', { name: 'Português' }).click()
+  // The whole interface changes at once, the open window included.
+  const configuracoes = page.getByRole('dialog', { name: 'Configurações' })
+  await expect(configuracoes.getByRole('heading', { name: 'Aparência' })).toBeVisible()
+  await expect(html).toHaveAttribute('lang', 'pt-BR')
+  await page.keyboard.press('Escape')
+
+  await page.reload()
+  await expect(html).toHaveAttribute('lang', 'pt-BR')
+  await page.getByRole('button', { name: 'Configurações' }).click()
+  await configuracoes.getByRole('radiogroup', { name: 'Idioma da interface' }).getByRole('radio', { name: 'Español' }).click()
+  await expect(page.getByRole('dialog', { name: 'Configuración' }).getByRole('heading', { name: 'Apariencia' })).toBeVisible()
+  await page
+    .getByRole('dialog', { name: 'Configuración' })
+    .getByRole('radiogroup', { name: 'Idioma de la interfaz' })
+    .getByRole('radio', { name: 'English' })
+    .click()
+  await expect(settings.getByRole('heading', { name: 'Appearance' })).toBeVisible()
+  await expect(html).toHaveAttribute('lang', 'en')
+})
+
 test('save an API key to the keychain, see its last four characters, and remove it', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Settings' }).click()

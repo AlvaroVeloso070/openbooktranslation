@@ -21,7 +21,3 @@ export const systemApi = {
   /** Start the update helper, which installs the new version and reopens the app; the server stops. */
   applyUpdate: (o?: CallOptions) => call(() => client.POST('/api/system/update/apply'), o),
 }
-
-/** What the update check sends, as the About panel and the first-run assistant say it (ADR 0011). */
-export const UPDATE_PRIVACY =
-  'The app asks PyPI (pypi.org) for the newest version at most once a day. It sends no identifier and nothing about you or your books.'

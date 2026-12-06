@@ -43,7 +43,7 @@ import pytest  # noqa: E402
 from hypothesis import settings as hypothesis_settings  # noqa: E402
 
 from openbooktranslation import cli  # noqa: E402
-from openbooktranslation.engines import credentials, locate  # noqa: E402
+from openbooktranslation.engines import credentials, locate, ollama  # noqa: E402
 from openbooktranslation.engines.install import runner as install_runner  # noqa: E402
 from openbooktranslation.engines.install import terminal as install_terminal  # noqa: E402
 from openbooktranslation.logging import shutdown_logging  # noqa: E402
@@ -124,6 +124,13 @@ def _isolated_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         monkeypatch.delenv(name, raising=False)
     yield
     shutdown_logging()
+
+
+@pytest.fixture(autouse=True)
+def _no_loaded_ollama_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each test starts with no Ollama model recorded as loaded (``release_loaded_models``,
+    run by every app shutdown, would otherwise unload models of earlier tests)."""
+    monkeypatch.setattr(ollama, "_loaded", {})
 
 
 @pytest.fixture(autouse=True)

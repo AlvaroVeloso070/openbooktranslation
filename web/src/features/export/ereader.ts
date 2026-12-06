@@ -5,12 +5,14 @@
  * options. Both devices get the same EPUB today, so which one was picked is remembered in this
  * browser only, for the labels (a `device` field in `EreaderConfig` would be a backend change).
  */
+import { localized } from '@/i18n'
 import type { PipelineConfig } from '@/lib/api/types'
 
 export type Device = 'generic' | 'kindle' | 'kobo'
 export type Ereader = PipelineConfig['output']['ereader']
 
-export const DEVICE_NAME: Record<Device, string> = { generic: 'any reading app', kindle: 'Kindle', kobo: 'Kobo' }
+/** A device in a sentence ("Export for Kindle"), in the current language. */
+export const DEVICE_NAME: Record<Device, string> = localized((t) => t.export.deviceName)
 
 const DEVICE_KEY = 'obt.export.device'
 

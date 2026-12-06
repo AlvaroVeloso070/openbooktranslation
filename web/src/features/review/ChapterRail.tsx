@@ -1,18 +1,23 @@
 /** The Review screen's chapter list: how far the translation is, and where the issues are. */
 import { Check } from 'lucide-react'
 import { motion } from 'motion/react'
+import { useT } from '@/i18n'
 import type { ProjectOut } from '@/lib/api/types'
 import { chapterIssues, type IssueIndex } from '@/lib/reviewFilter'
 import { cn } from '@/lib/utils'
 
 export function ChapterRail({ book, issues, active, onPick }: { book: ProjectOut; issues: IssueIndex | null; active: number; onPick: (idx: number) => void }) {
+  const t = useT().review
   const translated = book.progress.done + book.progress.edited
   const total = book.progress.total
   return (
-    <nav aria-label="Chapters" className="flex w-60 shrink-0 flex-col border-r border-border/70">
+    <nav aria-label={t.rail.label} className="flex w-60 shrink-0 flex-col border-r border-border/70">
       <div className="px-4 pb-3 pt-4">
         <p className="text-[0.8rem] text-faint">
-          <span className="text-muted-foreground tabular">{translated}</span> of <span className="tabular">{total}</span> paragraphs translated
+          <span className="text-muted-foreground tabular">{translated}</span>
+          {t.rail.of}
+          <span className="tabular">{total}</span>
+          {t.rail.translated}
         </p>
         <div className="mt-2 h-[3px] overflow-hidden rounded-full bg-foreground/[0.07]">
           <motion.div className="h-full rounded-full bg-primary/70" initial={false} animate={{ width: `${total ? (translated / total) * 100 : 0}%` }} />
@@ -23,7 +28,7 @@ export function ChapterRail({ book, issues, active, onPick }: { book: ProjectOut
           .filter((d) => d.blocks > 0)
           .map((d) => {
             const count = chapterIssues(d, issues)
-            const fallback = d.title ?? `Chapter ${d.idx + 1}`
+            const fallback = d.title ?? t.chapter(d.idx + 1)
             const [num, ...rest] = fallback.split('. ')
             const title = rest.length ? rest.join('. ') : fallback
             return (
@@ -51,12 +56,12 @@ export function ChapterRail({ book, issues, active, onPick }: { book: ProjectOut
                     <span className="inline-flex items-center gap-1 text-[0.78rem] text-warn tabular">
                       <span className="size-1.5 rounded-full bg-warn" />
                       {count}
-                      <span className="sr-only"> need attention</span>
+                      <span className="sr-only">{t.rail.needAttention}</span>
                     </span>
                   ) : (
                     <>
                       <Check className="size-3.5 text-faint/70" />
-                      <span className="sr-only">Nothing to fix</span>
+                      <span className="sr-only">{t.rail.nothingToFix}</span>
                     </>
                   )}
                 </span>

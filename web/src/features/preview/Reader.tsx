@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useT } from '@/i18n'
 import { sourceUrl } from '@/lib/api/client'
 import type { ExportFileOut, ProjectOut } from '@/lib/api/types'
 import type { TocEntry } from '@/lib/foliate'
@@ -60,6 +61,8 @@ interface Props {
 }
 
 export function Reader({ book, exports, current, onChooseExport, onBuild, building, initialVersion }: Props) {
+  const t = useT()
+  const r = t.preview.reader
   const theme = useResolvedTheme()
   const colors = READER_COLORS[theme]
   const prefs = useReaderPrefs()
@@ -92,11 +95,11 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
     if (version === 'parallel') return { kind: 'parallel' }
     if (version === 'original') {
       const kind = fileKind(`.${book.source_format}`)
-      return kind ? { kind, url: sourceUrl(book.slug), label: 'Original book' } : { kind: 'unreadable-original' }
+      return kind ? { kind, url: sourceUrl(book.slug), label: r.originalBook } : { kind: 'unreadable-original' }
     }
     if (!current) return { kind: 'no-export' }
-    return { kind: fileKind(current.name) ?? 'text', url: current.url, label: 'Translated book' }
-  }, [version, book.source_format, book.slug, current])
+    return { kind: fileKind(current.name) ?? 'text', url: current.url, label: r.translatedBook }
+  }, [version, book.source_format, book.slug, current, r])
 
   const epub = shown.kind === 'epub'
   const reader = useReader(epub ? shown.url : null, look, start)
@@ -213,7 +216,7 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
           <h1 className="truncate font-book font-normal">{book.title}</h1>
         </Link>
         <Segmented
-          aria-label="Version"
+          aria-label={r.version}
           value={version}
           onValueChange={switchVersion}
           items={[
@@ -221,7 +224,7 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
               value: 'original',
               label: (
                 <>
-                  Original <span className="text-faint">{langName(book.source_language)}</span>
+                  {r.original} <span className="text-faint">{langName(book.source_language)}</span>
                 </>
               ),
             },
@@ -229,11 +232,11 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
               value: 'translation',
               label: (
                 <>
-                  Translation <span className="text-faint">{langName(book.target_language)}</span>
+                  {r.translation} <span className="text-faint">{langName(book.target_language)}</span>
                 </>
               ),
             },
-            ...(hasChapters ? [{ value: 'parallel' as const, label: 'Side by side' }] : []),
+            ...(hasChapters ? [{ value: 'parallel' as const, label: r.sideBySide }] : []),
           ]}
         />
         <div className="flex items-center justify-end gap-1">
@@ -241,12 +244,12 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
             {epub && (
               <motion.div key="pages" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="mr-1">
                 <Segmented
-                  aria-label="Pages"
+                  aria-label={r.pages}
                   value={prefs.spread}
                   onValueChange={(spread: ReaderPrefs['spread']) => setPrefs({ spread })}
                   items={[
-                    { value: 'single', label: <RectangleVertical />, ariaLabel: 'One page' },
-                    { value: 'double', label: <BookOpen />, ariaLabel: 'Two pages' },
+                    { value: 'single', label: <RectangleVertical />, ariaLabel: r.onePage },
+                    { value: 'double', label: <BookOpen />, ariaLabel: r.twoPages },
                   ]}
                 />
               </motion.div>
@@ -255,11 +258,11 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
           {version === 'translation' && exports.length > 0 && <ExportPicker exports={exports} current={current} onChoose={chooseExport} />}
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" onClick={() => setTocOpen(true)} aria-label="Contents" disabled={!toc.length}>
+              <Button variant="ghost" size="icon-sm" onClick={() => setTocOpen(true)} aria-label={r.contents} disabled={!toc.length}>
                 <List />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Contents (T)</TooltipContent>
+            <TooltipContent>{r.contentsTip}</TooltipContent>
           </Tooltip>
           <LookPopover prefs={prefs} onChange={setPrefs} />
           <Tooltip>
@@ -267,13 +270,13 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={fullscreen ? 'Exit full screen' : 'Full screen'}
+                aria-label={fullscreen ? r.exitFullScreen : r.fullScreen}
                 onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen())}
               >
                 {fullscreen ? <Minimize /> : <Expand />}
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{fullscreen ? 'Exit full screen' : 'Full screen (F hides the bars)'}</TooltipContent>
+            <TooltipContent>{fullscreen ? r.exitFullScreen : r.fullScreenTip}</TooltipContent>
           </Tooltip>
         </div>
       </motion.header>
@@ -309,25 +312,25 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
             transition={{ duration: 0.35, ease: 'easeOut' }}
           />
         ) : shown.kind === 'no-export' ? (
-          <Empty title="There is no export to read yet">
-            <p>Build one to read the translated book here, or read the original and the translation side by side.</p>
+          <Empty title={r.noExportTitle}>
+            <p>{r.noExportBody}</p>
             <div className="mt-5 flex justify-center gap-2">
               <Button variant="outline" asChild>
-                <Link to={bookPath(book.slug, 'export')}>Export options</Link>
+                <Link to={bookPath(book.slug, 'export')}>{r.exportOptions}</Link>
               </Button>
               <Button onClick={onBuild} disabled={building}>
                 {building && <Loader2 className="animate-spin" />}
-                Build an export
+                {r.buildExport}
               </Button>
             </div>
           </Empty>
         ) : (
-          <Empty title={`The original ${BOOK_FORMAT_LABEL[book.source_format]} file cannot be shown here`}>
+          <Empty title={r.unreadableOriginal(BOOK_FORMAT_LABEL[book.source_format])}>
             <p>
               <a href={sourceUrl(book.slug)} download={book.original_filename} className="text-primary underline-offset-4 hover:underline">
-                Download it
+                {r.downloadIt}
               </a>
-              , or read the translation.
+              {r.orReadTranslation}
             </p>
           </Empty>
         )}
@@ -339,13 +342,11 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
               exit={{ opacity: 0 }}
               className="absolute inset-0 grid place-items-center text-muted-foreground"
             >
-              Opening the book…
+              {r.opening}
             </motion.p>
           )}
         </AnimatePresence>
-        {epub && reader.state === 'error' && (
-          <p className="absolute inset-0 grid place-items-center text-destructive">This book could not be opened: {reader.error}</p>
-        )}
+        {epub && reader.state === 'error' && <p className="absolute inset-0 grid place-items-center text-destructive">{r.couldNotOpen(reader.error ?? '')}</p>}
         {epub && (
           <>
             <PageZone side="left" onClick={goLeft} />
@@ -368,7 +369,7 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
             <span className="shrink-0 text-foreground/75 tabular" data-testid="reader-page">
               {ppos ? (
                 <>
-                  Paragraph {ppos.paragraph} <span className="text-muted-foreground">of {ppos.paragraphs}</span>
+                  {r.paragraph(ppos.paragraph)} <span className="text-muted-foreground">{r.of(ppos.paragraphs)}</span>
                 </>
               ) : (
                 '—'
@@ -380,18 +381,14 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
                 <span className="shrink-0 text-foreground/75 tabular" data-testid="reader-page">
                   {pos?.page ? (
                     <>
-                      Page {pos.page} <span className="text-muted-foreground">of {pos.pageTotal}</span>
+                      {r.page(pos.page)} <span className="text-muted-foreground">{r.of(pos.pageTotal)}</span>
                     </>
                   ) : (
                     '—'
                   )}
                 </span>
               </TooltipTrigger>
-              <TooltipContent>
-                {pos?.pageSource === 'page-list'
-                  ? 'Page numbers from the book’s page list, the same on every device.'
-                  : 'Approximate pages: this book has no page list.'}
-              </TooltipContent>
+              <TooltipContent>{pos?.pageSource === 'page-list' ? r.pageListTip : r.approximatePagesTip}</TooltipContent>
             </Tooltip>
           ) : null}
         </div>
@@ -408,7 +405,7 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
         />
         <div className="mt-2 flex justify-between text-[0.8rem] text-muted-foreground">
           <span>{formatMinutes(minutesLeft, 'chapter') ?? ''}</span>
-          <span className="tabular">{scrub !== null ? `${Math.round(scrub * 100)}%` : percentRead !== null ? `${Math.round(percentRead)}% read` : ''}</span>
+          <span className="tabular">{scrub !== null ? `${Math.round(scrub * 100)}%` : percentRead !== null ? r.percentRead(Math.round(percentRead)) : ''}</span>
         </div>
       </motion.footer>
 
@@ -416,11 +413,9 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
         <SheetContent side="left" className="w-80 gap-0">
           <SheetHeader className="border-b border-border">
             <SheetTitle className="font-book text-lg font-normal">{(epub && reader.title) || book.title}</SheetTitle>
-            <SheetDescription>
-              {toc.length} {toc.length === 1 ? 'chapter' : 'chapters'}
-            </SheetDescription>
+            <SheetDescription>{r.chapters(toc.length)}</SheetDescription>
           </SheetHeader>
-          <nav className="flex-1 overflow-y-auto p-2" aria-label="Contents">
+          <nav className="flex-1 overflow-y-auto p-2" aria-label={r.contents}>
             {toc.map((t, i) => {
               const here = parallel ? ppos?.chapter === i : pos?.chapter === t.label
               return (
@@ -463,20 +458,21 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function ExportPicker({ exports, current, onChoose }: { exports: ExportFileOut[]; current: ExportFileOut | null; onChoose: (name: string) => void }) {
+  const r = useT().preview.reader
   return (
     <DropdownMenu>
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Export shown">
+            <Button variant="ghost" size="icon-sm" aria-label={r.exportShown}>
               <FileText />
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
-        <TooltipContent>{current ? `Showing ${current.name}` : 'Choose an export'}</TooltipContent>
+        <TooltipContent>{current ? r.showing(current.name) : r.chooseExport}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end" className="w-72">
-        <DropdownMenuLabel>Export shown</DropdownMenuLabel>
+        <DropdownMenuLabel>{r.exportShown}</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={current?.name ?? ''} onValueChange={onChoose}>
           {exports.map((e) => (
             <DropdownMenuRadioItem key={e.name} value={e.name} className="flex-col items-start gap-0">

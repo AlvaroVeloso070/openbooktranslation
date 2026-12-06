@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { useLocale } from '@/i18n'
 import { createEta, estimate, formatRemaining, pauseEta, rate, recordChunk, resumeEta, type EtaState } from './eta'
 
 function feed(state: EtaState, samples: [number, number][]): EtaState {
@@ -95,5 +96,18 @@ describe('formatRemaining', () => {
     [48 * 3_600_000, 'About 2 d left'],
   ])('%s ms → %s', (ms, text) => {
     expect(formatRemaining(ms)).toBe(text)
+  })
+})
+
+describe('formatRemaining in other languages', () => {
+  afterEach(() => useLocale.setState({ locale: 'en' }))
+
+  it('speaks Portuguese and Spanish', () => {
+    useLocale.setState({ locale: 'pt' })
+    expect(formatRemaining(null)).toBe('Calculando o tempo restante…')
+    expect(formatRemaining((2 * 60 + 13) * 60_000)).toBe('Faltam cerca de 2 h 15 min')
+    useLocale.setState({ locale: 'es' })
+    expect(formatRemaining(12 * 60_000)).toBe('Quedan unos 12 min')
+    expect(formatRemaining(20_000)).toBe('Falta menos de un minuto')
   })
 })

@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.telemetry import TelemetryConfig
 
 from openbooktranslation import __version__
+from openbooktranslation.engines import ollama
 from openbooktranslation.engines.install.runner import InstallRun, InstallRunner
 from openbooktranslation.engines.locate import find_cli
 from openbooktranslation.engines.registry import EngineRegistry
@@ -151,6 +152,8 @@ def create_app(
         if state.pulls is not None:
             await state.pulls.shutdown()
         await state.manager.shutdown()
+        # Free the memory of the models Ollama loaded for us (Ollama itself keeps running).
+        await ollama.release_loaded_models()
 
     app = FastAPI(
         title="OpenBookTranslation",

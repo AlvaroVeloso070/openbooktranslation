@@ -15,6 +15,7 @@ import { ArrowLeft, BookOpenCheck, Check, FilePlus2, Loader2 } from 'lucide-reac
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { InterfaceLanguage } from '@/components/InterfaceLanguage'
 import { Switch } from '@/components/ui/switch'
 import { InstallFlow, ModelDownload, SignInFlow } from '@/features/engineSetup/EngineSetupActions'
 import { SIGN_IN_ENGINES } from '@/features/engineSetup/setupApi'
@@ -22,7 +23,7 @@ import { ApiKeyField } from '@/features/settings/ApiKeyField'
 import { HEALTH_TEXT } from '@/features/settings/labels'
 import { Alert, WithCommands } from '@/features/settings/parts'
 import type { SettingsIn } from '@/features/settings/settingsApi'
-import { UPDATE_PRIVACY } from '@/features/system/systemApi'
+import { useT, type Messages } from '@/i18n'
 import { reportError } from '@/lib/api/client'
 import type { EngineOut, HealthStatus } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -32,10 +33,11 @@ import { pickBookFile, useUi } from '@/stores/ui'
 import { CHOICES, nextStep, preselect, STEPS, type StepId } from './steps'
 
 /** The status pill's words for an engine (Ollama's "error" is usually a missing model). */
-function statusText(engineId: string, status: HealthStatus | null, checking: boolean) {
-  if (checking) return { label: 'Checking…', tone: 'text-muted-foreground bg-foreground/[0.06]' }
-  if (status === null) return { label: 'Not checked', tone: 'text-faint bg-foreground/[0.04]' }
-  if (engineId === 'ollama' && status === 'error') return { label: 'Needs a model', tone: HEALTH_TEXT.auth_required.tone }
+function statusText(t: Messages, engineId: string, status: HealthStatus | null, checking: boolean) {
+  const words = t.onboarding.status
+  if (checking) return { label: words.checking, tone: 'text-muted-foreground bg-foreground/[0.06]' }
+  if (status === null) return { label: words.notChecked, tone: 'text-faint bg-foreground/[0.04]' }
+  if (engineId === 'ollama' && status === 'error') return { label: words.needsModel, tone: HEALTH_TEXT.auth_required.tone }
   return HEALTH_TEXT[status]
 }
 
@@ -56,10 +58,11 @@ function StepHeading({ children, sub }: { children: ReactNode; sub?: ReactNode }
 }
 
 function Progress({ current }: { current: StepId }) {
+  const t = useT().onboarding
   const index = STEPS.findIndex((s) => s.id === current)
   return (
     <div className="flex items-center gap-3">
-      <ol className="flex items-center gap-1.5" aria-label="Setup steps">
+      <ol className="flex items-center gap-1.5" aria-label={t.stepsLabel}>
         {STEPS.map((step, i) => (
           <li key={step.id} aria-current={i === index ? 'step' : undefined} className="flex items-center">
             <span
@@ -69,12 +72,12 @@ function Progress({ current }: { current: StepId }) {
               )}
               aria-hidden
             />
-            <span className="sr-only">{step.label}</span>
+            <span className="sr-only">{t.steps[step.id]}</span>
           </li>
         ))}
       </ol>
       <span aria-hidden className="text-[0.78rem] text-muted-foreground tabular">
-        Step {index + 1} of {STEPS.length}
+        {t.stepOf(index + 1, STEPS.length)}
       </span>
     </div>
   )
@@ -83,8 +86,9 @@ function Progress({ current }: { current: StepId }) {
 // ---------------------------------------------------------------- step 2
 
 function ChoiceCard({ engine, title, text, checked, onPick }: { engine: EngineOut; title: string; text: string; checked: boolean; onPick: () => void }) {
+  const t = useT()
   const { status, checking } = useStatus(engine.id)
-  const pill = statusText(engine.id, status, checking)
+  const pill = statusText(t, engine.id, status, checking)
   return (
     <label
       className={cn(
@@ -116,15 +120,16 @@ function ChoiceCard({ engine, title, text, checked, onPick }: { engine: EngineOu
 }
 
 function ChooseStep({ engines, picked, onPick }: { engines: EngineOut[]; picked: string | null; onPick: (id: string) => void }) {
+  const t = useT().onboarding
   const choices = CHOICES.flatMap((c) => {
     const engine = engines.find((e) => e.id === c.engine)
-    return engine ? [{ ...c, info: engine }] : []
+    return engine ? [{ ...c, ...t.choices[c.engine], info: engine }] : []
   })
   return (
     <div className="space-y-4">
-      <StepHeading sub="Pick the one you already pay for, or the free option. Engines marked Ready work already.">Which AI do you already use?</StepHeading>
+      <StepHeading sub={t.choose.sub}>{t.choose.title}</StepHeading>
       <fieldset className="space-y-2">
-        <legend className="sr-only">Your AI service</legend>
+        <legend className="sr-only">{t.choose.legend}</legend>
         {choices.map((c) => (
           <ChoiceCard key={c.engine} engine={c.info} title={c.title} text={c.text} checked={picked === c.engine} onPick={() => onPick(c.engine)} />
         ))}
@@ -136,6 +141,8 @@ function ChooseStep({ engines, picked, onPick }: { engines: EngineOut[]; picked:
 // ---------------------------------------------------------------- step 4
 
 function SignInStep({ engine, onModel }: { engine: EngineOut; onModel: (name: string) => void }) {
+  const t = useT()
+  const words = t.onboarding.signin
   const { status, checking, result } = useStatus(engine.id)
   const name = shortEngineName(engine.display_name)
   // Once shown, the sign-in stays: it says "Signed in" when the engine turns ready.
@@ -150,14 +157,14 @@ function SignInStep({ engine, onModel }: { engine: EngineOut; onModel: (name: st
   else if (status === 'ok')
     body = (
       <p className="flex items-center gap-2 text-[0.88rem] text-ok" role="status">
-        <Check className="size-4" aria-hidden /> {name} is ready.
+        <Check className="size-4" aria-hidden /> {words.ready(name)}
       </p>
     )
   else
     body = (
       <div className="space-y-3">
         <Alert tone="warn">
-          <p>{result?.message ?? `${name} is not ready.`}</p>
+          <p>{result?.message ?? words.notReady(name)}</p>
           {result?.hint && (
             <p className="mt-1 text-muted-foreground">
               <WithCommands text={result.hint} />
@@ -166,18 +173,13 @@ function SignInStep({ engine, onModel }: { engine: EngineOut; onModel: (name: st
         </Alert>
         <div className="flex justify-end">
           <Button size="sm" variant="outline" disabled={checking} onClick={() => void useEngines.getState().check(engine.id)}>
-            {checking && <Loader2 className="animate-spin" />} Check again
+            {checking && <Loader2 className="animate-spin" />} {t.settings.setup.checkAgain}
           </Button>
         </div>
       </div>
     )
-  const title = engine.id === 'anthropic-api' ? 'Add your API key' : engine.id === 'ollama' ? 'Download a model' : `Sign in to ${name}`
-  const sub =
-    engine.id === 'anthropic-api'
-      ? 'The key is kept in your system’s keychain, never in the app’s files.'
-      : engine.id === 'ollama'
-        ? 'Models run on this computer; nothing is sent anywhere.'
-        : 'You sign in with the vendor’s own tool, so the app never handles your account.'
+  const title = engine.id === 'anthropic-api' ? words.apiKeyTitle : engine.id === 'ollama' ? words.ollamaTitle : words.signInTo(name)
+  const sub = engine.id === 'anthropic-api' ? words.apiKeySub : engine.id === 'ollama' ? words.ollamaSub : words.vendorSub
   return (
     <div className="space-y-4">
       <StepHeading sub={sub}>{title}</StepHeading>
@@ -189,6 +191,7 @@ function SignInStep({ engine, onModel }: { engine: EngineOut; onModel: (name: st
 // ---------------------------------------------------------------- the dialog
 
 export default function OnboardingDialog() {
+  const t = useT()
   const engines = useEngines((s) => s.engines)
   const settings = useAppSettings((s) => s.settings)
   const presets = useAppSettings((s) => s.presets)
@@ -306,13 +309,14 @@ export default function OnboardingDialog() {
     body = (
       <div className="space-y-4">
         <BookOpenCheck className="size-9 text-primary" strokeWidth={1.4} aria-hidden />
-        <StepHeading>Welcome to OpenBookTranslation</StepHeading>
+        <StepHeading>{t.onboarding.welcome.title}</StepHeading>
+        <div className="space-y-2 rounded-xl border border-border bg-card/50 px-4 py-3">
+          <p className="text-[0.85rem] leading-relaxed text-muted-foreground">{t.onboarding.welcome.language}</p>
+          <InterfaceLanguage />
+        </div>
         <div className="space-y-2 text-[0.92rem] leading-relaxed">
-          <p>It translates whole books, chapter by chapter, keeping their formatting, and lets you review every paragraph before you export the result.</p>
-          <p className="text-muted-foreground">
-            The translating is done by an AI service you already use: your Claude or ChatGPT plan, a Google account, an API key, or free models that run on this
-            computer. This short setup gets one ready. It runs on your computer and sends nothing about you anywhere.
-          </p>
+          <p>{t.onboarding.welcome.intro}</p>
+          <p className="text-muted-foreground">{t.onboarding.welcome.engines}</p>
         </div>
       </div>
     )
@@ -330,7 +334,7 @@ export default function OnboardingDialog() {
   else if (step === 'install' && chosen)
     body = (
       <div className="space-y-4">
-        <StepHeading sub="The app runs the vendor’s official installer, only after you confirm.">Install {name}</StepHeading>
+        <StepHeading sub={t.onboarding.install.sub}>{t.onboarding.install.title(name ?? '')}</StepHeading>
         <InstallFlow engine={chosen} />
       </div>
     )
@@ -338,15 +342,13 @@ export default function OnboardingDialog() {
   else if (step === 'updates')
     body = (
       <div className="space-y-4">
-        <StepHeading sub={`${UPDATE_PRIVACY} Nothing is checked until you choose; you can change it later in Settings → About.`}>
-          Check for updates automatically?
-        </StepHeading>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Automatic update checks">
+        <StepHeading sub={`${t.settings.updatePrivacy} ${t.onboarding.updates.sub}`}>{t.settings.about.askAuto}</StepHeading>
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t.settings.about.autoGroup}>
           <Button onClick={() => void answerUpdates(true)} disabled={saving !== null}>
-            Yes, check daily
+            {t.settings.about.yesDaily}
           </Button>
           <Button variant="outline" onClick={() => void answerUpdates(false)} disabled={saving !== null}>
-            No, only when I ask
+            {t.settings.about.noAsk}
           </Button>
         </div>
       </div>
@@ -354,25 +356,20 @@ export default function OnboardingDialog() {
   else
     body = (
       <div className="space-y-4">
-        <StepHeading sub="Add a book to start translating. You can change engines any time in Settings → Engines.">You’re all set</StepHeading>
+        <StepHeading sub={t.onboarding.done.sub}>{t.onboarding.done.title}</StepHeading>
         {chosen ? (
           <div className="space-y-3 rounded-xl border border-border bg-card/50 px-4 py-3">
             <div className="flex items-center justify-between gap-4">
               <label htmlFor="onboarding-default" className="text-[0.92rem]">
-                Use {name} for new books
+                {t.onboarding.done.useFor(name ?? '')}
               </label>
               <Switch id="onboarding-default" checked={useForNew} onCheckedChange={setUseForNew} />
             </div>
-            {status !== 'ok' && (
-              <p className="text-[0.82rem] leading-relaxed text-muted-foreground">
-                {name} is not ready yet. You can finish setting it up in Settings → Engines before you translate.
-              </p>
-            )}
+            {status !== 'ok' && <p className="text-[0.82rem] leading-relaxed text-muted-foreground">{t.onboarding.done.notReady(name ?? '')}</p>}
           </div>
         ) : (
           <p className="text-[0.88rem] text-muted-foreground">
-            No engine was chosen. New books use {shortEngineName(engines.find((e) => e.id === current)?.display_name ?? current)} until you pick one in Settings
-            → Engines.
+            {t.onboarding.done.noEngine(shortEngineName(engines.find((e) => e.id === current)?.display_name ?? current))}
           </p>
         )}
       </div>
@@ -382,22 +379,22 @@ export default function OnboardingDialog() {
     step === 'welcome' ? (
       <>
         <Button variant="ghost" onClick={dismiss}>
-          Not now
+          {t.onboarding.footer.notNow}
         </Button>
-        <Button onClick={next}>Get started</Button>
+        <Button onClick={next}>{t.onboarding.footer.start}</Button>
       </>
     ) : step === 'done' ? (
       <>
         <Button variant="outline" onClick={() => void finish(false)} disabled={saving !== null}>
-          {saving === 'finish' && <Loader2 className="animate-spin" />} Finish
+          {saving === 'finish' && <Loader2 className="animate-spin" />} {t.onboarding.footer.finish}
         </Button>
         <Button onClick={() => void finish(true)} disabled={saving !== null}>
-          <FilePlus2 /> Add a book
+          <FilePlus2 /> {t.onboarding.footer.addBook}
         </Button>
       </>
     ) : (
       <Button variant={reached ? 'default' : 'outline'} onClick={next} disabled={step === 'choose' && picked !== null && (checking || status === null)}>
-        {reached ? 'Continue' : 'Skip this step'}
+        {reached ? t.common.continue : t.onboarding.footer.skip}
       </Button>
     )
 
@@ -405,8 +402,8 @@ export default function OnboardingDialog() {
     <Dialog open onOpenChange={(o) => !o && dismiss()}>
       <DialogContent className="flex max-h-[min(44rem,calc(100vh-3rem))] flex-col gap-0 p-0 sm:max-w-xl" onInteractOutside={(e) => e.preventDefault()}>
         <div className="flex items-center gap-3 border-b border-border px-6 py-3 pr-12">
-          <DialogTitle className="text-[0.92rem] font-semibold">Set up OpenBookTranslation</DialogTitle>
-          <DialogDescription className="sr-only">Get an AI engine ready to translate your books. Every step can be skipped.</DialogDescription>
+          <DialogTitle className="text-[0.92rem] font-semibold">{t.onboarding.title}</DialogTitle>
+          <DialogDescription className="sr-only">{t.onboarding.description}</DialogDescription>
         </div>
         <div ref={content} className="min-h-0 flex-1 overflow-y-auto px-6 py-5" data-testid={`onboarding-step-${step}`}>
           {body}
@@ -414,7 +411,7 @@ export default function OnboardingDialog() {
         <div className="flex items-center gap-2 border-t border-border bg-muted/40 px-6 py-3">
           {history.length > 0 && step !== 'welcome' ? (
             <Button variant="ghost" size="sm" onClick={back}>
-              <ArrowLeft /> Back
+              <ArrowLeft /> {t.common.back}
             </Button>
           ) : null}
           <div className="mr-auto pl-1">

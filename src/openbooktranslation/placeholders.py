@@ -192,6 +192,78 @@ def strip_placeholders(text: str) -> str:
     return "".join(token.text for token in tokens)
 
 
+def render(tokens: Iterable[Token]) -> str:
+    """The encoded text of ``tokens`` (the inverse of :func:`tokenize` for a valid text)."""
+    return "".join(
+        escape(token.text) if token.kind == "text" else placeholder(token.kind, token.n)
+        for token in tokens
+    )
+
+
+NestedMap = dict[int, list[int]]
+"""Outer placeholder number → the numbers folded into it, outermost first."""
+
+
+def collapse_nested(text: str) -> tuple[str, NestedMap]:
+    """Fold pairs that wrap exactly the same content into their outer pair.
+
+    ``⟦1⟧⟦2⟧was⟦/2⟧⟦/1⟧`` (e.g. ``<span class="emphasis"><em>was</em></span>``) becomes
+    ``⟦1⟧was⟦/1⟧`` with ``{1: [2]}``, so a model has fewer placeholders to keep;
+    :func:`expand_nested` puts the inner pairs back. A text with stray brackets or bad nesting
+    is returned unchanged with an empty map.
+    """
+    tokens, problems = tokenize(text)
+    if problems:
+        return text, {}
+    closes: dict[int, int] = {}
+    stack: list[int] = []
+    for index, token in enumerate(tokens):
+        if token.kind == "open":
+            stack.append(index)
+        elif token.kind == "close":
+            if not stack or tokens[stack[-1]].n != token.n:
+                return text, {}
+            closes[stack.pop()] = index
+    if stack:
+        return text, {}
+    removed: set[int] = set()
+    mapping: NestedMap = {}
+    for start in sorted(closes):
+        if start in removed:
+            continue
+        inner: list[int] = []
+        first, last = start, closes[start]
+        while closes.get(first + 1) == last - 1:
+            first, last = first + 1, last - 1
+            inner.append(tokens[first].n)
+            removed.update((first, last))
+        if inner:
+            mapping[tokens[start].n] = inner
+    if not mapping:
+        return text, {}
+    return render(token for index, token in enumerate(tokens) if index not in removed), mapping
+
+
+def expand_nested(text: str, mapping: Mapping[int, Sequence[int]]) -> str:
+    """Undo :func:`collapse_nested` in a translated text: ``⟦1⟧`` → ``⟦1⟧⟦2⟧`` and ``⟦/1⟧`` →
+    ``⟦/2⟧⟦/1⟧``. A text with stray brackets is returned unchanged (validation rejects it)."""
+    if not mapping:
+        return text
+    tokens, problems = tokenize(text)
+    if problems:
+        return text
+    expanded: list[Token] = []
+    for token in tokens:
+        inner = mapping.get(token.n, ()) if token.kind in ("open", "close") else ()
+        if token.kind == "open":
+            expanded += [token, *(Token("open", n) for n in inner)]
+        elif token.kind == "close":
+            expanded += [*(Token("close", n) for n in reversed(inner)), token]
+        else:
+            expanded.append(token)
+    return render(expanded)
+
+
 # ---------------------------------------------------------------- lxml encode / decode
 
 

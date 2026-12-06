@@ -1,0 +1,254 @@
+/**
+ * The Glossary and style sheet, opened from the Translate screen: run the analysis, edit its style
+ * notes (`stages.analyze.style_notes` of `pipeline.yaml`) and the glossary (`glossary.yaml`).
+ * Saving writes only what changed: the style notes over the stored `pipeline.yaml` (read again
+ * first, so nothing else in it is overwritten) and the glossary (`PUT .../glossary`); the server's
+ * validation errors appear next to their fields. With unsaved changes, "Save and analyze" saves
+ * them before the analysis runs.
+ */
+import { AlertCircle, Loader2, Sparkles } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Textarea } from '@/components/ui/textarea'
+import { getT, useT } from '@/i18n'
+import { ApiError, api, reportError } from '@/lib/api/client'
+import type { GlossaryEntry, ProjectOut } from '@/lib/api/types'
+import { cleanGlossary, fieldId, glossaryPath, mapFieldErrors, sameData } from '@/lib/configForm'
+import { formatDateTime } from '@/lib/format'
+import { Field, Section } from './formParts'
+import { GlossaryEditor } from './GlossaryEditor'
+import { cellId, toRows, type GlossaryRow } from './glossaryRows'
+import type { Analysis } from './useAnalysis'
+
+const NOTES = 'stages.analyze.style_notes'
+
+interface Props {
+  book: ProjectOut
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  analysis: Analysis
+  /** A translation runs: the analysis must wait. */
+  jobRunning: boolean
+  /** After a save. */
+  onSaved: () => void
+}
+
+export function GlossarySheet({ book, open, onOpenChange, analysis, jobRunning, onSaved }: Props) {
+  const tt = useT().book
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="w-[44rem] gap-0 sm:max-w-[44rem]" aria-describedby="glossary-sheet-description">
+        <SheetHeader className="border-b border-border">
+          <SheetTitle>{tt.analysis.title}</SheetTitle>
+          <SheetDescription id="glossary-sheet-description">{tt.glossarySheet.description(book.title)}</SheetDescription>
+        </SheetHeader>
+        {/* Mounted while open: every opening starts from the saved glossary. */}
+        {open && <GlossaryForm book={book} analysis={analysis} jobRunning={jobRunning} onSaved={onSaved} onClose={() => onOpenChange(false)} />}
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+interface Loaded {
+  notes: string
+  savedNotes: string
+  rows: GlossaryRow[]
+  savedGlossary: GlossaryEntry[]
+}
+
+function GlossaryForm({ book, analysis, jobRunning, onSaved, onClose }: Pick<Props, 'book' | 'analysis' | 'jobRunning' | 'onSaved'> & { onClose: () => void }) {
+  const [form, setForm] = useState<Loaded | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [otherErrors, setOtherErrors] = useState<string[]>([])
+  const [saving, setSaving] = useState(false)
+  // Re-renders with the language: the dates follow it.
+  const tt = useT()
+  const t = tt.book.glossarySheet
+  const ta = tt.book.analysis
+
+  const load = async () => {
+    const [pipeline, glossary] = await Promise.all([api.pipeline(book.slug, { toast: false }), api.glossary(book.slug, { toast: false })])
+    const notes = pipeline.stages.analyze?.style_notes ?? ''
+    setForm({ notes, savedNotes: notes, rows: toRows(glossary.entries), savedGlossary: cleanGlossary(glossary.entries) })
+  }
+
+  // Load once per opening (the form is mounted while the sheet is open).
+  const loadOnce = useRef(load)
+  useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
+    loadOnce.current().catch((error: unknown) => setLoadError(error instanceof Error ? error.message : String(error)))
+  }, [])
+
+  if (loadError)
+    return (
+      <div role="alert" className="m-4 flex gap-2.5 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[0.85rem]">
+        <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+        <p>{t.loadFailed(loadError)}</p>
+      </div>
+    )
+  if (!form)
+    return (
+      <div className="grid flex-1 place-items-center text-muted-foreground" role="status">
+        <Loader2 className="size-5 animate-spin" aria-label={t.loading} />
+      </div>
+    )
+
+  const { rows } = form
+  const entries = cleanGlossary(rows.map((r) => r.entry))
+  const notesDirty = form.notes !== form.savedNotes
+  const glossaryDirty = !sameData(entries, form.savedGlossary)
+  const dirty = notesDirty || glossaryDirty
+  const analyzing = analysis.running
+
+  const showErrors = (error: unknown, scope: 'pipeline' | 'glossary') => {
+    if (error instanceof ApiError && error.fields.length > 0) {
+      const fields = scope === 'glossary' ? error.fields.map((f) => ({ ...f, path: glossaryPath(f.path) ?? f.path })) : error.fields
+      const mapped = mapFieldErrors(fields, (path) => path === NOTES || path.startsWith('glossary.'))
+      setErrors(mapped.byField)
+      setOtherErrors(mapped.other)
+      toast.error(getT().book.glossarySheet.needsFixing)
+      const first = Object.keys(mapped.byField)[0]
+      if (first) {
+        const match = /^glossary\.(\d+)\.(\w+)$/.exec(first)
+        const id = match ? cellId(Number(match[1]), match[2]) : fieldId(first)
+        requestAnimationFrame(() => document.getElementById(id)?.focus())
+      }
+    } else {
+      reportError(error)
+    }
+  }
+
+  /** Save what changed; resolves `true` when everything was saved. `quiet`: no "saved" toast. */
+  const save = async (quiet = false): Promise<boolean> => {
+    setSaving(true)
+    setErrors({})
+    setOtherErrors([])
+    if (notesDirty) {
+      try {
+        // The stored settings, so only the style notes change.
+        const current = await api.pipeline(book.slug, { toast: false })
+        const stored = await api.savePipeline(
+          book.slug,
+          { ...current, stages: { ...current.stages, analyze: { ...current.stages.analyze, style_notes: form.notes } } },
+          { toast: false },
+        )
+        const notes = stored.stages.analyze?.style_notes ?? ''
+        setForm((f) => (f ? { ...f, notes, savedNotes: notes } : f))
+      } catch (error) {
+        showErrors(error, 'pipeline')
+        setSaving(false)
+        return false
+      }
+    }
+    if (glossaryDirty) {
+      try {
+        const glossary = await api.saveGlossary(book.slug, entries, { toast: false })
+        setForm((f) => (f ? { ...f, rows: toRows(glossary.entries), savedGlossary: cleanGlossary(glossary.entries) } : f))
+      } catch (error) {
+        showErrors(error, 'glossary')
+        setSaving(false)
+        if (notesDirty) onSaved()
+        return false
+      }
+    }
+    setSaving(false)
+    onSaved()
+    if (!quiet) {
+      const done = getT().book.glossarySheet
+      toast(done.saved, { description: done.savedText })
+    }
+    return true
+  }
+
+  const analyze = async () => {
+    if (dirty && !(await save(true))) return
+    if (await analysis.run()) await load()
+  }
+
+  const status = analyzing
+    ? ta.running
+    : jobRunning
+      ? ta.waits
+      : book.analyzed_at
+        ? `${ta.analyzedOn(formatDateTime(book.analyzed_at))}.`
+        : `${ta.notAnalyzed}.`
+
+  return (
+    <>
+      <form
+        id="glossary-sheet-form"
+        className="flex-1 space-y-8 overflow-y-auto px-4 py-5"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault()
+          void save()
+        }}
+      >
+        <Section title={t.sections.analysis} description={ta.entriesKept}>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" variant="outline" size="sm" onClick={() => void analyze()} disabled={analyzing || saving || jobRunning}>
+              {analyzing ? <Loader2 className="animate-spin" /> : <Sparkles />} {dirty ? ta.saveAndRun : book.analyzed_at ? ta.runAgain : ta.run}
+            </Button>
+            <span className="text-xs text-muted-foreground" aria-live="polite">
+              {status}
+            </span>
+          </div>
+          <Field label={t.styleNotes} path={NOTES} error={errors[NOTES]} hint={t.styleNotesHint}>
+            <Textarea
+              id={fieldId(NOTES)}
+              rows={4}
+              maxLength={10000}
+              disabled={analyzing}
+              aria-invalid={!!errors[NOTES] || undefined}
+              value={form.notes}
+              onChange={(e) => {
+                const notes = e.target.value
+                setForm((f) => (f ? { ...f, notes } : f))
+              }}
+            />
+          </Field>
+        </Section>
+
+        <Section
+          title={t.sections.glossary}
+          aside={<span className="text-xs text-muted-foreground tabular">{ta.terms(rows.length)}</span>}
+          description={t.glossaryText}
+        >
+          <GlossaryEditor
+            rows={rows}
+            onChange={(next) => setForm((f) => (f ? { ...f, rows: next } : f))}
+            errors={errors}
+            filename={`${book.slug}-glossary.csv`}
+            disabled={analyzing}
+            filterable
+          />
+        </Section>
+
+        {otherErrors.length > 0 && (
+          <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-[0.85rem]">
+            <p className="font-medium">{t.couldNotSave}</p>
+            <ul className="mt-1 list-disc pl-5">
+              {otherErrors.map((m) => (
+                <li key={m}>{m}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </form>
+      <SheetFooter className="flex-row items-center justify-end border-t border-border">
+        <p className="mr-auto text-xs text-muted-foreground" aria-live="polite">
+          {dirty ? t.unsaved : t.allSaved}
+        </p>
+        <Button type="button" variant="ghost" onClick={onClose}>
+          {dirty ? t.discard : tt.common.close}
+        </Button>
+        <Button type="submit" form="glossary-sheet-form" disabled={!dirty || saving || analyzing}>
+          {saving && <Loader2 className="animate-spin" />} {tt.common.save}
+        </Button>
+      </SheetFooter>
+    </>
+  )
+}

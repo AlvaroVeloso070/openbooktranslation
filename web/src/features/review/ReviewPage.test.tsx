@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useLocale } from '@/i18n'
 import type { BlockOut, ProjectOut } from '@/lib/api/types'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { block, counts, finding, jsonResponse, project, summary } from '@/lib/testing/fixtures'
@@ -386,6 +387,28 @@ describe('Review', () => {
     expect(await screen.findByText('Checked 9 paragraphs: 2 findings in 1.')).toBeInTheDocument()
     expect(server.calls(`POST ${BASE}/qa`)).toHaveLength(1)
     await waitFor(() => expect(server.calls(`GET ${BASE}/findings`)).toHaveLength(2))
+  })
+
+  it('speaks the chosen language, and follows a change while open', async () => {
+    useLocale.setState({ locale: 'es' })
+    serve()
+    const { user } = renderApp(`/books/${SLUG}/review`)
+    const rail = await screen.findByRole('navigation', { name: 'Capítulos' })
+    reach(0)
+    await waitFor(() => expect(paragraph('0000-00002')).toBeInTheDocument())
+    expect(rail).toHaveTextContent('9 de 10 párrafos traducidos')
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('10 párrafos · 2 requieren atención'))
+    expect(within(paragraph('0000-00002')).getByText('Sin traducir')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Requieren atención/ })).toBeInTheDocument()
+    await user.click(paragraph('0000-00001'))
+    expect(within(paragraph('0000-00001')).getByRole('button', { name: 'Marcar como correcto' })).toBeInTheDocument()
+
+    // The rows are memoized: they still re-render in the new language.
+    act(() => useLocale.setState({ locale: 'pt' }))
+    expect(within(paragraph('0000-00002')).getByText('Não traduzido')).toBeInTheDocument()
+    expect(within(paragraph('0000-00001')).getByRole('button', { name: 'Marcar como correto' })).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Buscar no texto' })).toBeInTheDocument()
+    expect(rail).toHaveTextContent('9 de 10 parágrafos traduzidos')
   })
 
   it('has nothing to show before the translation starts', async () => {

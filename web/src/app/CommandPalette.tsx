@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useMatch, useNavigate } from 'react-router'
 import { CoverArt } from '@/components/CoverArt'
 import { requestQuit } from '@/features/system/quit'
+import { useT } from '@/i18n'
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from '@/components/ui/command'
 import { percentLabel } from '@/lib/progress'
 import { switchTheme, useResolvedTheme } from '@/lib/theme'
@@ -28,6 +29,8 @@ export function CommandPalette() {
   const navigate = useNavigate()
   const theme = useResolvedTheme()
   const mod = modKey()
+  const t = useT()
+  const p = t.shell.palette
 
   const run = (fn: () => void) => {
     set({ paletteOpen: false })
@@ -35,26 +38,26 @@ export function CommandPalette() {
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={(o) => set({ paletteOpen: o })} title="Search" description="Find a book or an action">
+    <CommandDialog open={open} onOpenChange={(o) => set({ paletteOpen: o })} title={p.title} description={p.description}>
       <Command>
-        <CommandInput placeholder="Find a book or an action…" />
+        <CommandInput placeholder={p.placeholder} />
         <CommandList>
-          <CommandEmpty>Nothing matches. Try a title, an author or an action.</CommandEmpty>
+          <CommandEmpty>{p.empty}</CommandEmpty>
           {current && (
             <CommandGroup heading={current.title}>
               {BOOK_SECTIONS.map((section) => (
                 <CommandItem
                   key={section.id}
-                  value={`${section.label} ${current.title}`}
+                  value={`${t.shell.sections[section.id]} ${current.title}`}
                   onSelect={() => run(() => navigate(bookPath(current.slug, section.id)))}
                 >
-                  {SECTION_ICON[section.id]} {section.label}
+                  {SECTION_ICON[section.id]} {t.shell.sections[section.id]}
                 </CommandItem>
               ))}
             </CommandGroup>
           )}
           {books.length > 0 && (
-            <CommandGroup heading="Books">
+            <CommandGroup heading={p.books}>
               {books.map((b) => (
                 <CommandItem key={b.slug} value={`${b.title} ${b.authors.join(' ')} ${b.slug}`} onSelect={() => run(() => navigate(bookPath(b.slug)))}>
                   <CoverArt slug={b.slug} title={b.title} author={b.authors[0]} url={b.cover_url} className="w-4 rounded-[1px_2px_2px_1px]" />
@@ -65,27 +68,24 @@ export function CommandPalette() {
               ))}
             </CommandGroup>
           )}
-          <CommandGroup heading="Actions">
+          <CommandGroup heading={p.actions}>
             <CommandItem onSelect={() => run(() => navigate('/'))}>
-              <Library /> Go to the library
+              <Library /> {p.goToLibrary}
             </CommandItem>
             <CommandItem onSelect={() => run(pickBookFile)}>
-              <FilePlus2 /> Add a book
+              <FilePlus2 /> {p.addBook}
             </CommandItem>
             <CommandItem onSelect={() => run(() => useUi.getState().openSettings())}>
-              <Settings /> Open settings <CommandShortcut>{mod},</CommandShortcut>
+              <Settings /> {p.openSettings} <CommandShortcut>{mod},</CommandShortcut>
             </CommandItem>
-            <CommandItem
-              value="Set up an engine assistant install sign in onboarding"
-              onSelect={() => run(() => useUi.getState().set({ onboardingOpen: true }))}
-            >
-              <Sparkles /> Set up an engine…
+            <CommandItem value={p.setUpEngineKeywords} onSelect={() => run(() => useUi.getState().set({ onboardingOpen: true }))}>
+              <Sparkles /> {p.setUpEngine}
             </CommandItem>
             <CommandItem onSelect={() => run(() => switchTheme(theme === 'dark' ? 'light' : 'dark'))}>
-              {theme === 'dark' ? <Sun /> : <Moon />} Switch to the {theme === 'dark' ? 'Paper' : 'Graphite'} theme
+              {theme === 'dark' ? <Sun /> : <Moon />} {theme === 'dark' ? p.toPaper : p.toGraphite}
             </CommandItem>
-            <CommandItem value="Quit OpenBookTranslation stop exit close" onSelect={() => run(requestQuit)}>
-              <Power /> Quit OpenBookTranslation
+            <CommandItem value={p.quitKeywords} onSelect={() => run(requestQuit)}>
+              <Power /> {p.quit}
             </CommandItem>
           </CommandGroup>
         </CommandList>

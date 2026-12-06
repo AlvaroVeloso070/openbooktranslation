@@ -5,19 +5,15 @@
  * not installed), 4. Sign in (only when the engine is installed but not ready: the vendor's
  * sign-in, the API key, or Ollama's model), 5. Updates (only while `updates.auto` has no
  * answer), 6. Done. Every step can be skipped; one that does not apply is passed over.
+ *
+ * The steps' names and the cards' words are in the `onboarding` messages (`steps`, `choices`),
+ * looked up by id when the assistant renders.
  */
 import type { HealthStatus } from '@/lib/api/types'
 
 export type StepId = 'welcome' | 'choose' | 'install' | 'signin' | 'updates' | 'done'
 
-export const STEPS: readonly { id: StepId; label: string }[] = [
-  { id: 'welcome', label: 'Welcome' },
-  { id: 'choose', label: 'Your AI' },
-  { id: 'install', label: 'Install' },
-  { id: 'signin', label: 'Sign in' },
-  { id: 'updates', label: 'Updates' },
-  { id: 'done', label: 'Done' },
-]
+export const STEPS: readonly { id: StepId }[] = [{ id: 'welcome' }, { id: 'choose' }, { id: 'install' }, { id: 'signin' }, { id: 'updates' }, { id: 'done' }]
 
 export interface StepContext {
   /** The engine picked in step 2 (null: none). */
@@ -49,13 +45,16 @@ export function nextStep(current: StepId, ctx: StepContext): StepId {
   return 'done'
 }
 
-/** The services people know, and the engine each one means (the cards of step 2). */
-export const CHOICES: readonly { engine: string; title: string; text: string }[] = [
-  { engine: 'claude-subscription', title: 'Claude Pro or Max', text: 'Your Claude plan, through Claude’s own command-line tool.' },
-  { engine: 'codex-cli', title: 'ChatGPT', text: 'Your ChatGPT plan, through OpenAI’s Codex CLI.' },
-  { engine: 'gemini-cli', title: 'A Google account', text: 'Gemini through Google’s Gemini CLI, with a Gemini API key or a Code Assist license.' },
-  { engine: 'ollama', title: 'Free and offline', text: 'Open models that run on this computer with Ollama. Needs a few GB of disk space.' },
-  { engine: 'anthropic-api', title: 'An Anthropic API key', text: 'Pay as you go, with a key from the Anthropic Console.' },
+/** The engines of the cards of step 2 (each card's title and text name the service people know). */
+export type ChoiceEngine = 'claude-subscription' | 'codex-cli' | 'gemini-cli' | 'ollama' | 'anthropic-api'
+
+/** The services people know, and the engine each one means (the cards of step 2, in order). */
+export const CHOICES: readonly { engine: ChoiceEngine }[] = [
+  { engine: 'claude-subscription' },
+  { engine: 'codex-cli' },
+  { engine: 'gemini-cli' },
+  { engine: 'ollama' },
+  { engine: 'anthropic-api' },
 ]
 
 /**

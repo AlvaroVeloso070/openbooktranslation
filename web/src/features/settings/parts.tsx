@@ -3,6 +3,7 @@ import { AlertCircle, Loader2, RotateCcw } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useT } from '@/i18n'
 import { numberProblem, type SchemaField } from '@/lib/pipelineDefaults'
 import { cn } from '@/lib/utils'
 import { useAppSettings } from '@/stores/appSettings'
@@ -91,19 +92,22 @@ export function Alert({ children, tone = 'danger' }: { children: ReactNode; tone
 
 /** Shows the panel once the settings are loaded; a spinner before, and the error with "Try again". */
 export function SettingsGate({ panel, children }: { panel: SettingsPanel; children: ReactNode }) {
+  const t = useT()
   if (panel.settings) return <>{children}</>
   if (panel.status === 'error')
     return (
       <Alert>
-        <p>The settings could not be loaded. {panel.loadError?.message}</p>
+        <p>
+          {t.settings.parts.loadFailed} {panel.loadError?.message}
+        </p>
         <Button size="sm" variant="outline" className="mt-2" onClick={() => void useAppSettings.getState().load()}>
-          Try again
+          {t.common.retry}
         </Button>
       </Alert>
     )
   return (
     <div className="grid place-items-center py-12 text-muted-foreground" role="status">
-      <Loader2 className="size-5 animate-spin" aria-label="Loading the settings" />
+      <Loader2 className="size-5 animate-spin" aria-label={t.settings.dialog.loading} />
     </div>
   )
 }
@@ -174,13 +178,14 @@ export function NumberField({
 
 /** "Use the approach's values": removes this panel's keys from `pipeline_defaults`. */
 export function ResetDefaults({ panel, paths, presetLabel }: { panel: SettingsPanel; paths: string[]; presetLabel: string }) {
-  const any = paths.some((p) => panel.isSet(p))
-  if (!any) return <p className="text-[0.8rem] text-muted-foreground">These follow the “{presetLabel}” approach until you change them.</p>
+  const p = useT().settings.parts
+  const any = paths.some((path) => panel.isSet(path))
+  if (!any) return <p className="text-[0.8rem] text-muted-foreground">{p.follows(presetLabel)}</p>
   return (
     <div className="flex items-center justify-between gap-4">
-      <p className="text-[0.8rem] text-muted-foreground">Changed here: new books use these instead of the “{presetLabel}” approach.</p>
+      <p className="text-[0.8rem] text-muted-foreground">{p.changed(presetLabel)}</p>
       <Button size="sm" variant="ghost" onClick={() => void panel.resetDefaults(paths)}>
-        <RotateCcw /> Use the approach’s values
+        <RotateCcw /> {p.useApproach}
       </Button>
     </div>
   )

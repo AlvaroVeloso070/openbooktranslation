@@ -1,17 +1,14 @@
 /** The Library screen's search, filter and sort (pure, so they are tested without the UI). */
 import type { LibraryBook } from '@/lib/api/types'
 import type { LiveCounts } from '@/stores/library'
+import { getT } from '@/i18n'
 import { bookStatus, percent, type BookStatus } from '@/lib/progress'
 
 export type LibraryFilter = 'all' | 'progress' | 'done' | 'new'
 export type LibrarySort = 'recent' | 'title' | 'progress'
 
-export const FILTER_LABEL: Record<LibraryFilter, string> = {
-  all: 'All',
-  progress: 'In progress',
-  done: 'Translated',
-  new: 'Not started',
-}
+/** The filters, in the order the Library shows them (labels: `t.library.filters`). */
+export const FILTERS: readonly LibraryFilter[] = ['all', 'progress', 'done', 'new']
 
 export function statusOf(book: LibraryBook): BookStatus {
   return bookStatus(book.progress, book.latest_job)
@@ -74,5 +71,5 @@ export function activeBooks(books: readonly LibraryBook[]): LibraryBook[] {
 export function chaptersLabel(book: LibraryBook): string | null {
   const n = book.chapters
   if (n <= 0) return null
-  return n === 1 ? '1 chapter' : `${n} chapters`
+  return getT().library.chapters(n)
 }

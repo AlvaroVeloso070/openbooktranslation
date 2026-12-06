@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BookMetadataIn, BookMetadataOut, ProjectOut } from '@/lib/api/types'
+import { useLocale } from '@/i18n'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { config, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { exportExtension } from './fileName'
@@ -90,6 +91,22 @@ describe('Export: title and author', () => {
 
     await user.click(screen.getByRole('radio', { name: /Bilingual EPUB/ }))
     expect(screen.getByTestId('metadata-file-name')).toHaveTextContent('Files are named “Three Fables - Aesop.bilingual.epub”')
+  })
+
+  it('follows the interface language', async () => {
+    setup(SUGGESTED)
+    const { user } = await openExport()
+    act(() => useLocale.setState({ locale: 'pt' }))
+    expect(screen.getByTestId('metadata-origin')).toHaveTextContent('Sugerido pelo mecanismo')
+    expect(screen.getByTestId('metadata-file-name')).toHaveTextContent('Os arquivos se chamam “Três Fábulas de Esopo - Esopo.epub”')
+    await user.click(within(card()).getByRole('button', { name: 'Editar' }))
+    const form = screen.getByRole('form', { name: 'Editar o título e os autores' })
+    expect(within(form).getByLabelText('Título')).toHaveValue('Três Fábulas de Esopo')
+    expect(within(form).getByRole('textbox', { name: 'Autor 1' })).toHaveValue('Esopo')
+
+    act(() => useLocale.setState({ locale: 'es' }))
+    expect(within(form).getByRole('button', { name: 'Quitar autor 1' })).toBeInTheDocument()
+    expect(within(form).getByRole('button', { name: 'Añadir autor' })).toBeInTheDocument()
   })
 
   it('names the origin of a suggested and of an edited title', async () => {

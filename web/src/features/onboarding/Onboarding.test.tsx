@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SIGN_IN_POLL_MS } from '@/features/engineSetup/hooks'
+import { useLocale } from '@/i18n'
 import type { SettingsOut } from '@/features/settings/settingsApi'
 import type { EngineHealthOut, HealthStatus } from '@/lib/api/types'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
@@ -69,6 +70,32 @@ describe('first start', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Not now' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
     await waitFor(async () => expect(await puts()).toEqual([{ onboarding_completed: true }]))
+  })
+
+  it('switches to the language picked on the welcome step at once', async () => {
+    setup()
+    const { user } = renderApp('/')
+    const dialog = await assistant()
+    await user.click(within(dialog).getByRole('radio', { name: 'Português' }))
+    expect(useLocale.getState().locale).toBe('pt')
+    expect(within(dialog).getByRole('heading', { name: 'Boas-vindas ao OpenBookTranslation' })).toBeInTheDocument()
+    expect(within(dialog).getByText(/^Ele traduz livros inteiros/)).toBeInTheDocument()
+    expect(within(dialog).getByRole('list', { name: 'Etapas da configuração' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Etapa 1 de 6')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('heading', { name: 'Welcome to OpenBookTranslation' })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Configurar o OpenBookTranslation' })).toBe(dialog)
+
+    // The next step speaks Portuguese too, with the engines' statuses.
+    await user.click(within(dialog).getByRole('button', { name: 'Começar' }))
+    expect(await within(dialog).findByRole('heading', { name: 'Qual IA você já usa?' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('radio', { name: /^Claude Pro ou Max/ })).toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getByTestId('choice-claude-subscription')).toHaveTextContent('Não instalado'))
+    expect(within(dialog).getByRole('button', { name: 'Pular esta etapa' })).toBeInTheDocument()
+
+    // And back to English.
+    await user.click(within(dialog).getByRole('button', { name: 'Voltar' }))
+    await user.click(await within(dialog).findByRole('radio', { name: 'English' }))
+    expect(within(dialog).getByRole('heading', { name: 'Welcome to OpenBookTranslation' })).toBeInTheDocument()
   })
 
   it('does not open once onboarding is done, nor when the settings cannot be read', async () => {
@@ -181,7 +208,7 @@ describe('the steps', () => {
     healths = { 'claude-subscription': ['not_installed'], 'anthropic-api': ['auth_required'], ollama: [healthOut('ollama', 'error', 'No model.')] }
     setup(
       { updates: { auto: false, last_check: null } },
-      { 'GET /api/engines/ollama/models/recommended': { name: 'gemma3:4b', size: '3.4 GB', description: 'Small.', installed: true } },
+      { 'GET /api/engines/ollama/models/recommended': { name: 'gemma4:e4b', size: '6.6 GB', description: 'Small.', installed: true } },
     )
     const { user } = renderApp('/')
     const dialog = await assistant()
@@ -197,12 +224,12 @@ describe('the steps', () => {
     await waitFor(() => expect(within(dialog).getByTestId('choice-ollama')).toHaveTextContent('Needs a model'))
     await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
     expect(await within(dialog).findByRole('heading', { name: 'Download a model' })).toBeInTheDocument()
-    expect(await within(dialog).findByText(/gemma3:4b is downloaded/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/gemma4:e4b is downloaded/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Skip this step' }))
     // The downloaded model becomes the default one with Ollama.
     expect(await within(dialog).findByText(/Ollama is not ready yet/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Finish' }))
-    await waitFor(async () => expect(await puts()).toEqual([{ onboarding_completed: true, default_engine: 'ollama', default_model: 'gemma3:4b' }]))
+    await waitFor(async () => expect(await puts()).toEqual([{ onboarding_completed: true, default_engine: 'ollama', default_model: 'gemma4:e4b' }]))
   })
 
   it('can skip everything, and Add a book opens the file picker', async () => {

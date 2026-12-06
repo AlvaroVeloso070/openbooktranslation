@@ -11,6 +11,7 @@
  * chapters arrive.
  */
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { useT } from '@/i18n'
 import { api } from '@/lib/api/client'
 import type { BlockOut, DocumentOut } from '@/lib/api/types'
 import type { TocEntry } from '@/lib/foliate'
@@ -76,6 +77,9 @@ async function loadChapter(slug: string, idx: number): Promise<BlockOut[]> {
 }
 
 export function ParallelView({ slug, documents, from, to, look, start, onPosition, onToc, ref }: Props) {
+  const t = useT()
+  const p = t.preview.parallel
+  const chapterName = p.chapter
   const scroller = useRef<HTMLDivElement>(null)
   const sections = useRef<(HTMLElement | null)[]>([])
   const [loaded, setLoaded] = useState<Record<number, Loaded>>({})
@@ -91,13 +95,13 @@ export function ParallelView({ slug, documents, from, to, look, start, onPositio
           idx: d.idx,
           href: d.href,
           numeral: rest.length ? num : null,
-          title: rest.length ? rest.join('. ') : (d.title ?? `Chapter ${d.idx + 1}`),
-          label: d.title ?? `Chapter ${d.idx + 1}`,
+          title: rest.length ? rest.join('. ') : (d.title ?? chapterName(d.idx + 1)),
+          label: d.title ?? chapterName(d.idx + 1),
           blocks: d.blocks,
           size: d.tokens > 0 ? d.tokens : d.blocks,
         }
       }),
-    [documents],
+    [documents, chapterName],
   )
   const starts = useMemo(() => startFractions(chapters.map((c) => c.size)), [chapters])
   const blocksBefore = useMemo(() => chapters.map((_, i) => chapters.slice(0, i).reduce((n, c) => n + c.blocks, 0)), [chapters])
@@ -313,15 +317,15 @@ export function ParallelView({ slug, documents, from, to, look, start, onPositio
       onScroll={onScroll}
       tabIndex={0}
       role="region"
-      aria-label="Original and translation side by side"
+      aria-label={p.region}
       className="absolute inset-0 animate-in overflow-y-auto fade-in outline-none duration-300"
       // The view keeps its place itself when chapters arrive (see `holdPlace`).
       style={{ background: look.colors.bg, color: look.colors.fg, overflowAnchor: 'none' }}
     >
       <div className="mx-auto w-full max-w-[96rem]" style={{ paddingInline: PADDING[look.margin] }}>
         <div className="sticky top-0 z-10 grid grid-cols-2 gap-x-[6%] py-2 text-[0.8rem]" style={{ background: look.colors.bg, color: look.colors.muted }}>
-          <span>{langName(from)} · original</span>
-          <span>{langName(to)} · translation</span>
+          <span>{p.originalHeader(langName(from))}</span>
+          <span>{p.translationHeader(langName(to))}</span>
         </div>
         {chapters.map((c, i) => {
           const state = loaded[c.idx]
@@ -350,13 +354,13 @@ export function ParallelView({ slug, documents, from, to, look, start, onPositio
               )}
               {state === 'error' ? (
                 <p className="italic" style={{ ...style, color: look.colors.muted }}>
-                  This chapter could not be loaded.{' '}
+                  {p.chapterError}{' '}
                   <button type="button" className="underline underline-offset-4" onClick={() => load(i, true)}>
-                    Try again
+                    {t.common.retry}
                   </button>
                 </p>
               ) : !blocks ? (
-                <p className="sr-only">Loading {c.label}…</p>
+                <p className="sr-only">{p.loadingChapter(c.label)}</p>
               ) : (
                 blocks.map((b) => <Row key={b.id} block={b} chapter={i} from={from} to={to} look={look} />)
               )}
@@ -369,6 +373,7 @@ export function ParallelView({ slug, documents, from, to, look, start, onPositio
 }
 
 function Row({ block: b, chapter, from, to, look }: { block: BlockOut; chapter: number; from: string | null; to: string; look: ReaderLook }) {
+  const p = useT().preview.parallel
   const heading = b.kind === 'heading'
   return (
     <div
@@ -401,7 +406,7 @@ function Row({ block: b, chapter, from, to, look }: { block: BlockOut; chapter: 
             </p>
           ) : (
             <p className="italic" style={{ color: look.colors.muted }}>
-              Not translated yet.
+              {p.notTranslated}
             </p>
           )}
         </>

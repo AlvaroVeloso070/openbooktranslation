@@ -17,20 +17,28 @@ test('analyze, translate with the Careful preset, see findings and corrections, 
   await expect(sheet.getByRole('switch', { name: 'Let the engine correct its translation' })).toBeChecked()
   await sheet.getByRole('combobox', { name: 'Paragraphs to send' }).click()
   await page.getByRole('option', { name: 'All of them (more requests)' }).click()
-  await expect(sheet.getByRole('button', { name: 'Run analysis now' })).toBeDisabled()
   await sheet.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(sheet.getByText('All changes saved')).toBeVisible()
-
-  // Run the analysis now: new glossary entries and style notes.
-  await sheet.getByRole('button', { name: 'Run analysis now' }).click()
-  await expect(toasts(page).getByText('Analysis done: 2 new glossary entries')).toBeVisible()
-  await expect(sheet.getByRole('textbox', { name: 'Term 1' })).toHaveValue('Fox')
-  await expect(sheet.getByRole('textbox', { name: 'Translation 1' })).toHaveValue('Raposa')
-  await expect(sheet.getByText('From the analysis · name')).toHaveCount(2)
-  await expect(sheet.getByRole('textbox', { name: 'Style notes' })).toHaveValue('Plain, lively fable prose for young readers.')
-  await expect(sheet.getByText(/Last analyzed/)).toBeVisible()
   await sheet.getByRole('button', { name: 'Close' }).first().click()
   await expect(sheet).toBeHidden()
+
+  // The Glossary and style card: run the analysis now, for new glossary entries and style notes.
+  const card = page.getByRole('region', { name: 'Glossary and style' })
+  await expect(card.getByTestId('analysis-status')).toContainText('It runs on its own before the first translation.')
+  await card.getByRole('button', { name: 'Run analysis' }).click()
+  await expect(toasts(page).getByText('Analysis done: 2 new glossary entries')).toBeVisible()
+  await expect(card.getByTestId('analysis-status')).toContainText('2 terms (2 from the analysis) · With style notes · Analyzed')
+
+  // Its sheet shows them.
+  await card.getByRole('button', { name: 'Edit glossary' }).click()
+  const glossary = page.getByRole('dialog', { name: 'Glossary and style' })
+  await expect(glossary.getByRole('textbox', { name: 'Term 1' })).toHaveValue('Fox')
+  await expect(glossary.getByRole('textbox', { name: 'Translation 1' })).toHaveValue('Raposa')
+  await expect(glossary.getByText('From the analysis · name')).toHaveCount(2)
+  await expect(glossary.getByRole('textbox', { name: 'Style notes' })).toHaveValue('Plain, lively fable prose for young readers.')
+  await expect(glossary.getByText(/^Analyzed /)).toBeVisible()
+  await glossary.getByRole('button', { name: 'Close' }).first().click()
+  await expect(glossary).toBeHidden()
 
   // Translate: the review runs after the translation and corrects every paragraph.
   await page.getByRole('button', { name: 'Start translation' }).click()

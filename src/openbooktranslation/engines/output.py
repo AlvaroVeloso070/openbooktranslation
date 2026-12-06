@@ -5,10 +5,12 @@ or :func:`validate_translation_payload` (already-decoded JSON), so all engines r
 same things with the same :class:`~openbooktranslation.engines.errors.InvalidOutput` reasons.
 
 Placeholder checks delegate to :func:`openbooktranslation.placeholders.validate` (E01). The
-engine only sees block texts, so the expected placeholders are read from the source text;
-the pipeline re-checks each translation against the block's stored spans before saving it
-(:func:`check_spans`), mapping :class:`~openbooktranslation.placeholders.PlaceholderError` to
-``InvalidOutput``.
+engine only sees block texts, so the expected placeholders are read from the source text, and
+placeholders the source does not have are dropped first (:func:`drop_unknown_placeholders`).
+When only some blocks break their placeholders, the :class:`InvalidOutput` carries the valid
+ones (``valid``). The pipeline re-checks each translation against the block's stored spans
+before saving it (:func:`check_spans`), mapping
+:class:`~openbooktranslation.placeholders.PlaceholderError` to ``InvalidOutput``.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from openbooktranslation.model import InlineSpan
 
 _FENCE_RE = re.compile(r"```[ \t]*(?:json|JSON)?[ \t]*\r?\n(.*?)\r?\n?[ \t]*```", re.DOTALL)
 _MAX_IDS_IN_MESSAGE = 10
+_MAX_BLOCKS_IN_MESSAGE = 3
 
 
 # ---------------------------------------------------------------------------- placeholders
@@ -59,6 +62,26 @@ def check_placeholders(source: str, translation: str) -> str | None:
     if not problems:
         return None
     return "; ".join(problem.message for problem in problems)
+
+
+def drop_unknown_placeholders(source: str, translation: str) -> str:
+    """``translation`` without the placeholders that ``source`` does not have.
+
+    Models sometimes add placeholders of their own (copied from the context, or invented);
+    removing them loses nothing of the original. Missing, repeated and mis-nested placeholders
+    are left for :func:`check_placeholders` to reject. A text with stray brackets is returned
+    unchanged.
+    """
+    tokens, problems = placeholders.tokenize(translation)
+    if problems:
+        return translation
+    expected = {
+        (token.n, token.kind) for token in placeholders.tokenize(source)[0] if token.kind != "text"
+    }
+    kept = [token for token in tokens if token.kind == "text" or (token.n, token.kind) in expected]
+    if len(kept) == len(tokens):
+        return translation
+    return placeholders.render(kept)
 
 
 def check_spans(block_id: str, translation: str, spans: Sequence[InlineSpan]) -> None:
@@ -110,7 +133,8 @@ def validate_translation_payload(data: Any, request: TranslationRequest) -> dict
 
     Returns block id → text. Raises :class:`InvalidOutput` with a precise reason when the
     shape is wrong, ids differ from the request (duplicate, missing, extra) or a translation
-    breaks placeholders.
+    breaks placeholders (then ``valid`` holds the blocks that kept theirs). Placeholders the
+    source does not have are removed, not rejected.
     """
     if not isinstance(data, dict) or "translations" not in data:
         raise InvalidOutput(
@@ -150,12 +174,21 @@ def validate_translation_payload(data: Any, request: TranslationRequest) -> dict
         raise InvalidOutput(InvalidOutputReason.MISSING_IDS, f"missing ids: {_ids(expected - got)}")
 
     translations = dict(pairs)
+    valid: dict[str, str] = {}  # in request order
+    problems: list[str] = []
     for block in request.blocks:
-        problem = check_placeholders(block.text, translations[block.id])
-        if problem is not None:
-            raise InvalidOutput(InvalidOutputReason.PLACEHOLDERS, f"block {block.id}: {problem}")
-    # Return in request order.
-    return {block.id: translations[block.id] for block in request.blocks}
+        text = drop_unknown_placeholders(block.text, translations[block.id])
+        problem = check_placeholders(block.text, text)
+        if problem is None:
+            valid[block.id] = text
+        else:
+            problems.append(f"block {block.id}: {problem}")
+    if problems:
+        shown = problems[:_MAX_BLOCKS_IN_MESSAGE]
+        if len(problems) > _MAX_BLOCKS_IN_MESSAGE:
+            shown.append(f"… ({len(problems)} blocks)")
+        raise InvalidOutput(InvalidOutputReason.PLACEHOLDERS, " | ".join(shown), valid=valid)
+    return valid
 
 
 def parse_translation_output(raw: str, request: TranslationRequest) -> dict[str, str]:

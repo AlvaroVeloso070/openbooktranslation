@@ -12,13 +12,14 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useT } from '@/i18n'
 import type { LibraryBook } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useLibrary } from '@/stores/library'
 import { pickBookFile } from '@/stores/ui'
 import { BookCard, BookRow, LIST_COLUMNS } from './BookCard'
 import { DeleteBookDialog } from './DeleteBookDialog'
-import { activeBooks, FILTER_LABEL, visibleBooks, type LibraryFilter, type LibrarySort } from './libraryView'
+import { activeBooks, FILTERS, visibleBooks, type LibraryFilter, type LibrarySort } from './libraryView'
 
 /** How often the library refreshes while a book is being translated (progress on the cards). */
 export const LIVE_REFRESH_MS = 5000
@@ -34,6 +35,8 @@ function savedView(): 'grid' | 'list' {
 }
 
 export function LibraryPage() {
+  const t = useT()
+  const l = t.library
   const books = useLibrary((s) => s.books)
   const status = useLibrary((s) => s.status)
   const error = useLibrary((s) => s.error)
@@ -69,77 +72,69 @@ export function LibraryPage() {
 
   return (
     <>
-      <Toolbar title="Library" subtitle={status === 'ready' ? `${books.length} ${books.length === 1 ? 'book' : 'books'}` : undefined}>
+      <Toolbar title={l.title} subtitle={status === 'ready' ? l.books(books.length) : undefined}>
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-faint" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search titles and authors"
-            aria-label="Search titles and authors"
+            placeholder={l.search}
+            aria-label={l.search}
             className="h-7 w-56 rounded-md border border-input bg-foreground/[0.03] pl-7 pr-2 text-[0.9rem] outline-none transition-[width,border-color] duration-300 placeholder:text-faint focus:w-72 focus:border-ring"
           />
         </div>
-        <Segmented
-          aria-label="Show"
-          value={filter}
-          onValueChange={setFilter}
-          items={(Object.keys(FILTER_LABEL) as LibraryFilter[]).map((value) => ({ value, label: FILTER_LABEL[value] }))}
-        />
+        <Segmented aria-label={l.show} value={filter} onValueChange={setFilter} items={FILTERS.map((value) => ({ value, label: l.filters[value] }))} />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Sort">
+            <Button variant="ghost" size="icon-sm" aria-label={l.sort}>
               <ArrowDownUp />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
-            <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+            <DropdownMenuLabel>{l.sortBy}</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={sort} onValueChange={(v) => setSort(v as LibrarySort)}>
-              <DropdownMenuRadioItem value="recent">Recently changed</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="title">Title</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="progress">Progress</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="recent">{l.sorts.recent}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="title">{l.sorts.title}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="progress">{l.sorts.progress}</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
         <Segmented
-          aria-label="View"
+          aria-label={l.view}
           value={view}
           onValueChange={setView}
           items={[
-            { value: 'grid', label: <LayoutGrid />, ariaLabel: 'Covers' },
-            { value: 'list', label: <List />, ariaLabel: 'List' },
+            { value: 'grid', label: <LayoutGrid />, ariaLabel: l.covers },
+            { value: 'list', label: <List />, ariaLabel: l.list },
           ]}
         />
         <Button size="sm" className="ml-1" onClick={pickBookFile}>
-          <Plus /> Add book
+          <Plus /> {l.addBook}
         </Button>
       </Toolbar>
 
       <div className="flex-1 overflow-y-auto">
         {loading ? (
           <div className="grid h-full place-items-center text-muted-foreground" role="status">
-            <Loader2 className="size-5 animate-spin" aria-label="Loading the library" />
+            <Loader2 className="size-5 animate-spin" aria-label={l.loading} />
           </div>
         ) : status === 'error' && books.length === 0 ? (
-          <Empty title="The library could not be loaded" text={error?.message ?? ''}>
+          <Empty title={l.loadFailed} text={error?.message ?? ''}>
             <Button variant="outline" size="sm" className="mt-4" onClick={() => void useLibrary.getState().load()}>
-              <RotateCw /> Try again
+              <RotateCw /> {t.common.retry}
             </Button>
           </Empty>
         ) : books.length === 0 ? (
-          <Empty title="No books here yet" text="Drop an EPUB, PDF, Word, Markdown or text file anywhere in this window to add it.">
+          <Empty title={l.empty} text={l.emptyText}>
             <Button size="sm" className="mt-4" onClick={pickBookFile}>
-              <Plus /> Add book
+              <Plus /> {l.addBook}
             </Button>
           </Empty>
         ) : visible.length === 0 ? (
-          <Empty
-            title={query ? `No book matches “${query}”` : `No books are ${FILTER_LABEL[filter].toLowerCase()}`}
-            text={query ? 'Search looks at titles, authors and file names.' : 'Choose “All” to see every book.'}
-          />
+          <Empty title={query ? l.noMatch(query) : l.noneIn[filter]} text={query ? l.searchHelp : l.chooseAll} />
         ) : view === 'grid' ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-x-7 gap-y-9 px-8 pb-16 pt-7" role="list" aria-label="Books">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-x-7 gap-y-9 px-8 pb-16 pt-7" role="list" aria-label={l.booksList}>
             <AnimatePresence mode="popLayout">
               {visible.map((b, i) => (
                 <BookCard key={b.slug} book={b} index={i} onDelete={setDeleting} />
@@ -150,13 +145,13 @@ export function LibraryPage() {
           <div className="px-5 pb-16 pt-3">
             <div className={cn('grid gap-4 px-3 pb-2 text-[0.8rem] text-faint', LIST_COLUMNS)} aria-hidden>
               <span />
-              <span>Title</span>
-              <span>Languages</span>
-              <span>Format</span>
-              <span>Translated</span>
-              <span className="text-right">Changed</span>
+              <span>{l.columns.title}</span>
+              <span>{l.columns.languages}</span>
+              <span>{l.columns.format}</span>
+              <span>{l.columns.translated}</span>
+              <span className="text-right">{l.columns.changed}</span>
             </div>
-            <div role="list" aria-label="Books">
+            <div role="list" aria-label={l.booksList}>
               <AnimatePresence mode="popLayout">
                 {visible.map((b, i) => (
                   <BookRow key={b.slug} book={b} index={i} onDelete={setDeleting} />
