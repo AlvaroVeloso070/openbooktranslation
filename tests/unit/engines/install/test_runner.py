@@ -22,6 +22,8 @@ from openbooktranslation.engines.install.runner import (
     InstallRunner,
     InstallRunning,
     clean_line,
+    decode_line,
+    fallback_encoding,
     kill_tree,
     spawn_options,
 )
@@ -206,6 +208,29 @@ async def test_a_missing_executable_fails_cleanly(tmp_path: Path) -> None:
     assert "No such file or directory" in finished.message
 
 
+async def test_access_denied_on_windows_suggests_an_antivirus(tmp_path: Path) -> None:
+    # Microsoft Defender blocking a command line surfaces as ERROR_ACCESS_DENIED (5).
+    async def blocked(*_args: str, **_kwargs: object) -> asyncio.subprocess.Process:
+        error = PermissionError(13, "Access denied")
+        setattr(error, "winerror", 5)  # noqa: B010 - only set on Windows by CPython
+        raise error
+
+    runner = make_runner(tmp_path, spawn=blocked)
+    run = runner.start("codex-cli", recipe(), ["powershell", "-Command", "-"], stdin="x\n")
+
+    finished = await finish(runner, run)
+
+    assert finished.status == "failed"
+    assert "Could not start `powershell`: Access denied" in finished.message
+    assert "an antivirus may have blocked it" in finished.message
+
+
+def test_other_start_failures_get_no_antivirus_hint() -> None:
+    message = runner_module.start_failure("npm", PermissionError(13, "Permission denied"))
+
+    assert message == "Could not start `npm`: Permission denied"
+
+
 async def test_the_suite_refuses_to_run_anything_but_its_python_fakes() -> None:
     with pytest.raises(AssertionError, match="real installer"):
         await runner_module.spawn_process("bash", "-c", "curl -fsSL https://claude.ai/install.sh")
@@ -225,6 +250,30 @@ async def test_stdin_is_closed_so_prompts_fail_instead_of_hanging(tmp_path: Path
     await finish(runner, run)
 
     assert lines(run) == ["''"]
+
+
+async def test_stdin_text_is_written_then_closed(tmp_path: Path) -> None:
+    # How a PowerShell one-liner reaches `powershell -Command -` (recipes.stdin_form).
+    runner = make_runner(tmp_path)
+    code = "import sys\nprint(repr(sys.stdin.read()))\n"
+    run = runner.start("codex-cli", recipe(), python(code), stdin="irm x | iex\n")
+
+    finished = await finish(runner, run)
+
+    assert finished.status == "succeeded"
+    assert lines(run) == [repr("irm x | iex\n")]
+
+
+async def test_an_installer_that_ignores_its_stdin_still_finishes(tmp_path: Path) -> None:
+    runner = make_runner(tmp_path)
+    run = runner.start(
+        "codex-cli", recipe(), python("raise SystemExit(2)"), stdin="x" * (8 * 1024 * 1024)
+    )
+
+    finished = await finish(runner, run)
+
+    assert finished.status == "failed"
+    assert finished.exit_code == 2
 
 
 async def test_the_environment_and_working_folder_are_passed(tmp_path: Path) -> None:
@@ -323,3 +372,26 @@ async def test_task_log_rules() -> None:
     assert await log.next_events(4) == []
     with pytest.raises(RuntimeError):
         log.append(InstallLineEvent(seq=5, text="late"))
+
+
+def test_output_that_is_not_utf8_is_read_in_the_console_code_page() -> None:
+    # Windows PowerShell 5.1 writes in the OEM code page: "módulo", "não" in cp850.
+    assert decode_line("módulo".encode(), "cp850") == "módulo"
+    assert decode_line("m\xa2dulo n\xc6o".encode("latin-1"), "cp850") == "módulo não"
+    assert decode_line(b"m\xa2dulo", "no-such-codec") == "m\ufffddulo"
+
+
+def test_the_fallback_encoding_per_os() -> None:
+    assert fallback_encoding("win32") == "oem"
+    assert fallback_encoding("linux") == "utf-8"
+    assert fallback_encoding("darwin") == "utf-8"
+
+
+async def test_the_runner_decodes_console_output(tmp_path: Path) -> None:
+    runner = make_runner(tmp_path, platform="linux")
+    code = "import sys\nsys.stdout.buffer.write(b'caf\\xe9\\n')\n"
+    run = runner.start("codex-cli", recipe(), python(code))
+
+    await finish(runner, run)
+
+    assert lines(run) == ["caf\ufffd"]  # not UTF-8, and the fallback off Windows is UTF-8

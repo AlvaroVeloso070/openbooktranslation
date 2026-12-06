@@ -1165,6 +1165,89 @@
         }
       }
     },
+    "/api/engines/{engine_id}/start": {
+      "post": {
+        "tags": [
+          "engine-setup"
+        ],
+        "summary": "Start Engine",
+        "description": "Start Ollama when it is installed but not running: its own app where there is one,\nelse ``ollama serve``, detached (it keeps running when this app stops).\n\nOnly when the user asks. Poll ``GET /api/engines/ollama/health?fresh=true`` for the\nresult. ``started: false`` with a ``command`` when the user has to start it (Ollama's Linux\nservice needs ``sudo``) or it could not start. 400 ``start_not_supported`` for other\nengines; 409 ``engine_not_installed`` when ``ollama`` is not found, ``not_local`` when\n``OLLAMA_HOST`` points to another computer. Needs the app's ``Origin`` (403).",
+        "operationId": "start_engine",
+        "parameters": [
+          {
+            "name": "engine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Engine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/engines/ollama/models/recommended": {
       "get": {
         "tags": [
@@ -5902,6 +5985,11 @@
             ],
             "title": "Hint"
           },
+          "can_start": {
+            "type": "boolean",
+            "title": "Can Start",
+            "default": false
+          },
           "checked_at": {
             "type": "string",
             "format": "date-time",
@@ -8376,6 +8464,35 @@
         "additionalProperties": false,
         "type": "object",
         "title": "StartJobIn"
+      },
+      "StartOut": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "title": "Engine"
+          },
+          "started": {
+            "type": "boolean",
+            "title": "Started"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine",
+          "started",
+          "command",
+          "message"
+        ],
+        "title": "StartOut",
+        "description": "The result of ``POST /api/engines/{id}/start``. Whether the engine then answers comes\nfrom ``GET /api/engines/{id}/health`` (poll it with ``fresh=true``)."
       },
       "StatusCounts": {
         "properties": {

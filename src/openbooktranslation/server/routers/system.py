@@ -188,6 +188,7 @@ async def engine_health(
         status=result.health.status,
         message=result.health.message,
         hint=result.hint,
+        can_start=result.health.can_start,
         checked_at=result.checked_at,
         cached=result.cached,
     )

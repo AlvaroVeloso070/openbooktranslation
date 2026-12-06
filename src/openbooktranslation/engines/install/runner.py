@@ -2,8 +2,9 @@
 
 - One install at a time, for the whole app (:class:`InstallRunning` otherwise).
 - The recipe runs as an argument list (``argv[0]`` resolved like any tool), with no shell
-  beyond the vendor's documented one-liner, stdin closed (a prompt fails instead of hanging),
-  stdout and stderr merged into one stream of lines.
+  beyond the vendor's documented one-liner, stdin closed (a prompt fails instead of hanging) or
+  carrying only a PowerShell one-liner and then closed (:func:`~.recipes.stdin_form`), stdout
+  and stderr merged into one stream of lines.
 - Never elevated: nothing here asks for administrator rights. ``terminal`` recipes do not come
   here; they open a terminal window (:mod:`.terminal`).
 - Cancel and the timeout (:data:`INSTALL_TIMEOUT`, 15 minutes) kill the installer and the
@@ -89,6 +90,25 @@ where the tool is now (``None``: not found)."""
 Spawn = Callable[..., Awaitable[asyncio.subprocess.Process]]
 
 
+def fallback_encoding(platform: str) -> str:
+    """How to read output that is not UTF-8: Windows PowerShell 5.1 and other console
+    programs write in the console's OEM code page (cp850 for Portuguese), not UTF-8."""
+    return "oem" if platform == "win32" else "utf-8"
+
+
+def decode_line(raw: bytes, fallback: str) -> str:
+    """One line of output: UTF-8 when it is valid UTF-8, else ``fallback`` (an unknown
+    ``fallback`` means UTF-8 with replacement characters)."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return raw.decode(fallback, errors="replace")
+    except LookupError:
+        return raw.decode("utf-8", errors="replace")
+
+
 def clean_line(raw: str) -> str:
     """A display line: terminal escape codes removed, only the text after the last carriage
     return (progress bars redraw a line with ``\\r``), at most :data:`MAX_LINE_CHARS`."""
@@ -163,6 +183,30 @@ def kill_tree(
         os.killpg(process.pid, signal.SIGKILL)
 
 
+ERROR_ACCESS_DENIED = 5
+"""The Windows error an antivirus causes when it blocks a process from starting."""
+
+
+def start_failure(program: str, exc: OSError) -> str:
+    """The message for an installer that could not start."""
+    message = f"Could not start `{program}`: {exc.strerror or exc}"
+    if getattr(exc, "winerror", None) == ERROR_ACCESS_DENIED:
+        message += ". Windows refused to start it; an antivirus may have blocked it."
+    return message
+
+
+async def _feed(process: asyncio.subprocess.Process, text: str | None) -> None:
+    """Write ``text`` to the installer's standard input and close it (an installer that exits
+    without reading it is not an error here; its exit code tells)."""
+    if text is None or process.stdin is None:
+        return
+    with contextlib.suppress(ConnectionError):
+        process.stdin.write(text.encode("utf-8"))
+        await process.stdin.drain()
+    with contextlib.suppress(ConnectionError):
+        process.stdin.close()
+
+
 class InstallRunner:
     """Runs one install at a time and keeps the latest run of each engine."""
 
@@ -205,10 +249,12 @@ class InstallRunner:
         argv: Sequence[str],
         *,
         env: Mapping[str, str] | None = None,
+        stdin: str | None = None,
     ) -> InstallRun:
         """Start ``argv`` (the recipe's ``argv`` with ``argv[0]`` resolved) in the background.
 
-        Raises :class:`InstallRunning` while another install runs.
+        ``stdin`` is written to the installer's standard input, which is then closed (``None``:
+        it starts closed). Raises :class:`InstallRunning` while another install runs.
         """
         if recipe.mode != "background":
             raise ValueError(f"recipe {recipe.id} runs in a terminal, not in the background")
@@ -220,7 +266,7 @@ class InstallRunner:
         )
         self._current = run
         self._latest[engine_id] = run
-        run.task = asyncio.create_task(self._run(run, list(argv), env))
+        run.task = asyncio.create_task(self._run(run, list(argv), env, stdin))
         return run
 
     async def cancel(self, engine_id: str) -> InstallRun | None:
@@ -246,13 +292,19 @@ class InstallRunner:
 
     # ---------------------------------------------------------------- internals
 
-    async def _run(self, run: InstallRun, argv: list[str], env: Mapping[str, str] | None) -> None:
+    async def _run(
+        self,
+        run: InstallRun,
+        argv: list[str],
+        env: Mapping[str, str] | None,
+        stdin: str | None,
+    ) -> None:
         spawn = self._spawn or spawn_process
         logger.info("install %s for %s started", run.recipe.id, run.engine_id)
         try:
             process = await spawn(
                 *argv,
-                stdin=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 cwd=str(self._cwd or Path.home()),
@@ -260,10 +312,11 @@ class InstallRunner:
                 **spawn_options(self.platform),
             )
         except OSError as exc:
-            self._finish(run, "failed", None, f"Could not start `{argv[0]}`: {exc.strerror or exc}")
+            self._finish(run, "failed", None, start_failure(argv[0], exc))
             return
         try:
             async with asyncio.timeout(self.timeout):
+                await _feed(process, stdin)
                 await self._read(process, run)
                 code = await process.wait()
         except TimeoutError:
@@ -285,6 +338,7 @@ class InstallRunner:
         stream = process.stdout
         if stream is None:  # pragma: no cover - stdout is always a pipe here
             return
+        fallback = fallback_encoding(self.platform)
         pending = b""
         while True:
             chunk = await stream.read(READ_CHUNK)
@@ -293,12 +347,12 @@ class InstallRunner:
             pending += chunk
             *complete, pending = pending.split(b"\n")
             for raw in complete:
-                run.add_line(clean_line(raw.decode("utf-8", errors="replace")))
+                run.add_line(clean_line(decode_line(raw, fallback)))
             if len(pending) > MAX_LINE_CHARS * 4:
-                run.add_line(clean_line(pending.decode("utf-8", errors="replace")))
+                run.add_line(clean_line(decode_line(pending, fallback)))
                 pending = b""
         if pending:
-            run.add_line(clean_line(pending.decode("utf-8", errors="replace")))
+            run.add_line(clean_line(decode_line(pending, fallback)))
 
     async def _stop(self, process: asyncio.subprocess.Process) -> None:
         kill_tree(process, self.platform)

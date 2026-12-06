@@ -18,6 +18,8 @@ from openbooktranslation.engines.install.recipes import (
     InstallRecipe,
     all_recipes,
     command_text,
+    installer_env,
+    stdin_form,
 )
 from openbooktranslation.engines.registry import list_engines
 
@@ -134,3 +136,61 @@ def test_command_text_quotes_for_the_os() -> None:
     )
     recipe = RECIPES["claude-subscription"][0]
     assert recipe.command == command_text(recipe.argv, windows=recipe.os == "windows")
+
+
+POWERSHELL_RECIPES = [r for r in ALL if r.argv[0] == "powershell"]
+
+
+def test_the_windows_script_recipes_are_powershell_one_liners() -> None:
+    assert {r.id for r in POWERSHELL_RECIPES} == {
+        "claude-subscription.windows.script",
+        "codex-cli.windows.script",
+        "ollama.windows.script",
+    }
+
+
+@pytest.mark.parametrize("recipe", POWERSHELL_RECIPES, ids=lambda r: r.id)
+def test_powershell_one_liners_run_from_stdin_not_the_command_line(recipe: InstallRecipe) -> None:
+    # Microsoft Defender blocks `powershell -Command "irm … | iex"` (Trojan:Win32/Commando.C!ml)
+    # and the installer then fails to start with "Access denied".
+    argv, stdin = stdin_form(recipe.argv)
+
+    assert argv == [*recipe.argv[:-1], "-"]
+    assert argv[-2:] == ["-Command", "-"]
+    assert stdin == recipe.argv[-1] + "\n"
+    assert not any("|" in arg or "http" in arg for arg in argv)
+    assert stdin is not None
+    assert stdin.isascii()  # PowerShell reads stdin in the console's code page
+
+
+def test_stdin_form_keeps_the_codex_execution_policy() -> None:
+    recipe = next(r for r in POWERSHELL_RECIPES if r.engine_id == "codex-cli")
+
+    argv, _stdin = stdin_form(recipe.argv)
+
+    assert argv == ["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-Command", "-"]
+
+
+@pytest.mark.parametrize(
+    "recipe", [r for r in ALL if r.argv[0] != "powershell"], ids=lambda r: r.id
+)
+def test_stdin_form_leaves_other_commands_alone(recipe: InstallRecipe) -> None:
+    assert stdin_form(recipe.argv) == (list(recipe.argv), None)
+
+
+def test_stdin_form_needs_a_command_script() -> None:
+    assert stdin_form(["powershell", "-File", "x.ps1"]) == (["powershell", "-File", "x.ps1"], None)
+    assert stdin_form(["powershell"]) == (["powershell"], None)
+
+
+def test_windows_powershell_runs_without_powershell_7s_module_path() -> None:
+    # Inherited from PowerShell 7, it makes Windows PowerShell load PowerShell 7's
+    # Microsoft.PowerShell.Security and fail on Get-AuthenticodeSignature (Ollama's installer).
+    env = {"PSModulePath": "C:/Program Files/PowerShell/7/Modules", "PATH": "x"}
+    windows = {"PSMODULEPATH": "y", "Path": "x"}
+
+    assert installer_env(["powershell", "-Command", "-"], env) == {"PATH": "x"}
+    assert installer_env(("powershell",), windows) == {"Path": "x"}
+    assert installer_env(["bash", "-c", "true"], env) == env
+    assert installer_env([], env) == env
+    assert installer_env(["powershell"], env) is not env

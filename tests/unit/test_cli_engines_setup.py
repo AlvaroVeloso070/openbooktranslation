@@ -25,11 +25,13 @@ REAL_RUN_INSTALLER = cli.run_installer
 @dataclass
 class Recorder:
     calls: list[tuple[list[str], dict[str, str] | None]] = field(default_factory=list)
+    stdins: list[str | None] = field(default_factory=list)
     code: int = 0
     opened: bool = True
 
-    def installer(self, argv: list[str], env: dict[str, str]) -> int:
+    def installer(self, argv: list[str], env: dict[str, str], stdin: str | None = None) -> int:
         self.calls.append((argv, env))
+        self.stdins.append(stdin)
         return self.code
 
     def terminal(self, argv: list[str], *, env: dict[str, str] | None = None) -> TerminalResult:
@@ -80,7 +82,7 @@ def test_install_runs_the_recipe_after_yes(
             return "/home/me/.local/bin/claude" if state["installed"] else None
         return {"bash": "/bin/bash", "curl": "/usr/bin/curl"}.get(name)
 
-    def installer(argv: list[str], env: dict[str, str]) -> int:
+    def installer(argv: list[str], env: dict[str, str], _stdin: str | None = None) -> int:
         recorder.calls.append((argv, env))
         state["installed"] = True
         return 0
@@ -102,6 +104,31 @@ def test_install_runs_the_recipe_after_yes(
     assert env["PATH"].startswith("/bin")
     assert "Installed: `claude` is at /home/me/.local/bin/claude." in result.stdout
     assert "obt engines login claude-subscription --open" in result.stdout
+
+
+def test_install_passes_a_powershell_one_liner_on_stdin(
+    data_dir: Path, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Microsoft Defender blocks `powershell -Command "irm … | iex"` on the command line.
+    monkeypatch.setattr(cli, "_setup_platform", lambda: "win32")
+    powershell = r"C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.EXE"
+    tools(monkeypatch, powershell=powershell)
+    # PowerShell 7's module folders would break Windows PowerShell's own modules.
+    monkeypatch.setenv("PSModulePath", "C:/Program Files/PowerShell/7/Modules")
+
+    result = runner.invoke(
+        app, ["--data-dir", str(data_dir), "engines", "install", "ollama", "--yes"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert 'powershell -NoProfile -Command "irm https://ollama.com/install.ps1 | iex"' in (
+        result.stdout
+    )
+    argv, env = recorder.calls[0]
+    assert argv == [powershell, "-NoProfile", "-Command", "-"]
+    assert env is not None
+    assert not any(key.upper() == "PSMODULEPATH" for key in env)
+    assert recorder.stdins == ["irm https://ollama.com/install.ps1 | iex\n"]
 
 
 def test_install_with_yes_does_not_ask(
@@ -281,3 +308,11 @@ def test_run_installer_runs_in_this_terminal() -> None:
     code = REAL_RUN_INSTALLER([sys.executable, "-c", "raise SystemExit(4)"], dict(os.environ))
 
     assert code == 4
+
+
+def test_run_installer_writes_stdin() -> None:
+    script = "import sys\nraise SystemExit(0 if sys.stdin.read() == 'hello\\n' else 5)"
+
+    code = REAL_RUN_INSTALLER([sys.executable, "-c", script], dict(os.environ), "hello\n")
+
+    assert code == 0

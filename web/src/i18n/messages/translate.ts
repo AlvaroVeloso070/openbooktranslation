@@ -77,6 +77,10 @@ export default defineMessages({
       checking: 'Checking',
       default: 'Default',
       noModels: 'No models found.',
+      ollamaStopped: 'Installed, but not running. Start it to see its models; a translation with Ollama starts it too.',
+      startOllama: 'Start Ollama',
+      pickModel: 'Pick one of its models in the engine list.',
+      setUpMore: 'Set up another engine…',
     },
 
     // The banners
@@ -218,6 +222,10 @@ export default defineMessages({
       checking: 'Verificando',
       default: 'Padrão',
       noModels: 'Nenhum modelo encontrado.',
+      ollamaStopped: 'Instalado, mas não está rodando. Inicie-o para ver os modelos; uma tradução com o Ollama também o inicia.',
+      startOllama: 'Iniciar Ollama',
+      pickModel: 'Escolha um dos modelos dele na lista de mecanismos.',
+      setUpMore: 'Configurar outro mecanismo…',
     },
 
     notices: {
@@ -356,6 +364,10 @@ export default defineMessages({
       checking: 'Comprobando',
       default: 'Predeterminado',
       noModels: 'No se encontraron modelos.',
+      ollamaStopped: 'Instalado, pero no se está ejecutando. Inícialo para ver sus modelos; una traducción con Ollama también lo inicia.',
+      startOllama: 'Iniciar Ollama',
+      pickModel: 'Elige uno de sus modelos en la lista de motores.',
+      setUpMore: 'Configurar otro motor…',
     },
 
     notices: {

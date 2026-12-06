@@ -204,7 +204,7 @@ Each chunk is one headless `gemini` run in an empty temporary folder, with no to
 
 Translates with a model running on your own computer, through [Ollama](https://ollama.com). Nothing leaves your machine, and there is nothing to pay; the quality depends on the model you pick and the speed on your hardware.
 
-1. Install Ollama and start it (the app, or `ollama serve`): **Install…** on its card (or `obt engines install ollama`), or by hand `curl -fsSL https://ollama.com/install.sh | sh` on macOS and Linux (it asks for your password) and `irm https://ollama.com/install.ps1 | iex` in PowerShell on Windows; see [ollama.com/download](https://ollama.com/download).
+1. Install Ollama and start it (the app, or `ollama serve`; when it is installed but not running, **Start Ollama** on its card opens it, and a translation with Ollama starts it by itself): **Install…** on its card (or `obt engines install ollama`), or by hand `curl -fsSL https://ollama.com/install.sh | sh` on macOS and Linux (it asks for your password) and `irm https://ollama.com/install.ps1 | iex` in PowerShell on Windows; see [ollama.com/download](https://ollama.com/download).
 2. Download a model: **Download gemma4:e4b** on the card (about 6.6 GB; the suggested first model), or any other model by typing its name (for example `qwen3:8b`) under **Download a model** and clicking **Download** (the card links to the [Ollama library](https://ollama.com/library), where the available models are listed); the card shows the progress and can cancel it. `ollama pull <model>` by hand works too. Larger models translate better but need more memory.
 3. In **Settings → Engines**, open **Ollama (local models)** and choose one of the models you have installed (or type its name, `gemma3`, `qwen3:14b`…, when Ollama is not running). **Check now** checks that Ollama answers.
 
@@ -256,7 +256,7 @@ A Word book (`.docx`) is translated in place: you get a `.docx` back, with the s
 
 ![The Translate screen](images/translate.png)
 
-The book's first screen. At the top, the **engine and model** select (grouped by engine; see [Choose an engine](#4-choose-an-engine)) and the **effort**; changes are saved at once and apply to the next run, or when you resume a paused one. Opening the select checks which engines are ready: an engine that is not set up is listed with what to do, and its models cannot be picked.
+The book's first screen. At the top, the **engine and model** select (grouped by engine; see [Choose an engine](#4-choose-an-engine)) and the **effort**; changes are saved at once and apply to the next run, or when you resume a paused one. Opening the select checks which engines are ready and lists only those that are set up (the book's own engine stays listed, with what is wrong); **Set up another engine…** at the bottom opens Settings → Engines. The fake engine (for tests and demos) appears only in demo mode. An Ollama that is installed but not running is listed with **Start Ollama**, which opens it and then lists its models.
 
 Click **Start translation**. The screen shows live progress for the book and for each chapter, the time left and when it should be done, the speed, the tokens sent and received, and the cost (or "Included in your plan" for a subscription). With the quality stages on, a **Quality** panel shows the analysis and the review as they run, and how many findings the checks left, with a link to Review. The **Activity** list shows each finished part.
 
@@ -451,7 +451,8 @@ Run `obt doctor`, or click **Check now** in **Settings → Engines** (the engine
 | Anthropic API: `auth_required` | Run `ant auth login`, or set `ANTHROPIC_API_KEY`, in the terminal you start `obt serve` from; then restart it |
 | Codex CLI: `not_installed` / `auth_required` | `obt engines install codex-cli`; then `obt engines login codex-cli --open` (or `codex login`) and sign in yourself |
 | Gemini CLI: `auth_required` | Set `GEMINI_API_KEY` (a paid key) before starting `obt serve`, or sign in with a Code Assist Standard/Enterprise license by running `gemini`. Google AI Pro/Ultra sign-ins no longer work with the Gemini CLI |
-| Ollama: `not_installed` | Start Ollama (the app, or `ollama serve`); set `OLLAMA_HOST` if it listens somewhere else |
+| Ollama: `not_installed` | Install Ollama (**Install…** on its card, or `obt engines install ollama`); set `OLLAMA_HOST` if it runs somewhere else |
+| Ollama: installed but not running | **Start Ollama** on its card or in the book's engine select (a translation with Ollama also starts it), or start it yourself (the app, or `ollama serve`; `sudo systemctl start ollama` for the Linux service) |
 | Ollama: no model installed, or a model is missing | `ollama pull <model>` (for example `gemma4:e4b`), or **Download a model** on its card in Settings → Engines, then set that name as the engine's model |
 | `obt engines install` failed | Read its output; the vendor's own instructions (the `Source:` link) always work by hand. npm installs that fail with `EACCES` need a Node.js installed for your user (nvm, Homebrew) rather than the system's |
 | `error` with a message | Usually a network problem or a vendor outage. Try again later |

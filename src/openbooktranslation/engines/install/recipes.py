@@ -9,7 +9,12 @@ Rules (checked by ``tests/unit/engines/install/test_recipes.py``):
 - Only commands published in the vendor's own documentation; each recipe names that page in
   ``source_url`` (``https``).
 - Commands are argument lists. A vendor one-liner (``curl … | sh``, ``irm … | iex``) runs
-  exactly as documented through ``bash -c`` or ``powershell … -Command``.
+  exactly as documented through ``bash -c`` or ``powershell … -Command``. When it runs, a
+  PowerShell one-liner goes in on standard input (``-Command -``, see :func:`stdin_form`), not
+  on the command line: Microsoft Defender blocks ``powershell -Command "irm … | iex"`` as a
+  download cradle (``Trojan:Win32/Commando.C!ml``), and the process then fails to start with
+  "Access denied". Typed or piped in, the same text is checked through AMSI and runs.
+  Windows PowerShell also runs without ``PSModulePath`` (:func:`installer_env`).
 - A recipe that needs ``sudo``, a password or other interaction is ``terminal`` mode: it opens
   a terminal window where the user sees and answers the prompts. ``background`` recipes never
   contain ``sudo``.
@@ -44,6 +49,7 @@ from __future__ import annotations
 
 import shlex
 import subprocess
+from collections.abc import Mapping, Sequence
 from functools import partial
 from typing import Literal
 
@@ -100,6 +106,33 @@ def command_text(argv: tuple[str, ...] | list[str], *, windows: bool) -> str:
     if windows:
         return subprocess.list2cmdline(list(argv))
     return shlex.join(argv)
+
+
+def stdin_form(argv: Sequence[str]) -> tuple[list[str], str | None]:
+    """How to run ``argv``: a PowerShell one-liner (``powershell … -Command <script>``) moves
+    to standard input (``-Command -``) and the text to write there is returned with it; any
+    other command is returned unchanged, with ``None``.
+
+    Use it on a recipe's ``argv`` before ``argv[0]`` is resolved to a path."""
+    if len(argv) >= 3 and argv[0] == "powershell" and argv[-2] == "-Command":
+        return [*argv[:-1], "-"], argv[-1] + "\n"
+    return list(argv), None
+
+
+def installer_env(command: Sequence[str], env: Mapping[str, str]) -> dict[str, str]:
+    """The environment to run ``command`` (a recipe's ``argv``, before ``argv[0]`` is
+    resolved) in: ``env``, without ``PSModulePath`` for Windows PowerShell.
+
+    PowerShell 7 puts its own module folders first in ``PSModulePath``, and every program
+    started from it inherits them. Windows PowerShell 5.1 then loads PowerShell 7's
+    ``Microsoft.PowerShell.Security`` and fails ("the module could not be loaded" for
+    ``Get-AuthenticodeSignature``, which Ollama's installer calls). Without the variable it
+    uses its own default folders."""
+    result = dict(env)
+    if command and command[0] == "powershell":
+        for key in [key for key in result if key.upper() == "PSMODULEPATH"]:
+            del result[key]
+    return result
 
 
 def _bash(one_liner: str) -> tuple[str, ...]:

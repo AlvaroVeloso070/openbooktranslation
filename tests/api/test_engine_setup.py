@@ -22,10 +22,12 @@ import pytest
 from fastapi import FastAPI
 
 from openbooktranslation.engines import credentials
+from openbooktranslation.engines import ollama as ollama_module
 from openbooktranslation.engines.install import plan as plan_module
 from openbooktranslation.engines.install.plan import InstallPlan
 from openbooktranslation.engines.install.recipes import InstallRecipe
 from openbooktranslation.engines.install.runner import InstallRun, InstallRunner
+from openbooktranslation.engines.install.start import start_plan
 from openbooktranslation.engines.install.terminal import TerminalResult
 from openbooktranslation.engines.locate import LocatedTool, find_cli
 from openbooktranslation.engines.ollama import RECOMMENDED_MODEL, OllamaEngine
@@ -415,6 +417,55 @@ async def test_a_terminal_recipe_opens_a_window_instead(setup: Setup) -> None:
     assert argv == list(setup.recipes["ollama"][0].argv)
     assert env is not None
     assert "PATH" in env
+
+
+async def test_a_powershell_one_liner_goes_in_on_stdin(
+    setup: Setup, recipes: dict[str, tuple[InstallRecipe, ...]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Microsoft Defender blocks `powershell -Command "irm … | iex"` on the command line
+    # ("Could not start powershell.exe: Access denied"), so the one-liner goes in on stdin.
+    one_liner = "irm https://ollama.com/install.ps1 | iex"
+    recipes["ollama"] = (
+        fake_recipe("ollama", "ollama", "").model_copy(
+            update={"argv": ("powershell", "-NoProfile", "-Command", one_liner)}
+        ),
+    )
+    powershell = r"C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.EXE"
+    monkeypatch.setattr(
+        engine_setup,
+        "find_cli",
+        lambda name, *_a: LocatedTool(powershell, "path") if name == "powershell" else None,
+    )
+    # Set by PowerShell 7 for every program it starts; Windows PowerShell must not see it.
+    monkeypatch.setenv("PSModulePath", "C:/Program Files/PowerShell/7/Modules")
+    started: list[tuple[list[str], str | None]] = []
+    envs: list[dict[str, str]] = []
+    real_start = InstallRunner.start
+
+    def start(
+        self: InstallRunner, engine_id: str, recipe: InstallRecipe, argv: list[str], **kw: Any
+    ) -> InstallRun:
+        started.append((list(argv), kw.get("stdin")))
+        envs.append(kw["env"])
+        echo = [sys.executable, "-c", "import sys\nprint(sys.stdin.read().strip())"]
+        return real_start(self, engine_id, recipe, echo, **kw)
+
+    monkeypatch.setattr(InstallRunner, "start", start)
+
+    response = await setup.client.post(
+        "/api/engines/ollama/install",
+        json={"recipe_id": "ollama.linux.script"},
+        headers=WITH_ORIGIN,
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["recipe"]["command"].endswith(f"-Command '{one_liner}'")
+    assert started == [([powershell, "-NoProfile", "-Command", "-"], one_liner + "\n")]
+    assert not any(key.upper() == "PSMODULEPATH" for key in envs[0])
+    assert "PATH" in {key.upper() for key in envs[0]}
+    assert (await wait_install(setup, "ollama"))["status"] == "succeeded"
+    events = parse_sse((await setup.client.get("/api/engines/ollama/install/events")).text)
+    assert f'"text":"{one_liner}"' in events[0]["data"]
 
 
 async def test_a_terminal_recipe_without_a_terminal_says_copy_the_command(setup: Setup) -> None:
@@ -820,3 +871,121 @@ async def test_progress_reports_are_thinned_out() -> None:
         ("pulling abc", 100),
         ("success", None),
     ]
+
+
+# ---------------------------------------------------------------- start Ollama
+
+
+@dataclass
+class Starts:
+    calls: list[tuple[tuple[str, ...], str]] = field(default_factory=list)
+    error: OSError | None = None
+
+    def __call__(self, argv: tuple[str, ...], platform: str, **_kw: Any) -> None:
+        self.calls.append((argv, platform))
+        if self.error is not None:
+            raise self.error
+
+
+@pytest.fixture
+def starts(monkeypatch: pytest.MonkeyPatch) -> Starts:
+    starts = Starts()
+    monkeypatch.setattr(engine_setup, "start_detached", starts)
+    # No systemd service, whatever the machine running the tests has.
+    monkeypatch.setattr(
+        engine_setup,
+        "start_plan",
+        lambda path, platform: start_plan(path, platform, exists=no_file),
+    )
+    return starts
+
+
+def no_file(_path: str) -> bool:
+    return False
+
+
+def installed_ollama(monkeypatch: pytest.MonkeyPatch, path: str = "/usr/local/bin/ollama") -> None:
+    monkeypatch.setattr(ollama_module, "find_ollama", lambda env=None: path)
+
+
+async def test_an_installed_but_stopped_ollama_can_be_started(
+    setup: Setup, starts: Starts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installed_ollama(monkeypatch)
+    setup.ollama.answers["/api/tags"] = OllamaMock.refused
+
+    before = (await setup.client.get("/api/engines/ollama/health")).json()
+    response = await setup.client.post("/api/engines/ollama/start", headers=WITH_ORIGIN)
+
+    assert (before["status"], before["can_start"]) == ("error", True)
+    assert "installed (/usr/local/bin/ollama) but not running" in before["message"]
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "engine": "ollama",
+        "started": True,
+        "command": "/usr/local/bin/ollama serve",
+        "message": "Ollama is starting.",
+    }
+    assert starts.calls == [(("/usr/local/bin/ollama", "serve"), "linux")]
+    setup.ollama.answers["/api/tags"] = tags_response([RECOMMENDED_MODEL])
+    after = (await setup.client.get("/api/engines/ollama/health")).json()
+    assert (after["status"], after["can_start"], after["cached"]) == ("ok", False, False)
+
+
+async def test_ollama_as_a_linux_service_needs_the_user(
+    setup: Setup, starts: Starts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installed_ollama(monkeypatch)
+    monkeypatch.setattr(
+        engine_setup,
+        "start_plan",
+        lambda path, platform: start_plan(
+            path, platform, exists=lambda p: p == "/etc/systemd/system/ollama.service"
+        ),
+    )
+
+    body = (await setup.client.post("/api/engines/ollama/start", headers=WITH_ORIGIN)).json()
+
+    assert body["started"] is False
+    assert body["command"] == "sudo systemctl start ollama"
+    assert "system service" in body["message"]
+    assert starts.calls == []
+
+
+async def test_a_start_that_fails_gives_the_command(
+    setup: Setup, starts: Starts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installed_ollama(monkeypatch)
+    starts.error = PermissionError(13, "Access denied")
+
+    body = (await setup.client.post("/api/engines/ollama/start", headers=WITH_ORIGIN)).json()
+
+    assert body["started"] is False
+    assert body["command"] == "/usr/local/bin/ollama serve"
+    assert body["message"].startswith("Could not start Ollama: Access denied.")
+
+
+async def test_start_refusals(
+    setup: Setup, starts: Starts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = await setup.client.post("/api/engines/ollama/start", headers=WITH_ORIGIN)
+    other = await setup.client.post("/api/engines/claude-subscription/start", headers=WITH_ORIGIN)
+    unknown = await setup.client.post("/api/engines/nope/start", headers=WITH_ORIGIN)
+    foreign = await setup.client.post("/api/engines/ollama/start", headers=FOREIGN)
+    installed_ollama(monkeypatch)
+    monkeypatch.setattr(OllamaEngine, "is_local", property(lambda _self: False))
+    remote = await setup.client.post("/api/engines/ollama/start", headers=WITH_ORIGIN)
+
+    assert (missing.status_code, missing.json()["error"]["code"]) == (409, "engine_not_installed")
+    assert (other.status_code, other.json()["error"]["code"]) == (400, "start_not_supported")
+    assert unknown.status_code == 404
+    assert foreign.status_code == 403
+    assert (remote.status_code, remote.json()["error"]["code"]) == (409, "not_local")
+    assert starts.calls == []
+
+
+async def test_fake_mode_starts_nothing(fake_client: httpx.AsyncClient) -> None:
+    body = (await fake_client.post("/api/engines/ollama/start", headers=WITH_ORIGIN)).json()
+
+    assert body["started"] is False
+    assert body["message"] == "Fake mode: nothing is started."

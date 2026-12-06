@@ -119,6 +119,9 @@ class EngineHealth(BaseModel):
     message: str | None = None
     hint: str | None = None
     """What the user can do about it (shown in the UI)."""
+    can_start: bool = False
+    """The engine's local service is installed but not running, and the app can start it
+    (``POST /api/engines/{id}/start``; Ollama only)."""
 
     @classmethod
     def ok(cls, message: str | None = None) -> EngineHealth:

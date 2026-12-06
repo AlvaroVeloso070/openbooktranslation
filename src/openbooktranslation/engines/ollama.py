@@ -15,7 +15,12 @@ local Ollama never goes through an HTTP proxy. There are no credentials to handl
   ``POST /api/show``; a request that cannot fit is refused with an actionable message.
 - ``GET /api/tags`` lists the installed models (``health()``).
 - ``POST /api/pull`` downloads a model, streaming its progress as JSON lines
-  (:meth:`OllamaEngine.pull_model`, E15-5). The engine never runs the ``ollama`` binary.
+  (:meth:`OllamaEngine.pull_model`, E15-5).
+- When Ollama is installed here but not running, ``health()`` says so (``can_start``) and the
+  user can start it from the app. A translation or an analysis that finds it stopped starts it
+  (once per engine, through :mod:`openbooktranslation.engines.install.start`), waits up to
+  :data:`START_WAIT_SECONDS` for it to answer and sends its request again: the user asked to
+  use Ollama. Nothing else runs the ``ollama`` command; ``health()`` never starts it.
 - ``POST /api/generate`` with ``keep_alive: 0`` unloads a model from memory:
   :func:`release_loaded_models` does it, when the app stops, for every model this process sent a
   chat request to (Ollama would otherwise keep it loaded for its ``keep_alive``, 5 minutes by
@@ -35,6 +40,7 @@ import json
 import logging
 import math
 import os
+import sys
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any, ClassVar, cast
@@ -63,6 +69,8 @@ from openbooktranslation.engines.errors import (
     InvalidOutputReason,
     RateLimited,
 )
+from openbooktranslation.engines.install.start import display, start_detached, start_plan
+from openbooktranslation.engines.locate import find_cli
 from openbooktranslation.engines.output import parse_json_output, parse_translation_output
 from openbooktranslation.model import estimate_tokens
 
@@ -70,11 +78,16 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
 DEFAULT_PORT = 11434
+LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 EXAMPLE_MODEL = "gemma4:e4b"
 INSTALL_HINT = (
     "Install Ollama (https://ollama.com), start it (the app, or `ollama serve`) and pull a "
     f"model, e.g. `ollama pull {EXAMPLE_MODEL}`. Set OLLAMA_HOST if it does not listen on "
     f"{DEFAULT_HOST}."
+)
+START_HINT = (
+    "Start Ollama (open it from the Start menu or your applications, or run `ollama serve`), "
+    f"then check again. Set OLLAMA_HOST if it does not listen on {DEFAULT_HOST}."
 )
 MODEL_HINT = (
     "Set the engine's model to one of your installed Ollama models (see `ollama list`), "
@@ -106,6 +119,11 @@ PULL_READ_TIMEOUT_SECONDS = 600.0
 """Longest silence accepted while a model downloads (Ollama sends progress continuously)."""
 UNLOAD_TIMEOUT_SECONDS = 5.0
 """How long the app waits for Ollama to unload a model when it stops."""
+START_WAIT_SECONDS = 30.0
+"""How long a request waits for an Ollama it started to answer."""
+START_POLL_SECONDS = 0.5
+PROBE_TIMEOUT_SECONDS = 2.0
+"""How long "does Ollama answer?" waits, while it starts."""
 _SHOWN_MODELS = 5
 
 RECOMMENDED_MODEL = "gemma4:e4b"
@@ -152,6 +170,35 @@ def ollama_base_url(value: str | None) -> str:
     if ":" in host:
         host = f"[{host}]"
     return f"{scheme}://{host}:{port}{parts.path.rstrip('/')}"
+
+
+def find_ollama(env: Mapping[str, str] | None = None) -> str | None:
+    """Where the ``ollama`` command is (``PATH``, then its standard folders), or ``None``.
+    Only checks that the file exists; the engine never runs it."""
+    tool = find_cli("ollama", env=env)
+    return None if tool is None else tool.path
+
+
+Starter = Callable[[str], str]
+"""Starts the Ollama whose command is the given path and returns what ran; raises ``OSError``
+when it cannot run, :class:`EngineUnavailable` when only the user can start it."""
+
+
+def start_ollama(path: str) -> str:
+    """Start the Ollama whose command is ``path``, detached (its app where it has one)."""
+    plan = start_plan(path, sys.platform)
+    if plan.manual is not None:
+        raise EngineUnavailable(
+            f"Ollama is installed but not running. Start it with `{plan.manual}` (it asks for "
+            "your password), then try again."
+        )
+    start_detached(plan.argv, sys.platform)
+    return display(plan, sys.platform)
+
+
+class _NotRunning(EngineUnavailable):
+    """Nothing accepted the connection at the Ollama URL (reported as
+    :class:`EngineUnavailable`)."""
 
 
 def _int(value: Any) -> int:
@@ -238,6 +285,10 @@ class OllamaEngine:
         transport: httpx2.AsyncBaseTransport | None = None,
         env: Mapping[str, str] | None = None,
         clock: Callable[[], float] = time.time,
+        locate: Callable[[], str | None] | None = None,
+        autostart: bool = True,
+        starter: Starter = start_ollama,
+        start_wait: float = START_WAIT_SECONDS,
     ) -> None:
         if concurrency < 1:
             raise ValueError("concurrency must be >= 1")
@@ -256,6 +307,16 @@ class OllamaEngine:
         self.timeout = timeout
         self._transport = transport
         self._clock = clock
+        self._env = env
+        self._locate = locate
+        """Where the ``ollama`` command is (default :func:`find_ollama`), asked when Ollama
+        does not answer: installed but not running is not "not installed"."""
+        self.autostart = autostart
+        """Start a local Ollama that is installed but not running when a request needs it."""
+        self._starter = starter
+        self.start_wait = start_wait
+        self._start_lock = asyncio.Lock()
+        self._start_tried = False
         self._semaphore = asyncio.Semaphore(concurrency)
 
     # ---------------------------------------------------------------- protocol
@@ -265,11 +326,7 @@ class OllamaEngine:
             async with self._client(HEALTH_TIMEOUT_SECONDS) as client:
                 response = await client.get("/api/tags")
         except httpx2.TransportError:
-            return EngineHealth(
-                status=HealthStatus.NOT_INSTALLED,
-                message=f"Ollama is not reachable at {self.base_url}.",
-                hint=INSTALL_HINT,
-            )
+            return self._unreachable()
         if response.status_code in (401, 403):
             return EngineHealth(
                 status=HealthStatus.AUTH_REQUIRED,
@@ -302,6 +359,36 @@ class OllamaEngine:
         if len(names) > _SHOWN_MODELS:
             shown += f", … ({len(names)} models)"
         return EngineHealth.ok(f"Ollama is running. Installed models: {shown}.")
+
+    def _unreachable(self) -> EngineHealth:
+        """Health when nothing answers at :attr:`base_url`: ``not_installed`` (the UI offers
+        to install it) only when the ``ollama`` command is nowhere to be found."""
+        path = self.command_path()
+        if path is None:
+            return EngineHealth(
+                status=HealthStatus.NOT_INSTALLED,
+                message=f"Ollama is not reachable at {self.base_url}.",
+                hint=INSTALL_HINT,
+            )
+        return EngineHealth(
+            status=HealthStatus.ERROR,
+            message=f"Ollama is installed ({path}) but not running: nothing answers at "
+            f"{self.base_url}.",
+            hint=START_HINT,
+            can_start=self.is_local,
+        )
+
+    def command_path(self) -> str | None:
+        """Where the ``ollama`` command is (``None``: not installed here)."""
+        if self._locate is not None:
+            return self._locate()
+        return find_ollama(self._env)
+
+    @property
+    def is_local(self) -> bool:
+        """Whether :attr:`base_url` is this machine (so starting Ollama here can help)."""
+        host = urlsplit(self.base_url).hostname or ""
+        return host in LOCAL_HOSTS
 
     async def installed_models(self) -> list[str]:
         """Names of the installed models (``GET /api/tags``), for the model picker.
@@ -437,8 +524,11 @@ class OllamaEngine:
         try:
             async with self._client(HEALTH_TIMEOUT_SECONDS) as client:
                 response = await client.post("/api/show", json={"model": model})
+        except httpx2.TransportError:
+            return None  # not cached: asked again once Ollama answers
+        try:
             info = response.json().get("model_info") if response.status_code == 200 else None
-        except (httpx2.TransportError, ValueError, AttributeError):
+        except (ValueError, AttributeError):
             info = None
         if isinstance(info, dict):
             for key, value in cast(dict[str, Any], info).items():
@@ -449,6 +539,85 @@ class OllamaEngine:
         return length
 
     async def _chat(
+        self,
+        *,
+        model: str,
+        system: str,
+        user: str,
+        schema: Mapping[str, Any],
+        answer_tokens: int,
+    ) -> tuple[str, Usage, str]:
+        """One chat request; when Ollama is installed here but stopped, start it and send the
+        request again."""
+        try:
+            return await self._chat_once(
+                model=model, system=system, user=user, schema=schema, answer_tokens=answer_tokens
+            )
+        except _NotRunning as exc:
+            failure = exc
+        if await self._start_stopped():
+            try:
+                return await self._chat_once(
+                    model=model,
+                    system=system,
+                    user=user,
+                    schema=schema,
+                    answer_tokens=answer_tokens,
+                )
+            except _NotRunning as exc:
+                failure = exc
+        raise EngineUnavailable(failure.message) from failure.__cause__
+
+    async def _start_stopped(self) -> bool:
+        """Start Ollama when it is installed here but nothing answers; whether it answers now.
+
+        Concurrent requests wait for one start; an engine tries once (a second failure is
+        reported as it is). Raises :class:`EngineUnavailable` when it started but never
+        answered, or when only the user can start it.
+        """
+        if not self.autostart or not self.is_local:
+            return False
+        async with self._start_lock:
+            if await self._answers():
+                return True  # another request started it meanwhile
+            if self._start_tried:
+                return False
+            self._start_tried = True
+            path = self.command_path()
+            if path is None:
+                return False
+            try:
+                command = self._starter(path)
+            except OSError as exc:
+                logger.warning("Could not start Ollama (%s): %s", path, exc)
+                return False
+            logger.info("Ollama was not running; started it: %s", command)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self.start_wait
+            while not await self._answers():
+                if loop.time() >= deadline:
+                    raise EngineUnavailable(
+                        f"Ollama was started ({command}) but did not answer at {self.base_url} "
+                        f"within {self.start_wait:g} s. " + START_HINT
+                    )
+                await asyncio.sleep(START_POLL_SECONDS)
+            return True
+
+    async def _answers(self) -> bool:
+        """Whether anything answers at :attr:`base_url` (any HTTP response counts)."""
+        try:
+            async with httpx2.AsyncClient(
+                base_url=self.base_url,
+                transport=self._transport,
+                timeout=PROBE_TIMEOUT_SECONDS,
+                trust_env=False,
+            ) as client:
+                await client.get("/api/tags")
+        except httpx2.TransportError:
+            return False
+        return True
+
+    async def _chat_once(
         self,
         *,
         model: str,
@@ -484,6 +653,11 @@ class OllamaEngine:
             except httpx2.TimeoutException as exc:
                 raise EngineUnavailable(
                     f"Ollama did not answer within {self.timeout:g} s ({type(exc).__name__})."
+                ) from exc
+            except httpx2.ConnectError as exc:
+                raise _NotRunning(
+                    f"Could not reach Ollama at {self.base_url} ({type(exc).__name__}). "
+                    + INSTALL_HINT
                 ) from exc
             except httpx2.TransportError as exc:
                 raise EngineUnavailable(
