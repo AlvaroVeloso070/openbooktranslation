@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-06
+
 ### Added
 
 - **Interface in Portuguese and Spanish:** the web UI is now available in English, Portuguese (Brazil) and Spanish. Pick the language on the setup assistant's welcome step or in **Settings → Appearance → Interface language**; the change is immediate and kept in this browser. Until you choose, it follows your browser's language. Dates, numbers and language names follow it too. Messages from the server, the CLI and the logs stay in English.
@@ -70,5 +72,6 @@ The first release (MVP).
 - The app contacts nothing by itself unless you turn on the update check; then only `pypi.org`, once a day at most.
 - PDF exports are compiled in a temporary folder that holds only the book's checked images, with no Typst packages, so a book cannot make the PDF read other files or the network; book text never becomes Typst markup. SVG images lose their links to other files first.
 
-[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/AlvaroVeloso070/openbooktranslation/releases/tag/v0.1.0
