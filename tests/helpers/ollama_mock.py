@@ -1,6 +1,6 @@
 """A mocked Ollama server: an ``httpx2.MockTransport`` answering ``/api/tags``,
-``/api/chat``, ``/api/show`` and ``/api/pull``. No socket is ever opened (the default network
-guard stays on)."""
+``/api/chat``, ``/api/show``, ``/api/pull`` and ``/api/generate`` (unloading a model). No
+socket is ever opened (the default network guard stays on)."""
 
 from __future__ import annotations
 
@@ -35,6 +35,20 @@ def chat_response(
     if eval_count is not None:
         body["eval_count"] = eval_count
     return httpx2.Response(200, json=body)
+
+
+def unload_response(model: str = "gemma3") -> httpx2.Response:
+    """What ``/api/generate`` answers to ``keep_alive: 0`` (the model is unloaded)."""
+    return httpx2.Response(
+        200,
+        json={
+            "model": model,
+            "created_at": "2026-12-06T12:00:00.000000Z",
+            "response": "",
+            "done": True,
+            "done_reason": "unload",
+        },
+    )
 
 
 def tags_response(names: list[str]) -> httpx2.Response:
@@ -108,12 +122,14 @@ class OllamaMock:
         tags: Answer | None = None,
         pull: Answer | None = None,
         show: Answer | None = None,
+        generate: Answer | None = None,
     ) -> None:
         self.answers: dict[str, Answer | None] = {
             "/api/chat": chat,
             "/api/tags": tags,
             "/api/pull": pull,
             "/api/show": show,
+            "/api/generate": generate,
         }
         self.requests: list[httpx2.Request] = []
         self.started = asyncio.Event()

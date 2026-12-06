@@ -3,7 +3,9 @@ transport (no socket is opened)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 
 import httpx2
 import pytest
@@ -33,8 +35,15 @@ from openbooktranslation.engines.ollama import (
     MODEL_HINT,
     OllamaEngine,
     ollama_base_url,
+    release_loaded_models,
 )
-from tests.helpers.ollama_mock import OllamaMock, chat_response, show_response, tags_response
+from tests.helpers.ollama_mock import (
+    OllamaMock,
+    chat_response,
+    show_response,
+    tags_response,
+    unload_response,
+)
 
 NOW = 1_800_000_000.0
 REQUEST = TranslationRequest(
@@ -464,3 +473,100 @@ async def test_health_refused_by_a_proxy() -> None:
     health = await engine_for(OllamaMock(tags=httpx2.Response(403, text="forbidden"))).health()
     assert health.status is HealthStatus.AUTH_REQUIRED
     assert health.hint == AUTH_HINT
+
+
+# ---------------------------------------------------------------- unloading on quit
+
+
+def unload_bodies(mock: OllamaMock) -> list[dict[str, object]]:
+    return [
+        json.loads(request.content)
+        for request in mock.requests
+        if request.url.path == "/api/generate"
+    ]
+
+
+async def test_release_unloads_each_model_used_once() -> None:
+    mock = OllamaMock(chat=chat_response(GOOD), generate=unload_response())
+    engine = engine_for(mock)
+    await engine.translate(REQUEST)
+    await engine.translate(REQUEST)
+    await engine.translate(REQUEST.model_copy(update={"model": "qwen3:8b"}))
+
+    await release_loaded_models()
+
+    bodies = sorted(unload_bodies(mock), key=str)
+    assert bodies == [
+        {"model": "gemma3", "keep_alive": 0},
+        {"model": "qwen3:8b", "keep_alive": 0},
+    ]
+    urls = {str(r.url) for r in mock.requests if r.url.path == "/api/generate"}
+    assert urls == {"http://127.0.0.1:11434/api/generate"}
+
+    await release_loaded_models()  # nothing left to unload
+    assert len(unload_bodies(mock)) == 2
+
+
+async def test_release_without_any_model_used_sends_nothing() -> None:
+    mock = OllamaMock(tags=tags_response(["gemma3:latest"]), generate=unload_response())
+    await engine_for(mock).health()
+
+    await release_loaded_models()
+
+    assert unload_bodies(mock) == []
+
+
+async def test_a_chat_cancelled_mid_flight_still_gets_its_model_unloaded() -> None:
+    mock = OllamaMock(chat=OllamaMock.hang, generate=unload_response())
+    task = asyncio.create_task(engine_for(mock).translate(REQUEST))
+    await mock.started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    await release_loaded_models()
+
+    assert unload_bodies(mock) == [{"model": "gemma3", "keep_alive": 0}]
+
+
+async def test_a_request_refused_before_sending_loads_nothing() -> None:
+    mock = OllamaMock(chat=TERMS, show=show_response(32768), generate=unload_response())
+    with pytest.raises(EngineError):
+        await engine_for(mock).complete_json("S", BIG_USER, Terms)
+
+    await release_loaded_models()
+
+    assert unload_bodies(mock) == []
+
+
+def unload_failed(kind: str) -> object:
+    def answer(_: OllamaMock, request: httpx2.Request) -> httpx2.Response:
+        if kind == "refused":
+            raise httpx2.ConnectError("[Errno 111] Connection refused", request=request)
+        if kind == "timeout":
+            raise httpx2.ReadTimeout("timed out", request=request)
+        return httpx2.Response(500, json={"error": "boom"})
+
+    return answer
+
+
+@pytest.mark.parametrize("kind", ["refused", "timeout", "error"])
+async def test_a_failed_unload_is_ignored(kind: str, caplog: pytest.LogCaptureFixture) -> None:
+    mock = OllamaMock(chat=chat_response(GOOD), generate=unload_failed(kind))  # type: ignore[arg-type]
+    await engine_for(mock).translate(REQUEST)
+
+    with caplog.at_level(logging.INFO, logger="openbooktranslation.engines.ollama"):
+        await release_loaded_models()
+
+    assert len(unload_bodies(mock)) == 1
+    assert "unloaded" not in caplog.text
+
+
+async def test_a_successful_unload_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    mock = OllamaMock(chat=chat_response(GOOD), generate=unload_response())
+    await engine_for(mock).translate(REQUEST)
+
+    with caplog.at_level(logging.INFO, logger="openbooktranslation.engines.ollama"):
+        await release_loaded_models()
+
+    assert "unloaded 1 Ollama model(s) from memory" in caplog.text

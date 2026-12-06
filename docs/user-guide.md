@@ -208,7 +208,7 @@ Translates with a model running on your own computer, through [Ollama](https://o
 2. Download a model: **Download gemma4:e4b** on the card (about 6.6 GB; the suggested first model), or any other model by typing its name (for example `qwen3:8b`) under **Download a model** and clicking **Download** (the card links to the [Ollama library](https://ollama.com/library), where the available models are listed); the card shows the progress and can cancel it. `ollama pull <model>` by hand works too. Larger models translate better but need more memory.
 3. In **Settings → Engines**, open **Ollama (local models)** and choose one of the models you have installed (or type its name, `gemma3`, `qwen3:14b`…, when Ollama is not running). **Check now** checks that Ollama answers.
 
-OpenBookTranslation talks to `http://127.0.0.1:11434`; set `OLLAMA_HOST` (as for the `ollama` command) if your Ollama listens elsewhere. It asks for a 16k-token context window so that a chunk and its answer fit. Keep *Parallel requests* at 1 unless your Ollama is set up to serve several requests at once.
+OpenBookTranslation talks to `http://127.0.0.1:11434`; set `OLLAMA_HOST` (as for the `ollama` command) if your Ollama listens elsewhere. It asks for a 16k-token context window so that a chunk and its answer fit. Keep *Parallel requests* at 1 unless your Ollama is set up to serve several requests at once. When you quit OpenBookTranslation, it asks Ollama to unload the models it used, so they stop taking memory; Ollama itself keeps running (quit it from its icon in the system tray or menu bar if you want).
 
 ### Fake (for trying the interface)
 

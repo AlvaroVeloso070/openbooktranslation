@@ -16,10 +16,15 @@ local Ollama never goes through an HTTP proxy. There are no credentials to handl
 - ``GET /api/tags`` lists the installed models (``health()``).
 - ``POST /api/pull`` downloads a model, streaming its progress as JSON lines
   (:meth:`OllamaEngine.pull_model`, E15-5). The engine never runs the ``ollama`` binary.
+- ``POST /api/generate`` with ``keep_alive: 0`` unloads a model from memory:
+  :func:`release_loaded_models` does it, when the app stops, for every model this process sent a
+  chat request to (Ollama would otherwise keep it loaded for its ``keep_alive``, 5 minutes by
+  default, or for ever with ``OLLAMA_KEEP_ALIVE=-1``). Ollama itself keeps running: it is the
+  user's, not ours.
 
 Docs: https://docs.ollama.com/api/chat and https://docs.ollama.com/api/tags, checked
 2026-12-04; https://docs.ollama.com/api/pull and https://docs.ollama.com/api/show, checked
-2026-12-05.
+2026-12-05; https://docs.ollama.com/api/generate (unload a model), checked 2026-12-06.
 """
 
 from __future__ import annotations
@@ -99,6 +104,8 @@ CONNECT_TIMEOUT_SECONDS = 10.0
 HEALTH_TIMEOUT_SECONDS = 15.0
 PULL_READ_TIMEOUT_SECONDS = 600.0
 """Longest silence accepted while a model downloads (Ollama sends progress continuously)."""
+UNLOAD_TIMEOUT_SECONDS = 5.0
+"""How long the app waits for Ollama to unload a model when it stops."""
 _SHOWN_MODELS = 5
 
 RECOMMENDED_MODEL = "gemma4:e4b"
@@ -468,6 +475,8 @@ class OllamaEngine:
             options["temperature"] = self.temperature
         if options:
             body["options"] = options
+        # Recorded before the request: one cancelled mid-flight (Quit) still loaded the model.
+        _loaded[(self.base_url, model)] = self
         async with self._semaphore:
             try:
                 async with self._client(self.timeout) as client:
@@ -507,6 +516,25 @@ class OllamaEngine:
         served_by = data.get("model")
         return content, usage, served_by if isinstance(served_by, str) else model
 
+    async def unload(self, model: str) -> bool:
+        """Ask Ollama to unload ``model`` from memory; whether it agreed. Never raises."""
+        body = {"model": model, "keep_alive": 0}
+        try:
+            async with self._client(UNLOAD_TIMEOUT_SECONDS) as client:
+                response = await client.post("/api/generate", json=body)
+        except httpx2.HTTPError as exc:
+            logger.debug("could not unload Ollama model %r: %s", model, type(exc).__name__)
+            return False
+        if response.status_code != 200:
+            logger.debug(
+                "Ollama did not unload %r (%s): %s",
+                model,
+                response.status_code,
+                _error_text(response),
+            )
+            return False
+        return True
+
     def _map_status(self, response: httpx2.Response, model: str) -> EngineError:
         status = response.status_code
         detail = _error_text(response)
@@ -540,3 +568,27 @@ class OllamaEngine:
         except (TypeError, ValueError):
             return None
         return max(0.0, when.timestamp() - self._clock())
+
+
+_loaded: dict[tuple[str, str], OllamaEngine] = {}
+"""``(Ollama URL, model)`` → the last engine that sent that model a chat request, in this
+process: what :func:`release_loaded_models` unloads."""
+
+
+async def release_loaded_models() -> None:
+    """Ask Ollama to unload every model this process used (when the app stops).
+
+    Best effort: an Ollama that is gone, slow or refuses is ignored, so stopping never fails
+    or waits much longer than :data:`UNLOAD_TIMEOUT_SECONDS`. Ollama itself keeps running.
+    """
+    entries = list(_loaded.items())
+    _loaded.clear()
+    if not entries:
+        return
+    results = await asyncio.gather(
+        *(engine.unload(model) for (_, model), engine in entries),
+        return_exceptions=True,
+    )
+    unloaded = sum(1 for result in results if result is True)
+    if unloaded:
+        logger.info("unloaded %d Ollama model(s) from memory", unloaded)
