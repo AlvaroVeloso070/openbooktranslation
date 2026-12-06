@@ -1,8 +1,9 @@
-"""PDF: mapping docling's document to a Book, conversion to EPUB, the missing extra.
+"""PDF: mapping docling's document to a Book, conversion to EPUB, choosing the reader.
 
 The mapping is tested on docling's recorded export of the sample PDF (and on small synthetic
 documents); the conversion runs on a fake docling. Real conversions:
-``tests/integration/formats/test_pdf_docling.py`` (opt-in ``pdf`` marker).
+``tests/integration/formats/test_pdf_docling.py`` (opt-in ``pdf`` marker). The built-in reader
+has its own tests: ``test_pdf_basic.py``.
 """
 
 from __future__ import annotations
@@ -498,31 +499,68 @@ def test_conversion_errors_and_empty_pdfs(monkeypatch: pytest.MonkeyPatch, tmp_p
         load_pdf(source)
 
 
-# ---------------------------------------------------------------- the missing extra
+# ---------------------------------------------------------------- choosing the reader
 
 
-def test_without_the_extra_reading_a_pdf_asks_to_install_it(
+def test_without_docling_pdfs_go_to_the_built_in_reader(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     fake_docling.remove(monkeypatch)
+    source = build_sample_pdf(tmp_path / "book.pdf")
+
+    book = read_book(source)
+
+    assert pdf.pdf_reader() == "basic"
+    assert pdf.pdf_support_available() is True
+    assert [d.title for d in book.documents] == ["Chapter One", "Chapter Two"]
+
+
+def test_forcing_docling_without_the_extra_asks_to_install_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake_docling.force_docling_without_the_extra(monkeypatch)
     source = write_fake_pdf(tmp_path / "book.pdf")
 
     with pytest.raises(UnsupportedBookError) as info:
         read_book(source)
 
+    assert pdf.pdf_support_available() is False
     assert isinstance(info.value, MissingExtraError)
     assert info.value.reason == "install openbooktranslation[pdf]"
     assert info.value.extra == "pdf"
     assert str(info.value).startswith("install openbooktranslation[pdf]: ")
+    assert "OBT_PDF_READER=docling" in str(info.value)
 
 
-def test_pdf_support_detection_follows_the_installed_packages(
+@pytest.mark.parametrize(
+    ("installed", "env", "reader"),
+    [
+        (False, None, "basic"),
+        (True, None, "docling"),
+        (True, "basic", "basic"),
+        (True, " Basic ", "basic"),
+        (False, "docling", "docling"),
+        (True, "docling", "docling"),
+        (False, "pymupdf", "basic"),
+        (True, "pymupdf", "docling"),
+    ],
+)
+def test_the_reader_follows_the_installed_packages_and_the_environment(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    installed: bool,
+    env: str | None,
+    reader: str,
 ) -> None:
-    monkeypatch.setattr(pdf.importlib.util, "find_spec", lambda name: None)
-    assert pdf.pdf_support_available() is False
-    monkeypatch.setattr(pdf.importlib.util, "find_spec", lambda name: object())
-    assert pdf.pdf_support_available() is True
+    monkeypatch.setattr(
+        pdf.importlib.util, "find_spec", lambda name: object() if installed else None
+    )
+    if env is not None:
+        monkeypatch.setenv(pdf.PDF_READER_ENV, env)
+
+    assert pdf.docling_available() is installed
+    assert pdf.pdf_reader() == reader
+    assert ("ignoring OBT_PDF_READER" in caplog.text) is (env == "pymupdf")
 
 
 def test_pdf_output_is_not_supported(tmp_path: Path) -> None:

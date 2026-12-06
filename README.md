@@ -12,7 +12,7 @@ OpenBookTranslation runs on your own machine. You pick a book, preview it, tune 
 
 ### MVP
 - **EPUB in, EPUB out.** The original XHTML is rewritten in place, so CSS, fonts, images and links survive. TXT and Markdown are also supported.
-- **Word and PDF.** DOCX books are translated in place (you get a DOCX back, or an EPUB). PDFs are converted to EPUB with [docling](https://github.com/docling-project/docling) when you import them; this needs the optional extra: `uv tool install 'openbooktranslation[pdf]'`.
+- **Word and PDF.** DOCX books are translated in place (you get a DOCX back, or an EPUB). PDFs are converted to EPUB when you import them, by a built-in reader (chapters from the bookmarks or the headings, figures kept as pictures). For scanned PDFs (OCR) and complex layouts, the optional extra adds [docling](https://github.com/docling-project/docling): `uv tool install 'openbooktranslation[pdf]'`.
 - **Configurable pipelines** with presets (`fast`, `quality`), editable in the UI or as YAML.
 - **Quality stages:** a glossary and style analysis before translating, QA checks and an optional LLM review pass after, and a bilingual EPUB output.
 - **PDF export** for every book, made with [Typst](https://typst.app/) inside the app: cover, title page, table of contents, page sizes from A5 to Letter.

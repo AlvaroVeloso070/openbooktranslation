@@ -235,18 +235,27 @@ The sheet starts from the defaults in **Settings → Translation** (the language
 
 #### PDF books
 
-A PDF has no chapters or paragraphs to translate in place, so the app converts it to an EPUB when you import it, with [docling](https://github.com/docling-project/docling) (MIT). It finds the chapters from the headings, drops the running headers and page numbers, moves footnotes to the end of their chapter, and keeps the pictures with their captions. From then on the book is an EPUB: you preview, translate and export it like any EPUB.
+A PDF has no chapters or paragraphs to translate in place, so the app converts it to an EPUB when you import it. It finds the chapters, drops the running headers and page numbers, moves footnotes to the end of their chapter, and keeps the pictures with their captions. From then on the book is an EPUB: you preview, translate and export it like any EPUB.
 
-PDF support is an optional extra, because docling and the PyTorch library it runs on take about 1 GB:
+Out of the box, a built-in reader does the conversion, in seconds even for a long book. It works on PDFs made from a text document (by InDesign, LaTeX, Word and the like):
+
+- chapters and sections come from the PDF's bookmarks when it has them, otherwise from the size of the headings;
+- paragraphs are joined across lines, columns and pages, and words split by a hyphen at the end of a line are joined again;
+- lists, code, italics, bold, superscripts and subscripts are kept;
+- figures (pictures and drawings next to a "Figure N" caption) become pictures. The words inside a figure are part of the picture, so they are not translated.
+
+It has limits: it cannot read scanned pages (it says the PDF has no text layer), tables come out as plain paragraphs, and unusual layouts may come out in the wrong order.
+
+For those, install the optional `pdf` extra, which adds [docling](https://github.com/docling-project/docling) (MIT): layout models and OCR. It is not in the default install because docling and the PyTorch library it runs on take about 1 GB:
 
 ```bash
 uvx --from 'openbooktranslation[pdf]' obt serve         # run it once with PDF support
 uv tool install 'openbooktranslation[pdf]'              # or install it with PDF support
 ```
 
-Without it, importing a PDF says `install openbooktranslation[pdf]`. On Linux, PyTorch from PyPI comes with NVIDIA's GPU libraries (several GB more); uv's [PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/) shows how to install the CPU-only build instead, which is all the app needs.
+When docling is installed, it converts every PDF. To choose a reader yourself, set `OBT_PDF_READER=basic` (the built-in reader) or `OBT_PDF_READER=docling` before you start the app. On Linux, PyTorch from PyPI comes with NVIDIA's GPU libraries (several GB more); uv's [PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/) shows how to install the CPU-only build instead, which is all the app needs.
 
-The first conversion downloads docling's layout models from Hugging Face (a few hundred MB, once). A conversion takes a few seconds per page on an ordinary computer, so a long book can take several minutes. The command line shows the pages as they are converted. Scanned pages are read with OCR (RapidOCR), with docling's default settings. Check the converted book in **Preview** before you translate: tables, formulas and complex layouts may need fixes, which you can make in the original PDF or by editing the EPUB.
+With docling, the first conversion downloads its layout models from Hugging Face (a few hundred MB, once). A conversion takes a few seconds per page on an ordinary computer, so a long book can take several minutes. The command line shows the pages as they are converted. Scanned pages are read with OCR (RapidOCR), with docling's default settings. Check the converted book in **Preview** before you translate: tables, formulas and complex layouts may need fixes, which you can make in the original PDF or by editing the EPUB.
 
 #### Word books
 
@@ -480,7 +489,8 @@ If the engine says you are signed out, the run pauses with **"the engine needs y
 |---|---|
 | `encrypted: … DRM-protected books are not supported` | The EPUB is protected by DRM. OpenBookTranslation does not remove DRM; use a DRM-free copy |
 | An unsupported file type | Only `.epub`, `.docx`, `.pdf`, `.txt` and `.md` files are supported |
-| `install openbooktranslation[pdf]` | PDF support is not installed; see [PDF books](#pdf-books) |
+| `… has no text layer (a scanned book?)` | The PDF is made of page images. Reading it needs OCR: install the `pdf` extra; see [PDF books](#pdf-books) |
+| `install openbooktranslation[pdf]` | `OBT_PDF_READER=docling` is set but docling is not installed; install the extra or unset the variable (see [PDF books](#pdf-books)) |
 | `docling could not convert …` | docling failed on this PDF. Check the log (`logs/obt.log`); a PDF re-saved by another program (or printed to PDF) often converts |
 | `encrypted: … password-protected` | The PDF needs a password. Remove the password with the program that made it, then import it again |
 | The book is too large | The default upload limit is 200 MB; raise `max_upload_mb` in `settings.yaml` (see below) |

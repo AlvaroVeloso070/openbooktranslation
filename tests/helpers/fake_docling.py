@@ -1,9 +1,13 @@
-"""A stand-in for docling and pypdfium2, so PDF import runs offline without the ``pdf`` extra.
+"""A stand-in for docling and pypdfium2, so the docling reader runs offline without the
+``pdf`` extra.
 
 :func:`install` patches :mod:`openbooktranslation.formats.pdf` to "convert" any PDF into the
 recorded docling export of the sample PDF (``tests/fixtures/pdf/sample.docling.json``, made by
 real docling from :func:`tests.helpers.pdf.build_sample_pdf`, in two batches of two pages).
 The real conversion is tested by the opt-in ``pdf`` tests.
+
+:func:`remove` makes docling look uninstalled, so PDFs go to the built-in reader (real
+pypdfium2, part of the core install) even where the extra is installed.
 """
 
 from __future__ import annotations
@@ -91,17 +95,26 @@ class FakeDocling:
 
 
 def install(monkeypatch: pytest.MonkeyPatch) -> FakeDocling:
-    """Make :mod:`openbooktranslation.formats.pdf` use a fake docling."""
+    """Make :mod:`openbooktranslation.formats.pdf` read PDFs with a fake docling."""
     fake = FakeDocling()
-    monkeypatch.setattr(pdf, "pdf_support_available", lambda: True)
+    monkeypatch.delenv(pdf.PDF_READER_ENV, raising=False)
+    monkeypatch.setattr(pdf, "docling_available", lambda: True)
     monkeypatch.setattr(pdf, "_import", fake.module)
     monkeypatch.setattr(pdf, "PAGE_BATCH", SAMPLE_BATCH)
     return fake
 
 
 def remove(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make the ``pdf`` extra look uninstalled (even where it is installed)."""
-    monkeypatch.setattr(pdf, "pdf_support_available", lambda: False)
+    """Make the ``pdf`` extra look uninstalled (even where it is installed): PDFs are read by
+    the built-in reader."""
+    monkeypatch.delenv(pdf.PDF_READER_ENV, raising=False)
+    monkeypatch.setattr(pdf, "docling_available", lambda: False)
+
+
+def force_docling_without_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``OBT_PDF_READER=docling`` on an install without the ``pdf`` extra."""
+    monkeypatch.setenv(pdf.PDF_READER_ENV, "docling")
+    monkeypatch.setattr(pdf, "docling_available", lambda: False)
 
 
 def write_fake_pdf(path: Path) -> Path:

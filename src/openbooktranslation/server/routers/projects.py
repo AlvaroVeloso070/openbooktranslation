@@ -59,8 +59,8 @@ _BINARY_MAGIC = (b"%PDF", _ZIP_MAGIC, b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"\x
 _HEAD_BYTES = 8192
 _COPY_CHUNK = 1024 * 1024
 PDF_EXTRA_MESSAGE = (
-    "install openbooktranslation[pdf] to import PDF books "
-    "(e.g. uv tool install 'openbooktranslation[pdf]')"
+    "OBT_PDF_READER=docling needs openbooktranslation[pdf] "
+    "(e.g. uv tool install 'openbooktranslation[pdf]'); unset it to use the built-in reader"
 )
 
 
@@ -169,8 +169,9 @@ async def import_project(
     and ``default_preset`` (then ``fast``); the settings' ``default_engine``,
     ``default_model`` and ``pipeline_defaults`` are applied over the preset.
 
-    PDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are
-    converted to EPUB during the request, which can take minutes for a long book.
+    PDF books are converted to EPUB during the request, by the built-in reader or by docling
+    (the optional ``pdf`` extra); docling can take minutes for a long book. 415
+    ``missing_extra`` when ``OBT_PDF_READER=docling`` forces docling without the extra.
     """
     settings = state.settings
     fields: list[FieldError] = []

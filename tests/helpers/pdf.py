@@ -1,14 +1,16 @@
 """Generate small PDF test books in code (no PDF library, no copyrighted content).
 
-:func:`build_pdf` writes a PDF 1.4 file with the standard Helvetica fonts and optional
-images (raw RGB, Flate-compressed). :func:`sample_pdf_pages` is the fixture the PDF tests
-use: two chapters over four pages, with a running header, page numbers, a footnote and an
-image with a caption.
+:func:`build_pdf` writes a PDF 1.4 file with the standard Helvetica fonts (and, when a page
+asks for them, Helvetica-Oblique and Courier), optional images (raw RGB, Flate-compressed),
+vector drawings (raw path operators), an outline (bookmarks) and rotated pages.
+:func:`sample_pdf_pages` is the fixture the PDF tests use: two chapters over four pages, with a
+running header, page numbers, a footnote and an image with a caption.
 """
 
 from __future__ import annotations
 
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,6 +28,11 @@ class Text:
     text: str
     size: float = 11
     bold: bool = False
+    italic: bool = False
+    mono: bool = False
+    """Courier (a fixed-pitch font)."""
+    rise: float = 0
+    """Text rise (``Ts``): raised for superscripts, negative for subscripts."""
 
 
 @dataclass(frozen=True)
@@ -42,13 +49,40 @@ class Image:
 class Page:
     texts: list[Text] = field(default_factory=list[Text])
     images: list[Image] = field(default_factory=list[Image])
+    drawings: list[str] = field(default_factory=list[str])
+    """Raw path operators, e.g. ``"100 400 200 120 re S"``."""
+    rotate: int = 0
+
+
+@dataclass(frozen=True)
+class Bookmark:
+    """An outline entry pointing at the top of a page (``page`` counts from 0)."""
+
+    title: str
+    page: int
+    children: tuple[Bookmark, ...] = ()
 
 
 def _escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def build_pdf(pages: list[Page], out: Path, *, title: str = "Sample") -> Path:
+def _font_name(text: Text) -> str:
+    if text.mono:
+        return "F4"
+    if text.italic:
+        return "F3"
+    return "F2" if text.bold else "F1"
+
+
+def build_pdf(
+    pages: list[Page],
+    out: Path,
+    *,
+    title: str = "Sample",
+    author: str | None = None,
+    outline: tuple[Bookmark, ...] = (),
+) -> Path:
     """Write ``pages`` as a PDF file."""
     objects: list[bytes] = []
 
@@ -64,6 +98,19 @@ def build_pdf(pages: list[Page], out: Path, *, title: str = "Sample") -> Path:
     bold = add(
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
     )
+    extra_fonts = ""
+    texts = [text for page in pages for text in page.texts]
+    if any(text.italic and not text.mono for text in texts):
+        italic = add(
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique"
+            b" /Encoding /WinAnsiEncoding >>"
+        )
+        extra_fonts += f" /F3 {italic} 0 R"
+    if any(text.mono for text in texts):
+        mono = add(
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"
+        )
+        extra_fonts += f" /F4 {mono} 0 R"
     page_ids: list[int] = []
     for page in pages:
         image_ids: list[int] = []
@@ -77,10 +124,12 @@ def build_pdf(pages: list[Page], out: Path, *, title: str = "Sample") -> Path:
             image_ids.append(add(header + data + b"\nendstream"))
         content: list[str] = []
         for text in page.texts:
-            font = "F2" if text.bold else "F1"
+            rise = f" {text.rise} Ts" if text.rise else ""
             content.append(
-                f"BT /{font} {text.size} Tf {text.x} {text.y} Td ({_escape(text.text)}) Tj ET"
+                f"BT /{_font_name(text)} {text.size} Tf{rise} {text.x} {text.y} Td"
+                f" ({_escape(text.text)}) Tj ET"
             )
+        content.extend(page.drawings)
         for index, image in enumerate(page.images):
             content.append(
                 f"q {image.width} 0 0 {image.height} {image.x} {image.y} cm /Im{index + 1} Do Q"
@@ -90,20 +139,33 @@ def build_pdf(pages: list[Page], out: Path, *, title: str = "Sample") -> Path:
             f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"
         )
         xobjects = " ".join(f"/Im{i + 1} {oid} 0 R" for i, oid in enumerate(image_ids))
-        resources = f"<< /Font << /F1 {regular} 0 R /F2 {bold} 0 R >>"
+        resources = f"<< /Font << /F1 {regular} 0 R /F2 {bold} 0 R{extra_fonts} >>"
         if xobjects:
             resources += f" /XObject << {xobjects} >>"
         resources += " >>"
+        rotate = f" /Rotate {page.rotate}" if page.rotate else ""
         page_ids.append(
             add(
                 f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}]"
-                f" /Resources {resources} /Contents {content_id} 0 R >>".encode()
+                f"{rotate} /Resources {resources} /Contents {content_id} 0 R >>".encode()
             )
         )
     kids = " ".join(f"{pid} 0 R" for pid in page_ids)
     objects[pages_id - 1] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode()
-    objects[catalog - 1] = f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode()
-    info = add(f"<< /Title ({_escape(title)}) /Producer (openbooktranslation tests) >>".encode())
+    outlines = ""
+    if outline:
+        root = add(b"")
+        first, last, count = _bookmarks(outline, root, page_ids, objects, add)
+        objects[root - 1] = (
+            f"<< /Type /Outlines /First {first} 0 R /Last {last} 0 R /Count {count} >>".encode()
+        )
+        outlines = f" /Outlines {root} 0 R"
+    objects[catalog - 1] = f"<< /Type /Catalog /Pages {pages_id} 0 R{outlines} >>".encode()
+    author_entry = f" /Author ({_escape(author)})" if author else ""
+    info = add(
+        f"<< /Title ({_escape(title)}){author_entry}"
+        " /Producer (openbooktranslation tests) >>".encode()
+    )
 
     output = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets: list[int] = []
@@ -121,6 +183,33 @@ def build_pdf(pages: list[Page], out: Path, *, title: str = "Sample") -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(bytes(output))
     return out
+
+
+def _bookmarks(
+    items: tuple[Bookmark, ...],
+    parent: int,
+    page_ids: list[int],
+    objects: list[bytes],
+    add: Callable[[bytes], int],
+) -> tuple[int, int, int]:
+    """Write ``items`` as outline entries under ``parent``: ``(first, last, count)``."""
+    ids = [add(b"") for _ in items]
+    total = len(items)
+    for index, (item, oid) in enumerate(zip(items, ids, strict=True)):
+        entry = (
+            f"<< /Title ({_escape(item.title)}) /Parent {parent} 0 R"
+            f" /Dest [{page_ids[item.page]} 0 R /XYZ 0 {PAGE_HEIGHT} 0]"
+        )
+        if index:
+            entry += f" /Prev {ids[index - 1]} 0 R"
+        if index + 1 < len(ids):
+            entry += f" /Next {ids[index + 1]} 0 R"
+        if item.children:
+            first, last, count = _bookmarks(item.children, oid, page_ids, objects, add)
+            entry += f" /First {first} 0 R /Last {last} 0 R /Count {count}"
+            total += count
+        objects[oid - 1] = (entry + " >>").encode()
+    return ids[0], ids[-1], total
 
 
 def gradient(width: int, height: int) -> bytes:

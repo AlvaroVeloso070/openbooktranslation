@@ -1,7 +1,8 @@
 """End to end through the CLI with the fake engine: DOCX and PDF books.
 
-PDF → project (converted to EPUB at import) → translate → EPUB export runs on a fake docling in
-the default run; the same flow with real docling is the opt-in ``pdf`` test at the end.
+PDF → project (converted to EPUB at import) → translate → EPUB export runs on a fake docling
+and on the built-in reader (real pypdfium2) in the default run; the same flow with real docling
+is the opt-in ``pdf`` test at the end.
 """
 
 from __future__ import annotations
@@ -72,10 +73,10 @@ def test_docx_translates_to_docx_and_exports_as_epub(data_dir: Path, tmp_path: P
 # ---------------------------------------------------------------- PDF (fake docling)
 
 
-def test_pdf_without_the_extra_asks_to_install_it(
+def test_forcing_docling_without_the_extra_asks_to_install_it(
     data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_docling.remove(monkeypatch)
+    fake_docling.force_docling_without_the_extra(monkeypatch)
     source = fake_docling.write_fake_pdf(tmp_path / "book.pdf")
 
     result = obt(data_dir, "translate", str(source), "--to", "de", "--engine", "fake")
@@ -117,6 +118,42 @@ def test_pdf_is_converted_translated_and_exported_as_epub(
 
     wrong = obt(data_dir, "export", "the-lighthouse-keeper", "--format", "md")
     assert wrong.exit_code == 1
+
+
+# ---------------------------------------------------------------- PDF (built-in reader)
+
+
+def test_without_docling_the_built_in_reader_converts_the_pdf(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_docling.remove(monkeypatch)
+    source = build_sample_pdf(tmp_path / "in" / "keeper.pdf")
+
+    result = obt(data_dir, "translate", str(source), "--to", "fr", "--engine", "fake")
+
+    assert result.exit_code == 0, result.output
+    assert "Converting the PDF to EPUB with the built-in reader" in result.stderr
+    assert "converted 4/4 pages" in result.stderr
+    output = next((data_dir / "projects").glob("*/output/*.epub"))
+    book = read_book(output)
+    assert chapters(book) == ["[fr] Chapter One", "[fr] Chapter Two"]
+    text = " ".join(all_sources(book))
+    assert RUNNING_HEADER not in text
+    with zipfile.ZipFile(output) as archive:
+        assert "EPUB/images/image-0001.png" in archive.namelist()
+
+
+@pytest.mark.epubcheck
+def test_the_built_in_conversion_passes_epubcheck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openbooktranslation.formats.pdf import convert_pdf
+
+    fake_docling.remove(monkeypatch)
+    out = tmp_path / "keeper.epub"
+    convert_pdf(build_sample_pdf(tmp_path / "keeper.pdf"), out)
+
+    assert_valid_epub(out)
 
 
 # ---------------------------------------------------------------- PDF (real docling, opt-in)

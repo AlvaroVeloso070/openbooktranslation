@@ -12,6 +12,7 @@ import pytest
 from openbooktranslation.server.routers.projects import PDF_EXTRA_MESSAGE, check_magic
 from tests.helpers import fake_docling
 from tests.helpers.docx import build_sample_docx
+from tests.helpers.pdf import build_sample_pdf
 
 from .conftest import Api, wait_until_idle
 
@@ -55,10 +56,10 @@ async def test_a_docx_upload_translates_and_exports_as_docx_or_epub(
     assert wrong.status_code == 400
 
 
-async def test_a_pdf_without_the_extra_is_a_415_with_the_install_hint(
+async def test_forcing_docling_without_the_extra_is_a_415_with_the_install_hint(
     api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_docling.remove(monkeypatch)
+    fake_docling.force_docling_without_the_extra(monkeypatch)
 
     response = await upload(api.client, fake_docling.write_fake_pdf(tmp_path / "book.pdf"))
 
@@ -68,6 +69,32 @@ async def test_a_pdf_without_the_extra_is_a_415_with_the_install_hint(
     assert error["message"] == PDF_EXTRA_MESSAGE
     assert "openbooktranslation[pdf]" in error["message"]
     assert not (api.settings.data_dir / "projects").exists()
+
+
+async def test_without_the_extra_a_pdf_is_read_by_the_built_in_reader(
+    api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_docling.remove(monkeypatch)
+
+    response = await upload(api.client, build_sample_pdf(tmp_path / "Keeper.pdf"))
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["slug"] == "the-lighthouse-keeper"
+    assert body["source_format"] == "epub"
+    assert body["original_filename"] == "Keeper.pdf"
+
+
+async def test_a_broken_pdf_is_a_422(
+    api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_docling.remove(monkeypatch)
+
+    response = await upload(api.client, fake_docling.write_fake_pdf(tmp_path / "book.pdf"))
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_book"
+    assert not any((api.settings.data_dir / "projects").glob("*"))
 
 
 async def test_a_pdf_is_imported_as_an_epub_project(

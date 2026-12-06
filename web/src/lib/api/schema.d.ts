@@ -488,8 +488,9 @@ export interface paths {
          *     and ``default_preset`` (then ``fast``); the settings' ``default_engine``,
          *     ``default_model`` and ``pipeline_defaults`` are applied over the preset.
          *
-         *     PDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are
-         *     converted to EPUB during the request, which can take minutes for a long book.
+         *     PDF books are converted to EPUB during the request, by the built-in reader or by docling
+         *     (the optional ``pdf`` extra); docling can take minutes for a long book. 415
+         *     ``missing_extra`` when ``OBT_PDF_READER=docling`` forces docling without the extra.
          */
         post: operations["import_project"];
         delete?: never;

@@ -2092,7 +2092,7 @@
           "projects"
         ],
         "summary": "Import Project",
-        "description": "Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.\n\n``target_language`` and ``preset`` default to the settings' ``default_target_language``\nand ``default_preset`` (then ``fast``); the settings' ``default_engine``,\n``default_model`` and ``pipeline_defaults`` are applied over the preset.\n\nPDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are\nconverted to EPUB during the request, which can take minutes for a long book.",
+        "description": "Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.\n\n``target_language`` and ``preset`` default to the settings' ``default_target_language``\nand ``default_preset`` (then ``fast``); the settings' ``default_engine``,\n``default_model`` and ``pipeline_defaults`` are applied over the preset.\n\nPDF books are converted to EPUB during the request, by the built-in reader or by docling\n(the optional ``pdf`` extra); docling can take minutes for a long book. 415\n``missing_extra`` when ``OBT_PDF_READER=docling`` forces docling without the extra.",
         "operationId": "import_project",
         "requestBody": {
           "content": {

@@ -33,6 +33,7 @@ dependencies = [
     "pillow>=11",
     "platformdirs>=4.14.9",
     "pydantic>=2.14.4",
+    "pypdfium2>=5.0", # PDF import (basic reader, ADR 0016)
     "python-docx>=1.2.0",
     "python-multipart>=0.0.34",
     "pyyaml>=6.0.4",
@@ -43,10 +44,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# PDF import (E08): docling (MIT) analyses the pages with layout models that run on PyTorch.
-# OCR of scanned pages uses RapidOCR on onnxruntime (both Apache-2.0 / MIT). Heavy (about 1 GB
-# with the CPU build of PyTorch), so it is optional. torch and torchvision
-# are listed only so uv can take their CPU builds (see [tool.uv.sources]); docling needs them.
+# Better PDF import (E08): docling (MIT) analyses the pages with layout models that run on
+# PyTorch, and OCRs scanned pages with RapidOCR on onnxruntime (both Apache-2.0 / MIT). Heavy
+# (about 1 GB with the CPU build of PyTorch), so it is optional: without it, PDFs are read by
+# the built-in pypdfium2 reader (ADR 0016). torch and torchvision are listed only so uv can take
+# their CPU builds (see [tool.uv.sources]); docling needs them.
 pdf = [
     "docling-slim[format-pdf,models-local,convert-core,feat-ocr-rapidocr-onnx]>=2.156.0",
     "torch>=2.2.2",

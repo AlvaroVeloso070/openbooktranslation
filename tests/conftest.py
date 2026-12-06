@@ -58,7 +58,7 @@ pytest_plugins = ["pytester"]
 
 LIVE_ENV = "OBT_LIVE_TESTS"
 PDF_ENV = "OBT_PDF_TESTS"
-OBT_ENV_VARS = ("OBT_DATA_DIR", "OBT_LOG_LEVEL", "OBT_HOST", "OBT_PORT")
+OBT_ENV_VARS = ("OBT_DATA_DIR", "OBT_LOG_LEVEL", "OBT_HOST", "OBT_PORT", "OBT_PDF_READER")
 
 hypothesis_settings.register_profile("dev", deadline=None)
 hypothesis_settings.register_profile("ci", deadline=None, derandomize=True, print_blob=True)
