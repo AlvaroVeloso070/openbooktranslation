@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **PDF books had no cover:** a PDF imported with no cover in the library and in its exports, because a PDF has no cover image to find. The first page is now rendered as the book's cover at import (with either reader). Books imported before keep no cover: import the PDF again, or choose an image on the Export screen.
 - **"Stray markup" on text between angle brackets:** an editor's notes such as `<Aqui estavam os seus cabelos>` (common in scholarly editions and drafts) were reported as markup tags the original does not have, when the original was in another script. Only HTML elements (`<em>`, `<span class="…">`, `<br/>`) count as markup now. Run the review again to clear the old warnings.
 
 ## [0.1.2] - 2026-12-06

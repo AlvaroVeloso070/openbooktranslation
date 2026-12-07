@@ -235,7 +235,7 @@ The sheet starts from the defaults in **Settings → Translation** (the language
 
 #### PDF books
 
-A PDF has no chapters or paragraphs to translate in place, so the app converts it to an EPUB when you import it. It finds the chapters, drops the running headers and page numbers, moves footnotes to the end of their chapter, and keeps the pictures with their captions. From then on the book is an EPUB: you preview, translate and export it like any EPUB.
+A PDF has no chapters or paragraphs to translate in place, so the app converts it to an EPUB when you import it. It finds the chapters, drops the running headers and page numbers, moves footnotes to the end of their chapter, and keeps the pictures with their captions. The first page becomes the book's cover, in the library and in your exports. From then on the book is an EPUB: you preview, translate and export it like any EPUB.
 
 Out of the box, a built-in reader does the conversion, in seconds even for a long book. It works on PDFs made from a text document (by InDesign, LaTeX, Word and the like):
 
@@ -372,7 +372,7 @@ The fonts built into the app cover Latin, Greek, Cyrillic, Armenian and Georgian
 
 Choosing Kindle or Kobo prepares the EPUB for e-readers (also the bilingual one, and EPUBs made from Word books):
 
-- **Cover.** The book's cover is found and fixed so that it shows in the device library and fills the screen. **Choose image…** (or drop an image on the cover, or use `obt export --cover my-cover.jpg`) uses your own image, for example for a Word or PDF book that has no cover. It is kept with the book and used by every later export, PDF exports included; **Remove your image** goes back to the book's own. JPEG, PNG, WebP or GIF, up to 20 MB. Big or unusual images are converted for you.
+- **Cover.** The book's cover is found and fixed so that it shows in the device library and fills the screen. **Choose image…** (or drop an image on the cover, or use `obt export --cover my-cover.jpg`) uses your own image, for example for a Word book, which has no cover, or a PDF whose first page is not a good cover. It is kept with the book and used by every later export, PDF exports included; **Remove your image** goes back to the book's own. JPEG, PNG, WebP or GIF, up to 20 MB. Big or unusual images are converted for you.
 - **Pages instead of locations.** The export lists page numbers, about 1850 characters per page (the size Kindle uses), and every chapter starts a new page. On a Kindle, tap the bottom-left corner of the reading screen until it shows **Page x of y** ("Page in book"). If you sent the book before, send the new export again. You can check the result before sending it by opening the EPUB in Amazon's free Kindle Previewer app. Kobo shows its own page count.
 - **Older EPUB 2 books** are turned into EPUB 3, which Kindle needs for the page list. The table of contents for older readers is kept.
 

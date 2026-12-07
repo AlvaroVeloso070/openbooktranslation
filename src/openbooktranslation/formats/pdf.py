@@ -2,8 +2,9 @@
 
 Rewriting a PDF's layout in place is out of scope, so a PDF is **converted to an EPUB at
 import** (:func:`convert_pdf`). A reader turns the pages into a :class:`Book` plus the extracted
-images, and the EPUB builder writes a clean EPUB 3. The project then stores and translates that
-EPUB like any other.
+images, and the EPUB builder writes a clean EPUB 3, with the first page rendered as its cover
+(:func:`~openbooktranslation.formats.pdf_basic.render_cover`). The project then stores and
+translates that EPUB like any other.
 
 Two readers:
 
@@ -50,7 +51,12 @@ from openbooktranslation.formats.errors import (
     MissingExtraError,
     UnsupportedBookError,
 )
-from openbooktranslation.formats.pdf_basic import document_metadata, load_basic, open_document
+from openbooktranslation.formats.pdf_basic import (
+    document_metadata,
+    load_basic,
+    open_document,
+    render_cover,
+)
 from openbooktranslation.formats.pdf_entries import (
     Entry,
     Ids,
@@ -485,9 +491,17 @@ def convert_pdf(
     options: FormatOptions | None = None,
     progress: Progress | None = None,
 ) -> None:
-    """Convert a PDF into a clean, untranslated EPUB 3 (what a PDF project stores)."""
+    """Convert a PDF into a clean, untranslated EPUB 3 (what a PDF project stores), with the
+    first page as its cover."""
     content = load_pdf(path, options, progress)
-    build_epub(content.book, {}, out_path, content.book.language, resources=content.images)
+    build_epub(
+        content.book,
+        {},
+        out_path,
+        content.book.language,
+        resources=content.images,
+        cover=render_cover(path),
+    )
 
 
 def write_pdf(

@@ -556,6 +556,69 @@ def test_image_names_are_unique_and_shared(tmp_path: Path) -> None:
     assert chapter(out, 1).xpath("//x:img[@class='figure']", namespaces=NS)
 
 
+@pytest.mark.parametrize(
+    ("data", "name", "media_type"),
+    [
+        (png(4, 6), "cover.png", "image/png"),
+        (b"\xff\xd8\xff\xe0 a JPEG", "cover.jpg", "image/jpeg"),
+    ],
+)
+def test_the_cover_is_declared_but_not_shown(
+    tmp_path: Path, data: bytes, name: str, media_type: str
+) -> None:
+    book, resources = sample_book()
+    out = tmp_path / "cover.epub"
+
+    build_epub(book, {}, out, "en", resources=resources, cover=data, modified=MODIFIED)
+
+    files = entries(out)
+    assert files[f"EPUB/images/{name}"] == data
+    opf = xml(files["EPUB/package.opf"])
+    covers = opf.xpath("//opf:item[@properties='cover-image']", namespaces=NS)
+    assert [(i.get("id"), i.get("href"), i.get("media-type")) for i in covers] == [
+        ("cover-image", f"images/{name}", media_type)
+    ]
+    assert opf.xpath("//opf:meta[@name='cover']/@content", namespaces=NS) == ["cover-image"]
+    assert [i.get("idref") for i in opf.iterfind(".//opf:itemref", NS)] == ["c0001", "c0002"]
+    assert opf.xpath("//opf:item[@href='images/dot.png']/@id", namespaces=NS) == ["img0001"]
+
+
+def test_the_cover_does_not_take_the_name_of_a_book_image(tmp_path: Path) -> None:
+    span = InlineSpan(n=1, tag="img", attrs={"src": "art/cover.jpg"}, void=True)
+    book = Book(
+        format="pdf",
+        title="T",
+        documents=[
+            Document(index=0, href="a", blocks=[block(0, 0, body("/p[1]"), "x⟦1/⟧", spans=[span])])
+        ],
+    )
+    out = tmp_path / "names.epub"
+
+    build_epub(book, {}, out, "en", resources={"art/cover.jpg": b"art"}, cover=b"\xff\xd8\xffc")
+
+    files = entries(out)
+    assert files["EPUB/images/cover.jpg"] == b"art"
+    assert files["EPUB/images/cover-2.jpg"] == b"\xff\xd8\xffc"
+    assert xml(files["EPUB/package.opf"]).xpath(
+        "//opf:item[@properties='cover-image']/@href", namespaces=NS
+    ) == ["images/cover-2.jpg"]
+
+
+def test_a_cover_that_is_not_a_jpeg_or_png_is_dropped(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    book, resources = sample_book()
+    out = tmp_path / "gif.epub"
+
+    with caplog.at_level(logging.WARNING):
+        build_epub(book, {}, out, "en", resources=resources, cover=b"GIF89a")
+
+    opf = xml(entries(out)["EPUB/package.opf"])
+    assert not opf.xpath("//opf:item[@properties='cover-image']", namespaces=NS)
+    assert not opf.xpath("//opf:meta[@name='cover']", namespaces=NS)
+    assert "the cover is not a JPEG or PNG image" in caplog.text
+
+
 # ---------------------------------------------------------------- translations
 
 
@@ -611,7 +674,7 @@ def test_epubcheck_reports_no_errors(tmp_path: Path, variant: str) -> None:
     if variant == "sample":
         book, resources = sample_book()
         translations = {b.id: f"[pt] {b.source}" for b in book.iter_blocks()}
-        build_epub(book, translations, out, "pt-BR", resources=resources)
+        build_epub(book, translations, out, "pt-BR", resources=resources, cover=png(4, 6))
     elif variant == "docx":
         source = build_sample_docx(tmp_path / "in.docx")
         book = read_docx(source)

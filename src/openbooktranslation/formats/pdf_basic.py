@@ -28,6 +28,8 @@ Per page, in content-stream order (the reading order of most typeset books, colu
 The entries then go through the clean-up and layout shared with the docling reader
 (:mod:`~openbooktranslation.formats.pdf_entries`): running headers, page numbers, footnotes,
 captions and chapters.
+
+:func:`render_cover` renders the first page as the book's cover, whichever reader read the text.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from openbooktranslation.formats.epub.cover import JPEG_QUALITY, MAX_HEIGHT, MAX_WIDTH
 from openbooktranslation.formats.errors import InvalidBookError, UnsupportedBookError
 from openbooktranslation.formats.pdf_entries import (
     Entry,
@@ -727,6 +730,41 @@ def _render(document: Any, page: _Page, box: _Box) -> bytes | None:
         return None
     finally:
         pdf_page.close()
+
+
+def render_cover(path: Path) -> bytes | None:
+    """The first page of ``path`` as a baseline JPEG that fits the e-reader cover box, or
+    ``None`` when it cannot be rendered or is blank (a PDF has no cover image of its own: its
+    first page is the cover)."""
+    try:
+        document: Any = open_document(_pdfium(), path)
+    except (InvalidBookError, UnsupportedBookError) as exc:
+        logger.warning("could not open %s to render its cover: %s", path.name, exc)
+        return None
+    try:
+        if len(document) == 0:
+            return None
+        pdf_page: Any = document[0]
+        try:
+            width, height = pdf_page.get_size()
+            scale = min(MAX_WIDTH / width, MAX_HEIGHT / height)
+            image: Any = pdf_page.render(scale=scale).to_pil()
+        finally:
+            pdf_page.close()
+        image = image.convert("RGB")
+        image.thumbnail((MAX_WIDTH, MAX_HEIGHT))  # a rotated page swaps the sides
+        low, high = image.convert("L").getextrema()
+        if low == high:
+            logger.info("the first page of %s is blank: no cover", path.name)
+            return None
+        out = io.BytesIO()
+        image.save(out, format="JPEG", quality=JPEG_QUALITY, optimize=True, progressive=False)
+        return out.getvalue()
+    except Exception as exc:  # the cover is best effort: the text is what matters
+        logger.warning("could not render the cover of %s: %s", path.name, exc)
+        return None
+    finally:
+        document.close()
 
 
 # ---------------------------------------------------------------- outline

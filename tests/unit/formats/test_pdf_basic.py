@@ -18,8 +18,9 @@ import pytest
 from PIL import Image as PilImage
 
 from openbooktranslation.formats import pdf_basic
+from openbooktranslation.formats.epub.cover import MAX_HEIGHT, MAX_WIDTH, prepare_cover
 from openbooktranslation.formats.errors import InvalidBookError, UnsupportedBookError
-from openbooktranslation.formats.pdf_basic import load_basic
+from openbooktranslation.formats.pdf_basic import load_basic, render_cover
 from openbooktranslation.formats.pdf_entries import PdfContent
 from openbooktranslation.model import Block
 from openbooktranslation.placeholders import strip_placeholders
@@ -560,3 +561,78 @@ def test_a_pdf_without_pages_is_invalid(tmp_path: Path, monkeypatch: pytest.Monk
 
     with pytest.raises(InvalidBookError, match="has no pages"):
         load_basic(build_sample_pdf(tmp_path / "book.pdf"))
+
+
+# ---------------------------------------------------------------- cover
+
+
+def jpeg(data: bytes | None) -> PilImage.Image:
+    assert data is not None
+    image = PilImage.open(io.BytesIO(data))
+    assert image.format == "JPEG"
+    return image
+
+
+def test_the_first_page_is_rendered_as_the_cover(tmp_path: Path) -> None:
+    data = render_cover(build_sample_pdf(tmp_path / "keeper.pdf"))
+
+    with jpeg(data) as image:
+        assert image.mode == "RGB"
+        assert image.width == MAX_WIDTH  # a Letter page fills the cover box's width
+        assert image.height <= MAX_HEIGHT
+        assert round(image.height / image.width, 2) == round(792 / 612, 2)
+    assert data is not None
+    assert prepare_cover(data).reencoded is False  # already what e-readers want
+
+
+def test_a_rotated_first_page_fits_the_cover_box(tmp_path: Path) -> None:
+    page = Page(rotate=90)
+    lines(page, 600, ["A sideways cover."])
+
+    with jpeg(render_cover(build_pdf([page], tmp_path / "sideways.pdf"))) as image:
+        assert image.width <= MAX_WIDTH
+        assert image.height <= MAX_HEIGHT
+        assert image.width > image.height
+
+
+def test_a_blank_first_page_is_no_cover(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    text = Page()
+    lines(text, 600, ["The text starts on page two."])
+
+    with caplog.at_level(logging.INFO):
+        assert render_cover(build_pdf([Page(), text], tmp_path / "blank.pdf")) is None
+
+    assert "the first page of blank.pdf is blank" in caplog.text
+
+
+def test_a_pdf_that_cannot_be_opened_has_no_cover(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"%PDF-1.4 not really %%EOF")
+
+    with caplog.at_level(logging.WARNING):
+        assert render_cover(broken) is None
+
+    assert "could not open broken.pdf to render its cover" in caplog.text
+
+
+def test_a_cover_that_cannot_be_rendered_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(self: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("no memory")
+
+    monkeypatch.setattr(pypdfium2.PdfPage, "render", broken)
+
+    with caplog.at_level(logging.WARNING):
+        assert render_cover(build_sample_pdf(tmp_path / "keeper.pdf")) is None
+
+    assert "could not render the cover of keeper.pdf: no memory" in caplog.text
+
+
+def test_a_pdf_without_pages_has_no_cover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # PDFium refuses to open a PDF with no pages; guard against one that would open anyway
+    monkeypatch.setattr(pypdfium2.PdfDocument, "__len__", lambda self: 0)
+
+    assert render_cover(build_sample_pdf(tmp_path / "keeper.pdf")) is None

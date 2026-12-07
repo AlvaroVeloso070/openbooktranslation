@@ -17,6 +17,7 @@ import pytest
 
 from openbooktranslation.formats import pdf
 from openbooktranslation.formats.base import detect_format, get_format, output_formats, read_book
+from openbooktranslation.formats.epub.ereader import inspect_epub
 from openbooktranslation.formats.epub.reader import read_epub
 from openbooktranslation.formats.errors import (
     InvalidBookError,
@@ -446,6 +447,7 @@ def test_convert_pdf_writes_an_untranslated_epub(
     assert book.language is None  # "und" in the package: unknown
     with zipfile.ZipFile(out) as archive:
         assert "EPUB/images/image-0001.png" in archive.namelist()
+        assert "EPUB/images/cover.jpg" not in archive.namelist()  # the fake PDF has no pages
 
 
 def test_metadata_without_title(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -513,6 +515,24 @@ def test_without_docling_pdfs_go_to_the_built_in_reader(
     assert pdf.pdf_reader() == "basic"
     assert pdf.pdf_support_available() is True
     assert [d.title for d in book.documents] == ["Chapter One", "Chapter Two"]
+
+
+def test_the_converted_epub_has_the_first_page_as_its_cover(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake_docling.remove(monkeypatch)
+    out = tmp_path / "book.epub"
+
+    convert_pdf(build_sample_pdf(tmp_path / "book.pdf"), out)
+
+    found = inspect_epub(out)
+    assert found.cover is not None
+    assert found.cover.media_type == "image/jpeg"
+    assert found.cover.reencoded is False  # rendered ready for e-readers
+    assert found.cover_image == "EPUB/images/cover.jpg"
+    assert found.cover_page is None  # no page of its own: the text of page 1 stays in place
+    chapters = [d for d in read_epub(out).documents if d.href.startswith("EPUB/text/")]
+    assert [d.title for d in chapters] == ["Chapter One", "Chapter Two"]
 
 
 def test_forcing_docling_without_the_extra_asks_to_install_it(

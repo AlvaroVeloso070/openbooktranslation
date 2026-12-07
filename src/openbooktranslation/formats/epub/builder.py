@@ -26,6 +26,9 @@ content is written as text (or dropped when it is markup of another vocabulary).
 
 **Images** are void ``img`` spans whose ``src`` attribute names an entry of ``resources``.
 Only the EPUB core image types (PNG, JPEG, GIF, WebP, SVG) are embedded; others are dropped.
+A ``cover`` image (JPEG or PNG) is stored next to them and declared as the book's cover
+(``properties="cover-image"`` and ``<meta name="cover">``); it gets no page of its own, the
+e-reader pass adds one at export.
 
 **Translations** are applied like the other writers: a missing one keeps the source text
 (``WriteReport.untranslated``), one that fails placeholder validation also keeps the source
@@ -186,6 +189,11 @@ _SAFE_LINK_SCHEMES = frozenset({"http", "https", "mailto"})
 
 _SEGMENT = re.compile(r"([A-Za-z][\w.-]*)\[(\d+)\]")
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_COVER_KEY = "\0cover"
+"""Resource key of the cover image (no ``img`` span can name it)."""
+_COVER_ID = "cover-image"
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_JPEG_SIGNATURE = b"\xff\xd8\xff"
 
 
 def _x(tag: str) -> str:
@@ -330,7 +338,7 @@ class _Images:
     """Images referenced by the book, stored under ``EPUB/images/``."""
 
     def __init__(self, resources: Mapping[str, bytes]) -> None:
-        self.resources = resources
+        self.resources = dict(resources)
         self.names: dict[str, str] = {}
         """Resource key → file name inside ``images/``."""
         self.missing: set[str] = set()
@@ -345,14 +353,30 @@ class _Images:
                 self.missing.add(key)
             return None
         stem = _UNSAFE_NAME.sub("-", posixpath.splitext(posixpath.basename(key))[0]).strip("-.")
-        name = f"{stem or 'image'}{suffix}"
+        self.names[key] = self._free_name(stem or "image", suffix)
+        return f"../images/{self.names[key]}"
+
+    def add_cover(self, data: bytes) -> bool:
+        """Store the cover image (JPEG or PNG); ``False`` when ``data`` is neither."""
+        if data.startswith(_PNG_SIGNATURE):
+            suffix = ".png"
+        elif data.startswith(_JPEG_SIGNATURE):
+            suffix = ".jpg"
+        else:
+            logger.warning("the cover is not a JPEG or PNG image; dropped")
+            return False
+        self.resources[_COVER_KEY] = data
+        self.names[_COVER_KEY] = self._free_name("cover", suffix)
+        return True
+
+    def _free_name(self, stem: str, suffix: str) -> str:
+        name = f"{stem}{suffix}"
         taken = set(self.names.values())
         counter = 1
         while name in taken:
             counter += 1
-            name = f"{stem or 'image'}-{counter}{suffix}"
-        self.names[key] = name
-        return f"../images/{name}"
+            name = f"{stem}-{counter}{suffix}"
+        return name
 
 
 class _Inline:
@@ -634,8 +658,17 @@ def _package_document(
     item("css", "style.css", "text/css")
     for number, chapter in enumerate(chapters, start=1):
         item(f"c{number:04d}", f"text/{quote(chapter.file_name)}", "application/xhtml+xml")
-    for number, name in enumerate(images.names.values(), start=1):
+    number = 0
+    for key, name in images.names.items():
         media_type = IMAGE_MEDIA_TYPES[posixpath.splitext(name)[1].lower()]
+        if key == _COVER_KEY:
+            item(_COVER_ID, f"images/{quote(name)}", media_type, "cover-image")
+            # EPUB 2 reading systems (older Kindles among them) look for this instead
+            cover_meta = etree.SubElement(metadata, f"{{{OPF_NS}}}meta")
+            cover_meta.set("name", "cover")
+            cover_meta.set("content", _COVER_ID)
+            continue
+        number += 1
         item(f"img{number:04d}", f"images/{quote(name)}", media_type)
     spine = etree.SubElement(package, f"{{{OPF_NS}}}spine")
     for number in range(1, len(chapters) + 1):
@@ -662,13 +695,15 @@ def build_epub(
     target_language: str | None,
     *,
     resources: Mapping[str, bytes] | None = None,
+    cover: bytes | None = None,
     modified: datetime | None = None,
 ) -> WriteReport:
     """Write ``book`` as a new EPUB 3 file with the given translations.
 
     ``target_language`` is the language of the written text (``dc:language`` and ``xml:lang``);
     ``None`` writes ``und`` (undetermined). ``resources`` holds the images referenced by
-    ``img`` spans (key: the span's ``src``). ``modified`` defaults to now.
+    ``img`` spans (key: the span's ``src``). ``cover`` is the book's cover image (JPEG or
+    PNG), declared in the package but not shown on a page. ``modified`` defaults to now.
     """
     language = target_language or UNDETERMINED_LANGUAGE
     report = WriteReport()
@@ -695,6 +730,8 @@ def build_epub(
                 Document(index=0, href="empty"), "chapter-0001.xhtml", book.title, _serialize(html)
             )
         )
+    if cover is not None:
+        images.add_cover(cover)
 
     entries: list[tuple[str, bytes]] = [
         ("META-INF/container.xml", CONTAINER_XML),

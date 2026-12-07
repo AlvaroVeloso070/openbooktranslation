@@ -83,6 +83,10 @@ async def test_without_the_extra_a_pdf_is_read_by_the_built_in_reader(
     assert body["slug"] == "the-lighthouse-keeper"
     assert body["source_format"] == "epub"
     assert body["original_filename"] == "Keeper.pdf"
+    assert body["cover"] == "found"  # the first page, rendered at import
+    cover = await api.client.get(body["cover_url"])
+    assert cover.status_code == 200
+    assert cover.headers["content-type"] == "image/jpeg"
 
 
 async def test_a_broken_pdf_is_a_422(
