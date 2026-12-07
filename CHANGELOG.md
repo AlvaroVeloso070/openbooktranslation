@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Books show their translated title:** when you add a book, the engine is asked for its title and authors in the language you translate into. The library, the sidebar and the book's screens show that title, and the Translate screen shows the original title and authors in parentheses, smaller and muted. Search finds a book by either title. If the engine cannot answer, the book is still added, and the first translation run asks again.
 - **More glossary terms with Ollama:** the book analysis now sends a local model several shorter requests (about 6000 tokens of the book each) instead of one long one, so small models such as Gemma 4 E4B find many more names and terms. Each request is told the terms already found. Other engines still send one request; `stages.analyze.batch_tokens` in `pipeline.yaml` sets the size for any engine.
 
 ### Fixed

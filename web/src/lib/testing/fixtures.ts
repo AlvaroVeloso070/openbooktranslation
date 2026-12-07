@@ -22,6 +22,8 @@ export function summary(overrides: Partial<LibraryBook> = {}): LibraryBook {
     cover_url: null,
     cover: null,
     chapters: 2,
+    translated_title: null,
+    translated_authors: null,
     ...overrides,
   }
 }
@@ -59,6 +61,8 @@ export function project(overrides: Partial<ProjectOut> = {}): ProjectOut {
     cover_url: null,
     cover: null,
     chapters: 2,
+    translated_title: null,
+    translated_authors: null,
     tokens: 1000,
     tokens_done: 400,
     book_language: 'en',

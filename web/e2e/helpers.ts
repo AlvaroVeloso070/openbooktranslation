@@ -7,7 +7,7 @@ export const BOOK = join(process.env.OBT_E2E_TMP ?? '', 'books', 'Three Fables.e
 export const COVER = join(process.env.OBT_E2E_TMP ?? '', 'books', 'cover.png')
 
 /**
- * The name of the main server's exports once a job ran: the fake engine translates the title as
+ * The name of the main server's exports: when a book is added, the fake engine translates the title as
  * "Três Fábulas de Esopo" by "Esopo" (`book_metadata` in playwright.config.ts).
  */
 export const EXPORT_STEM = 'Três Fábulas de Esopo - Esopo'

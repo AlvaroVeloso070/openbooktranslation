@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -175,9 +176,10 @@ async def test_json_requests_default_to_no_terms_and_no_corrections() -> None:
     assert await engine.complete_json("s", "{}", BookMetadataResult) == BookMetadataResult()
 
 
-async def test_the_title_request_is_answered_but_not_counted() -> None:
+async def test_the_title_request_is_answered_but_not_counted_nor_delayed() -> None:
     script = FakeScript.model_validate(
         {
+            "latency": 60,  # paces the jobs; the import's title request answers at once
             "book_metadata": {"title": "Três Fábulas de Esopo", "authors": ["Esopo"]},
             "failures": [{"call": 1, "error": "rate_limited"}],
         }
@@ -186,7 +188,9 @@ async def test_the_title_request_is_answered_but_not_counted() -> None:
     engine = factory(CONFIG)
     assert isinstance(engine, ScriptedFakeEngine)
 
-    answer = await engine.complete_json("system", '{"title": "x"}', BookMetadataResult)
+    answer = await asyncio.wait_for(
+        engine.complete_json("system", '{"title": "x"}', BookMetadataResult), 5
+    )
 
     assert answer == BookMetadataResult(title="Três Fábulas de Esopo", authors=["Esopo"])
     assert factory.calls == 0  # the scripted failure of call 1 is still to come

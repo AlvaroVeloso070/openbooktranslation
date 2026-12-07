@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { getT, useT } from '@/i18n'
 import type { LibraryBook } from '@/lib/api/types'
+import { shownTitle } from '@/lib/bookTitle'
 import { useLibrary } from '@/stores/library'
 
 /** Asks before deleting a book; the server refuses (409, shown as a toast) while a job runs. */
@@ -16,7 +17,7 @@ export function DeleteBookDialog({ book, onClose }: { book: LibraryBook | null; 
     setBusy(true)
     try {
       await useLibrary.getState().remove(book.slug)
-      toast(getT().library.delete.deleted(book.title))
+      toast(getT().library.delete.deleted(shownTitle(book)))
       onClose()
     } catch {
       // The client has shown the server's message.
@@ -28,7 +29,7 @@ export function DeleteBookDialog({ book, onClose }: { book: LibraryBook | null; 
     <Dialog open={!!book} onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="sm:max-w-md" showCloseButton={false}>
         <DialogHeader>
-          <DialogTitle>{t.library.delete.title(book?.title ?? '')}</DialogTitle>
+          <DialogTitle>{t.library.delete.title(book ? shownTitle(book) : '')}</DialogTitle>
           <DialogDescription>{t.library.delete.text}</DialogDescription>
         </DialogHeader>
         <DialogFooter>

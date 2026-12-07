@@ -324,6 +324,12 @@ class ProjectSummaryOut(BaseModel):
     chapters: int = 0
     """Documents with text to translate (for an EPUB, in the linear spine: the table of
     contents and non-linear documents such as footnotes do not count)."""
+    translated_title: str | None = None
+    """The title in the target language (suggested at import or by a job, or edited), or
+    ``None`` while none is stored for it; ``title`` is always the original."""
+    translated_authors: list[str] | None = None
+    """The authors in the target language (transliterated when the scripts differ), with
+    ``translated_title``; ``None`` while none are stored."""
 
 
 class DocumentOut(BaseModel):

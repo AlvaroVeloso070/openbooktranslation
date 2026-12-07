@@ -346,7 +346,9 @@ The result shows the pages, the cover used and any warnings, with **Download** a
 
 #### Title and file names
 
-When a translation starts, the engine suggests the book's title and authors in the language you translate into: the title the book is already published under in that language, when there is one, and the authors' names as they are written there (kept, or written in the language's alphabet, never translated). It is one short request, and it never stops the translation if it fails. The **Activity** list shows it.
+When you add a book, the engine suggests its title and authors in the language you translate into: the title the book is already published under in that language, when there is one, and the authors' names as they are written there (kept, or written in the language's alphabet, never translated). It is one short request, so adding a book takes a few seconds longer, and adding the book still works if the request fails. In that case the next translation run asks again, and the **Activity** list shows it.
+
+The library, the sidebar and the book's screens then show the book under that title. On the book's **Translate** screen, the original title, and the original authors when they are written differently (for example, Russian names in Cyrillic), appear in parentheses under it. Searching the library finds a book by either title.
 
 The card at the top of the Export screen shows the title and the authors, where they come from (the original, suggested by the engine, or edited by you) and the name your files will get: **Files are named “Três Fábulas de Esopo - Esopo.epub”**.
 

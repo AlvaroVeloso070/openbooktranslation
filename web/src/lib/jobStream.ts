@@ -54,8 +54,8 @@ export interface PauseDetails {
   hint: string | null
 }
 
-/** The quality stages a job runs around the translation (E07). */
-export type StageName = 'analyze' | 'review'
+/** The stages a job runs around the translation: the quality stages (E07) and the title (E16). */
+export type StageName = 'analyze' | 'review' | 'metadata'
 
 export interface StageState {
   status: 'running' | 'completed' | 'failed'
@@ -76,7 +76,7 @@ export interface JobStreamState {
   closed: boolean
   pause: PauseDetails | null
   failedChunks: FailedChunk[]
-  /** The analyze and review stages seen on this stream. */
+  /** The analyze, review and metadata stages seen on this stream. */
   stages: Partial<Record<StageName, StageState>>
   /** Blocks the LLM review corrected so far. */
   revised: number
@@ -293,7 +293,7 @@ export class JobStream {
       case 'stage.completed':
       case 'stage.failed': {
         const stage = str(data.stage)
-        if (stage === 'analyze' || stage === 'review') {
+        if (stage === 'analyze' || stage === 'review' || stage === 'metadata') {
           const status = event.type === 'stage.started' ? 'running' : event.type.slice(6)
           patch.stages = { ...this.#state.stages, [stage]: { status, data } as StageState }
         }

@@ -488,6 +488,10 @@ export interface paths {
          *     and ``default_preset`` (then ``fast``); the settings' ``default_engine``,
          *     ``default_model`` and ``pipeline_defaults`` are applied over the preset.
          *
+         *     The engine is then asked for the title and authors in the target language (a few
+         *     seconds; ``translated_title`` and ``translated_authors``). The import never fails for
+         *     it: when the engine cannot answer, they stay ``null`` and the first job asks again.
+         *
          *     PDF books are converted to EPUB during the request, by the built-in reader or by docling
          *     (the optional ``pdf`` extra); docling can take minutes for a long book. 415
          *     ``missing_extra`` when ``OBT_PDF_READER=docling`` forces docling without the extra.
@@ -2103,6 +2107,10 @@ export interface components {
              * @default 0
              */
             chapters: number;
+            /** Translated Title */
+            translated_title?: string | null;
+            /** Translated Authors */
+            translated_authors?: string[] | null;
             /** Book Language */
             book_language: string | null;
             engine: components["schemas"]["EngineRef"];
@@ -2160,6 +2168,10 @@ export interface components {
              * @default 0
              */
             chapters: number;
+            /** Translated Title */
+            translated_title?: string | null;
+            /** Translated Authors */
+            translated_authors?: string[] | null;
         };
         /** QAOut */
         QAOut: {

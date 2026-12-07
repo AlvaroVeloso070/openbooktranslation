@@ -3,6 +3,7 @@ import type { LibraryBook } from '@/lib/api/types'
 import type { LiveCounts } from '@/stores/library'
 import { getT } from '@/i18n'
 import { bookStatus, percent, type BookStatus } from '@/lib/progress'
+import { shownTitle, titleHaystack } from '@/lib/bookTitle'
 
 export type LibraryFilter = 'all' | 'progress' | 'done' | 'new'
 export type LibrarySort = 'recent' | 'title' | 'progress'
@@ -27,15 +28,18 @@ function matchesFilter(status: BookStatus, filter: LibraryFilter): boolean {
   }
 }
 
-/** Whether `book` matches a search: every word must appear in the title, the authors or the file name. */
+/**
+ * Whether `book` matches a search: every word must appear in the title or the authors (translated
+ * or original) or the file name.
+ */
 export function matchesQuery(book: LibraryBook, query: string): boolean {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return true
-  const haystack = `${book.title} ${book.authors.join(' ')} ${book.original_filename}`.toLowerCase()
+  const haystack = `${titleHaystack(book)} ${book.original_filename}`.toLowerCase()
   return words.every((w) => haystack.includes(w))
 }
 
-const byTitle = (a: LibraryBook, b: LibraryBook) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base' })
+const byTitle = (a: LibraryBook, b: LibraryBook) => shownTitle(a).localeCompare(shownTitle(b), 'en', { sensitivity: 'base' })
 
 export function compareBooks(sort: LibrarySort): (a: LibraryBook, b: LibraryBook) => number {
   switch (sort) {

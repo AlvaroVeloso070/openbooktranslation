@@ -28,9 +28,11 @@ style notes by default) and the LLM review pass corrects every block it is sent 
 of a check listed in ``review_false_alarms`` is kept as it is instead, and those findings are
 reported as false alarms.
 
-A job also asks for the book's title and authors in the target language (E16): the answer is
-``book_metadata`` (none by default, so the exports keep the original title). That request is
-**not** counted in ``call``, so adding it did not move the scripted failures of the e2e suite.
+The import (and a job, when the import got none) also asks for the book's title and authors in
+the target language (E16): the answer is ``book_metadata`` (none by default, so the library
+and the exports keep the original title). That request is **not** counted in ``call``, so
+adding it did not move the scripted failures of the e2e suite, and it is answered without
+``latency``, so an import stays quick.
 """
 
 from __future__ import annotations
@@ -160,9 +162,9 @@ class ScriptedFakeEngine(FakeEngine):
         payload: Any
         if schema is BookMetadataResult:
             # Not counted: scripted failures keep their positions in the e2e scripts.
+            # Nor delayed: the import asks for it, and ``latency`` paces the jobs.
             payload = {} if self._book_metadata is None else self._book_metadata.model_dump()
             self.json_calls.append((system, user))
-            await self._delay()
             return validate_json_payload(payload, schema)
         self._count_call()
         if schema is AnalysisResult:

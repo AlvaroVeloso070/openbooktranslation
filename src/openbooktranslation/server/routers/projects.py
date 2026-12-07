@@ -79,6 +79,7 @@ async def _summary(
     project: Project, info: ProjectInfo, progress: StatusCounts, documents: list[DocumentInfo]
 ) -> ProjectSummaryOut:
     cover, chapters = await asyncio.to_thread(_library, project, documents)
+    translated = await project.repo.book_metadata(info.target_language)
     return ProjectSummaryOut(
         slug=info.slug,
         title=info.title,
@@ -94,6 +95,8 @@ async def _summary(
         cover_url=cover_url(info.slug, cover),
         cover=None if cover is None else cover.source,
         chapters=chapters,
+        translated_title=None if translated is None else translated.title,
+        translated_authors=None if translated is None else translated.authors,
     )
 
 
@@ -169,6 +172,10 @@ async def import_project(
     and ``default_preset`` (then ``fast``); the settings' ``default_engine``,
     ``default_model`` and ``pipeline_defaults`` are applied over the preset.
 
+    The engine is then asked for the title and authors in the target language (a few
+    seconds; ``translated_title`` and ``translated_authors``). The import never fails for
+    it: when the engine cannot answer, they stay ``null`` and the first job asks again.
+
     PDF books are converted to EPUB during the request, by the built-in reader or by docling
     (the optional ``pdf`` extra); docling can take minutes for a long book. 415
     ``missing_extra`` when ``OBT_PDF_READER=docling`` forces docling without the extra.
@@ -217,6 +224,7 @@ async def import_project(
         )
     finally:
         await asyncio.to_thread(shutil.rmtree, folder, True)
+    await state.manager.suggest_metadata_on_import(project)
     return await project_details(project)
 
 

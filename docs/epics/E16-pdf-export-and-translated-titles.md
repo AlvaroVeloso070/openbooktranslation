@@ -115,6 +115,16 @@ As a contributor, I want the decisions and the new behaviour written down.
 - ADRs 0013 and 0014; the ADR and epic indexes.
 - [architecture.md](../architecture.md), [user-guide.md](../user-guide.md), [testing.md](../testing.md), the CHANGELOG and the README.
 
+### E16-11 The translated title in the library and the book
+As a user, I want to see each book under its title in the language I translate into, from the moment I add it, with the original title still visible.
+
+**Acceptance criteria**
+- Adding a book (`POST /api/projects`) asks the engine for the title and authors in the target language (mode `insert`). If the engine fails, takes too long (90 s) or the project is busy, the import still succeeds; the first job asks again.
+- `ProjectSummaryOut` (and so `ProjectOut`) has `translated_title` and `translated_authors`, or `null` without a row for the target language.
+- The library cards and rows, the sidebar, the command palette, the toolbars, the reader and the generated covers show the translated title and authors. Search matches the original and the translated ones; sorting by title uses the shown title.
+- The Translate screen shows the original title in parentheses under the translated title, and the original authors in parentheses after the translated names when they differ, smaller and muted, with the book's `lang`.
+- A title saved by a job's title step, or edited on the Export screen, shows without reloading the page.
+
 ## Required tests
 
 - [x] File names: a table of rules, a property test (safe, NFC, within the limits, idempotent), the author list shortened before the title, CJK byte budget, combining marks, reserved names; safe and unsafe export names; `safe_upload_name` (`tests/unit/storage/test_filenames.py`).
@@ -133,6 +143,8 @@ As a contributor, I want the decisions and the new behaviour written down.
 - [x] `typst`'s reviewed license (`tests/test_licenses.py`); the wheel smoke test exports a PDF (`tests/packaging/test_wheel_smoke.py`).
 - [x] Web: the title card (`TitleSection.test.tsx`), encoded names in links (`ExportPage.test.tsx`), the title step in the activity feed, the client's metadata calls, the PDF format label and validity (Vitest).
 - [x] E2E: the exports carry the translated title, and an edit renames the next one (`export.spec.ts`); `translate.spec.ts` and `quality.spec.ts` expect the new names.
+- [x] E16-11: the suggestion at import is stored and a later job does not ask again; a stored row is kept; engine errors, an unknown engine, a timeout, a locked project and a running job are only logged (`tests/integration/pipeline/test_jobs_metadata.py`). The import returns the translated title and the list carries it; failed or empty suggestions still import; another target language gives `null` (`tests/api/test_metadata.py`). The fake script answers the title without latency (`tests/api/test_fake_script.py`).
+- [x] E16-11 web: the title helpers (`bookTitle.test.ts`), search and sort (`libraryView.test.ts`), the library card (`LibraryPage.test.tsx`), the header with the originals and the refresh after the job's title step (`TranslatePage.test.tsx`), the metadata stage on the stream (`jobStream.test.ts`); E2E: an added book shows the translated title in the book and the library (`import-sheet.spec.ts`).
 - [x] Web: the PDF options on the Export screen (page size, contents, cover, no "Reading on", open in a new tab), the PDF page size in the book settings, PDFs never opened by the reader, Preview builds a format it can show (`ExportPage.test.tsx`, `BookSettingsSheet.test.tsx`, `files.test.ts`, `PreviewPage.test.tsx`); `pdf.spec.ts` end to end (page size saved, exact name, inline `application/pdf`, new-tab link, download).
 
 ## Deliverables
@@ -143,6 +155,7 @@ As a contributor, I want the decisions and the new behaviour written down.
 - `server/routers/metadata.py`, `server/routers/exports.py`, `server/security.py` (PDF CSP), `server/errors.py`, `server/schemas.py`, `server/fake_script.py`
 - `cli.py` (`obt metadata`, `--format pdf`)
 - `web/src/features/export/TitleSection.tsx`, `ExportPage.tsx`, `web/src/lib/format.ts`, the API client and types
+- E16-11: `pipeline/jobs.py` (`suggest_metadata_on_import`), `server/routers/projects.py`, `web/src/lib/bookTitle.ts` and the screens that show a book's title
 - ADRs 0013 and 0014, and this epic
 
 ## Definition of Done
@@ -167,6 +180,7 @@ As a contributor, I want the decisions and the new behaviour written down.
 - **Internal links and footnotes:** links inside the book and footnote references are plain text in the PDF. Turn them into Typst labels and links, and footnotes into `footnote`.
 - **Long books:** the PDF is rendered inside `POST /exports` (in a worker thread), so the request stays open for the whole render. Make it a background export job with progress.
 - **Page count:** `ExportReport.pages` is `None` for PDFs; report the PDF's page count.
+- **E16-11 (2026-12-07):** the title is also asked when a book is added, and the UI shows it everywhere (ADR 0014 amendment). The first suggestion comes before the analysis, so it does not see the glossary.
 - **Repeated suggestion:** when the engine suggests no title, nothing is stored, so every job asks again (one cheap request). Remember an empty answer per language if this costs too much.
 - **Bilingual title:** the bilingual EPUB gets the translated title only. Consider an "Original / Translation" `dc:title` or an alternate-script refinement.
 - **Old exports:** exports made before E16 keep their `<slug>.<target>.<ext>` names in `output/`; nothing renames or deletes them.

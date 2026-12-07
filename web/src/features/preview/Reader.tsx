@@ -29,6 +29,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useT } from '@/i18n'
 import { sourceUrl } from '@/lib/api/client'
 import type { ExportFileOut, ProjectOut } from '@/lib/api/types'
+import { shownTitle } from '@/lib/bookTitle'
 import type { TocEntry } from '@/lib/foliate'
 import { BOOK_FORMAT_LABEL, formatDateTime, langName } from '@/lib/format'
 import { chapterAt, formatMinutes, type ReaderPlace } from '@/lib/readerLocation'
@@ -213,7 +214,7 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
       >
         <Link to={bookPath(book.slug)} className="flex min-w-0 items-center gap-1 text-[0.92rem] text-muted-foreground transition-colors hover:text-foreground">
           <ChevronLeft className="size-4 shrink-0" />
-          <h1 className="truncate font-book font-normal">{book.title}</h1>
+          <h1 className="truncate font-book font-normal">{shownTitle(book)}</h1>
         </Link>
         <Segmented
           aria-label={r.version}
@@ -412,7 +413,7 @@ export function Reader({ book, exports, current, onChooseExport, onBuild, buildi
       <Sheet open={tocOpen} onOpenChange={setTocOpen}>
         <SheetContent side="left" className="w-80 gap-0">
           <SheetHeader className="border-b border-border">
-            <SheetTitle className="font-book text-lg font-normal">{(epub && reader.title) || book.title}</SheetTitle>
+            <SheetTitle className="font-book text-lg font-normal">{(epub && reader.title) || shownTitle(book)}</SheetTitle>
             <SheetDescription>{r.chapters(toc.length)}</SheetDescription>
           </SheetHeader>
           <nav className="flex-1 overflow-y-auto p-2" aria-label={r.contents}>

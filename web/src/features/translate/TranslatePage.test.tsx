@@ -82,6 +82,13 @@ async function open(path = `/books/${SLUG}`) {
 
 const bookBar = () => screen.getByRole('progressbar', { name: 'Book translated' })
 
+const RUSSIAN = {
+  title: 'Преступление и наказание',
+  authors: ['Фёдор Достоевский'],
+  translated_title: 'Crime e Castigo',
+  translated_authors: ['Fiódor Dostoiévski'],
+}
+
 beforeEach(() => {
   resetStores()
   MockEventSource.reset()
@@ -188,6 +195,37 @@ describe('Translate screen', () => {
     await open()
     const group = screen.getByRole('group', { name: 'This book' })
     expect(within(group).getByRole('link', { name: /Review/ })).toHaveTextContent('3')
+  })
+
+  it('shows the title in the target language, with the original in parentheses', async () => {
+    api({}, project(RUSSIAN))
+    renderApp(`/books/${SLUG}`)
+    const heading = await screen.findByRole('heading', { level: 2, name: /^Crime e Castigo/ })
+    expect(within(heading).getByTestId('original-title')).toHaveTextContent('(Преступление и наказание)')
+    expect(within(heading).getByTestId('original-title')).toHaveAttribute('lang', 'en')
+    const authors = screen.getByTestId('original-authors')
+    expect(authors).toHaveTextContent('(Фёдор Достоевский)')
+    expect(authors.parentElement).toHaveTextContent(/^Fiódor Dostoiévski\s*\(Фёдор Достоевский\)$/)
+    expect(screen.getByRole('heading', { level: 1, name: 'Translate' }).parentElement).toHaveTextContent('Crime e Castigo')
+  })
+
+  it('shows no original when the title is not translated or reads the same', async () => {
+    api({}, project({ title: 'Dracula', authors: ['Bram Stoker'], translated_title: 'Drácula', translated_authors: ['Bram Stoker'] }))
+    renderApp(`/books/${SLUG}`)
+    await screen.findByRole('heading', { level: 2, name: /^Drácula/ })
+    expect(screen.getByTestId('original-title')).toHaveTextContent('(Dracula)')
+    expect(screen.queryByTestId('original-authors')).not.toBeInTheDocument()
+  })
+
+  it('shows the title a run suggests once it is saved', async () => {
+    const server = api()
+    await open()
+    expect(screen.queryByTestId('original-title')).not.toBeInTheDocument()
+    snapshot(job())
+    api({}, project({ latest_job: job(), translated_title: 'Três Fábulas', translated_authors: ['Esopo'] }))
+    emit(event('stage.completed', { stage: 'metadata', title: 'Três Fábulas', authors: ['Esopo'], saved: true }))
+    expect(await screen.findByRole('heading', { level: 2, name: /^Três Fábulas/ })).toHaveTextContent('(Three Fables)')
+    expect(server.calls(`GET ${BASE}`)).toHaveLength(1)
   })
 
   it('shows the quality stages and the findings', async () => {

@@ -45,6 +45,13 @@ describe('library view', () => {
     expect(matchesQuery(done, '  ')).toBe(true)
   })
 
+  it('searches and sorts by the title in the target language, and finds the original too', () => {
+    const translated = summary({ slug: 'zz', title: 'Zebra', authors: ['Лев Толстой'], translated_title: 'Asas', translated_authors: ['Lev Tolstói'] })
+    expect(matchesQuery(translated, 'asas tolstói')).toBe(true)
+    expect(matchesQuery(translated, 'zebra толстой')).toBe(true)
+    expect(slugs(visibleBooks([fresh, translated], { query: '', filter: 'all', sort: 'title' }))).toEqual(['zz', 'fresh'])
+  })
+
   it('filters by status', () => {
     const view = (filter: 'all' | 'progress' | 'done' | 'new') => slugs(visibleBooks(books, { query: '', filter, sort: 'title' }))
     expect(view('all')).toEqual(['done', 'failed', 'running', 'fresh'])
