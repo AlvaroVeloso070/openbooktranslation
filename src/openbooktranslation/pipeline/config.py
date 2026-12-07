@@ -123,6 +123,9 @@ class AnalyzeStage(_Section):
     """Estimated tokens taken from the start of each chapter (headings are always taken)."""
     max_total_tokens: int = Field(default=24_000, ge=100, le=150_000)
     """Upper bound of the whole sample, so a long book stays one reasonable request."""
+    batch_tokens: int | None = Field(default=None, ge=500, le=150_000)
+    """Split the sample into calls of about this many tokens (whole chapters where they fit);
+    ``None``: the engine's own choice (Ollama splits, the others send one call)."""
     style_notes: str = Field(default="", max_length=MAX_STYLE_NOTES_CHARS)
     """Style notes written by the analysis (editable); the translate prompt includes them."""
 

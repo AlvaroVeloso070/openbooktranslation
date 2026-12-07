@@ -156,3 +156,71 @@ async def test_a_dismissal_only_holds_for_the_text_it_was_made_for(
 def test_the_hash_function_is_only_on_our_connections(checked: Repository) -> None:
     with closing(sqlite3.connect(checked.path)) as conn, pytest.raises(sqlite3.OperationalError):
         conn.execute("SELECT obt_text_hash('x')")
+
+
+# ------------------------------------------------- the LLM review's false alarms
+
+
+async def test_review_dismissals_record_who_and_why(checked: Repository) -> None:
+    job = (await checked.create_job({})).id
+    alarms = {B: ("Beta ⟦1⟧negrito⟦/1⟧.", {"glossary": "Not this sense.", "artifacts": "?"})}
+
+    assert await checked.review_dismissals(alarms, "fake", "m", job) == [B]
+
+    assert await _dismissed(checked) == {
+        (A, "length_ratio"): False,
+        (B, "length_ratio"): False,
+        (B, "glossary"): True,  # artifacts: no such finding, nothing written
+    }
+    [glossary] = [f for f in (await checked.findings_for([B]))[B] if f.check == "glossary"]
+    assert glossary.dismissal is not None
+    assert glossary.dismissal.model_dump(exclude={"created_at"}) == {
+        "by": "review",
+        "reason": "Not this sense.",
+        "engine": "fake",
+        "model": "m",
+        "job_id": job,
+    }
+    assert await checked.revised_in_job(job) == {B}
+    assert await checked.revised_in_job(job + 1) == set()
+
+
+async def test_review_dismissals_need_the_text_the_reviewer_saw(checked: Repository) -> None:
+    await checked.edit_translation(A, "Alfa.")  # edited: the reviewer never changes those
+    await checked.replace_findings([A], [finding(A)])
+    alarms = {
+        A: ("Alfa.", {"length_ratio": "fine"}),
+        B: ("Some other text.", {"glossary": "fine"}),
+    }
+    assert await checked.review_dismissals(alarms, "fake", None, None) == []
+    assert not any((await _dismissed(checked)).values())
+    with pytest.raises(UnknownBlockError):
+        await checked.review_dismissals({"9999-00000": ("x", {})}, "fake", None, None)
+
+
+async def test_a_users_dismissal_is_kept_and_wins(checked: Repository) -> None:
+    await checked.dismiss_finding(B, "glossary")
+    alarms = {B: ("Beta ⟦1⟧negrito⟦/1⟧.", {"glossary": "fine"})}
+    assert await checked.review_dismissals(alarms, "fake", "m", None) == []
+    [user] = [f for f in (await checked.findings_for([B]))[B] if f.check == "glossary"]
+    assert user.dismissal is not None
+    assert user.dismissal.by == "user"
+
+    await checked.undismiss_finding(B, "glossary")
+    assert await checked.review_dismissals(alarms, "fake", "m", None) == [B]
+    await checked.dismiss_finding(B, "glossary")  # the user confirms it: now theirs
+    [mine] = [f for f in (await checked.findings_for([B]))[B] if f.check == "glossary"]
+    assert mine.dismissal is not None
+    assert (mine.dismissal.by, mine.dismissal.reason, mine.dismissal.model) == ("user", None, None)
+
+
+async def test_a_lapsed_dismissal_is_replaced_by_the_reviews(checked: Repository) -> None:
+    await checked.dismiss_finding(A, "length_ratio")
+    with closing(connect(checked.path)) as conn:  # the text changed behind the repository
+        conn.execute("UPDATE translations SET text = 'Alfa!' WHERE block_id = ?", (A,))
+    assert await checked.review_dismissals(
+        {A: ("Alfa!", {"length_ratio": "fine"})}, "fake", None, None
+    ) == [A]
+    [found] = (await checked.findings_for([A]))[A]
+    assert found.dismissal is not None
+    assert found.dismissal.by == "review"

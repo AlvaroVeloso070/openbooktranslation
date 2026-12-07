@@ -1,6 +1,6 @@
 # ADR 0007: PDF import through docling, converted to EPUB at import
 
-- **Status:** Accepted; amended by [0013](0013-pdf-export-with-typst.md) (PDF output is no longer out of scope: every book can be exported as a PDF made with Typst)
+- **Status:** Accepted; amended by [0013](0013-pdf-export-with-typst.md) (PDF output is no longer out of scope: every book can be exported as a PDF made with Typst) and by [0016](0016-built-in-pdf-reader-pypdfium2.md) (PDFs import without the extra, through a built-in pypdfium2 reader; docling is used when it is installed)
 - **Date:** 2026-12-04
 
 ## Context

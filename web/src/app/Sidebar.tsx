@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { activeBooks, livePercent } from '@/features/library/libraryView'
 import { requestQuit } from '@/features/system/quit'
 import { useT } from '@/i18n'
+import { shownAuthors, shownTitle } from '@/lib/bookTitle'
 import { cn } from '@/lib/utils'
 import { useLibrary, useLibraryBook } from '@/stores/library'
 import { useServer } from '@/stores/server'
@@ -184,13 +185,13 @@ export function Sidebar() {
                 {book && (
                   <CoverArt
                     slug={book.slug}
-                    title={book.title}
-                    author={book.authors[0]}
+                    title={shownTitle(book)}
+                    author={shownAuthors(book)[0]}
                     url={book.cover_url}
                     className="w-5 shrink-0 rounded-[1.5px_3px_3px_1.5px]"
                   />
                 )}
-                <span className="truncate font-book text-[0.95rem] text-foreground/90">{book?.title ?? ' '}</span>
+                <span className="truncate font-book text-[0.95rem] text-foreground/90">{book ? shownTitle(book) : ' '}</span>
               </div>
               <div className="space-y-px" role="group" aria-label={sb.thisBook}>
                 {BOOK_SECTIONS.map((section) => {
@@ -226,7 +227,7 @@ export function Sidebar() {
                     className="flex h-7 items-center gap-2.5 rounded-md px-2 text-[0.9rem] text-foreground/75 outline-none transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <Ring value={pct} size={15} />
-                    <span className="min-w-0 flex-1 truncate">{b.title}</span>
+                    <span className="min-w-0 flex-1 truncate">{shownTitle(b)}</span>
                     <span className={cn('text-xs tabular', paused ? 'text-warn' : 'text-faint')}>{paused ? sb.paused : `${Math.floor(pct)}%`}</span>
                   </Link>
                 )

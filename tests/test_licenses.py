@@ -139,7 +139,11 @@ def test_no_gpl_or_agpl_in_runtime_dependencies(runtime_licenses: dict[str, str]
 
 
 def test_runtime_dependencies_use_allowed_licenses(runtime_licenses: dict[str, str]) -> None:
-    offenders = {name: lic for name, lic in runtime_licenses.items() if not is_allowed(lic)}
+    offenders = {
+        name: lic
+        for name, lic in runtime_licenses.items()
+        if not is_allowed(lic) and CORE_REVIEWED.get(name) != lic
+    }
 
     assert offenders == {}, "add an ADR before accepting these licenses (ADR 0006)"
 
@@ -154,11 +158,29 @@ def test_runtime_dependencies_use_allowed_licenses(runtime_licenses: dict[str, s
 # this test fails and the review must be done again.
 TYPST_LICENSE = "Apache-2.0"
 
+# pypdfium2 (PDF import, ADR 0016) is a core dependency with no Python dependencies. Its
+# license field is free text, reviewed by hand: pypdfium2 itself is Apache-2.0 or BSD-3-Clause,
+# and the PDFium binary it bundles is BSD-3-Clause/Apache-2.0 with permissive third-party code
+# (FreeType, libjpeg-turbo, libpng, OpenJPEG, LittleCMS, zlib, ICU, abseil...; the full list is
+# in the wheel's licenses/BUILD_LICENSES). The musllinux wheels also carry musl (MIT) and the
+# GCC runtime libraries under the GCC Runtime Library Exception. The exact text must stay the
+# same, so a change of license shows up here.
+PYPDFIUM2_LICENSE = "BSD-3-Clause, Apache-2.0, dependency licenses"
+
+# Free-text license fields of core dependencies, reviewed by hand (see above).
+CORE_REVIEWED = {"pypdfium2": PYPDFIUM2_LICENSE}
+
 
 def test_typst_is_a_reviewed_core_dependency(runtime_licenses: dict[str, str]) -> None:
     assert "typst" in runtime_closure()
     assert runtime_licenses["typst"] == TYPST_LICENSE
     assert distribution("typst").requires in (None, [])
+
+
+def test_pypdfium2_is_a_reviewed_core_dependency(runtime_licenses: dict[str, str]) -> None:
+    assert "pypdfium2" in runtime_closure()
+    assert runtime_licenses["pypdfium2"] == PYPDFIUM2_LICENSE
+    assert distribution("pypdfium2").requires in (None, [])
 
 
 @pytest.mark.parametrize(
@@ -219,8 +241,6 @@ PDF_EXTRA_ALLOWED = (
 PDF_EXTRA_REVIEWED = {
     # BSD-3-Clause; the wheels bundle libgfortran under the GCC Runtime Library Exception.
     "scipy": "GPL-3.0-or-later WITH GCC-exception-3.1",
-    # PDFium's bundled libraries are permissive (BSD, MIT, zlib, FreeType License).
-    "pypdfium2": "BSD-3-Clause, Apache-2.0, dependency licenses",
 }
 
 requires_pdf_extra = pytest.mark.skipif(
@@ -273,12 +293,13 @@ def test_the_core_does_not_need_the_pdf_extra() -> None:
     closure = runtime_closure()
 
     assert not {"docling-slim", "docling", "torch", "torchvision", "onnxruntime"} & closure
+    assert "pypdfium2" in closure  # the built-in PDF reader (ADR 0016)
 
 
 @requires_pdf_extra
 def test_pdf_extra_dependencies_are_permissive() -> None:
     added = extra_closure(PROJECT, "pdf")
-    assert {"docling-slim", "torch", "pypdfium2", "rapidocr", "onnxruntime"} <= added
+    assert {"docling-slim", "torch", "rapidocr", "onnxruntime"} <= added
     licenses = licenses_of(added)
     assert set(licenses) == added
 

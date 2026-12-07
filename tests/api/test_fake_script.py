@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -19,7 +20,11 @@ from openbooktranslation.engines.errors import (
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
-from openbooktranslation.pipeline.stages.review import ReviewedBlock, ReviewResult
+from openbooktranslation.pipeline.stages.review import (
+    FalseAlarm,
+    ReviewedBlock,
+    ReviewResult,
+)
 from openbooktranslation.server import ServerOptions, create_app
 from openbooktranslation.server.fake_script import (
     FAKE_SCRIPT_ENV,
@@ -128,6 +133,33 @@ async def test_json_requests_answer_the_quality_stages() -> None:
     assert factory.calls == 3
 
 
+async def test_the_review_can_call_scripted_checks_false_alarms() -> None:
+    script = FakeScript.model_validate(
+        {"review_suffix": " (ok)", "review_false_alarms": ["glossary"]}
+    )
+    engine = FakeEngineFactory(script)(CONFIG)
+    glossary = {"check": "glossary", "message": "m"}
+    review = json.dumps(
+        {
+            "blocks": [
+                {"id": "b1", "source": "Hi", "translation": "Oi", "findings": [glossary]},
+                {"id": "b2", "source": "Yo", "translation": "Ei", "findings": []},
+            ]
+        }
+    )
+
+    result = await engine.complete_json("s", review, ReviewResult)
+
+    assert result.translations == [
+        ReviewedBlock(
+            id="b1",
+            text="Oi",
+            false_alarms=[FalseAlarm(check="glossary", reason="Scripted false alarm.")],
+        ),
+        ReviewedBlock(id="b2", text="Ei (ok)"),
+    ]
+
+
 async def test_json_requests_default_to_no_terms_and_no_corrections() -> None:
     class Other(BaseModel):
         value: int = 1
@@ -144,9 +176,10 @@ async def test_json_requests_default_to_no_terms_and_no_corrections() -> None:
     assert await engine.complete_json("s", "{}", BookMetadataResult) == BookMetadataResult()
 
 
-async def test_the_title_request_is_answered_but_not_counted() -> None:
+async def test_the_title_request_is_answered_but_not_counted_nor_delayed() -> None:
     script = FakeScript.model_validate(
         {
+            "latency": 60,  # paces the jobs; the import's title request answers at once
             "book_metadata": {"title": "Três Fábulas de Esopo", "authors": ["Esopo"]},
             "failures": [{"call": 1, "error": "rate_limited"}],
         }
@@ -155,7 +188,9 @@ async def test_the_title_request_is_answered_but_not_counted() -> None:
     engine = factory(CONFIG)
     assert isinstance(engine, ScriptedFakeEngine)
 
-    answer = await engine.complete_json("system", '{"title": "x"}', BookMetadataResult)
+    answer = await asyncio.wait_for(
+        engine.complete_json("system", '{"title": "x"}', BookMetadataResult), 5
+    )
 
     assert answer == BookMetadataResult(title="Três Fábulas de Esopo", authors=["Esopo"])
     assert factory.calls == 0  # the scripted failure of call 1 is still to come

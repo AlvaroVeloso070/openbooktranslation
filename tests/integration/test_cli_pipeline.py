@@ -468,6 +468,24 @@ def test_analyze_command_fills_the_glossary(
     assert "0 new glossary entries (2 proposed)" in again.stdout
 
 
+def test_analyze_command_reports_the_requests_of_a_batched_analysis(
+    data_dir: Path, epub: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class BatchingJsonEngine(JsonEngine):
+        capabilities = JsonEngine.capabilities.model_copy(update={"analysis_batch_tokens": 1})
+
+    translated(data_dir, epub)
+    engine = BatchingJsonEngine(analysis)
+    use_engine(monkeypatch, engine)
+
+    result = obt(data_dir, "analyze", SLUG)
+
+    assert result.exit_code == 0, result.output
+    requests = len(engine.json_log)
+    assert requests > 1
+    assert f"block(s) in {requests} requests: 2 new glossary entries" in result.stdout
+
+
 @pytest.mark.parametrize(
     ("error", "code", "message"),
     [

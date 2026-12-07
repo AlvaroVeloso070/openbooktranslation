@@ -5,6 +5,7 @@ import { CoverArt } from '@/components/CoverArt'
 import { requestQuit } from '@/features/system/quit'
 import { useT } from '@/i18n'
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from '@/components/ui/command'
+import { shownAuthors, shownTitle, titleHaystack } from '@/lib/bookTitle'
 import { percentLabel } from '@/lib/progress'
 import { switchTheme, useResolvedTheme } from '@/lib/theme'
 import { useLibrary, useLibraryBook } from '@/stores/library'
@@ -59,10 +60,10 @@ export function CommandPalette() {
           {books.length > 0 && (
             <CommandGroup heading={p.books}>
               {books.map((b) => (
-                <CommandItem key={b.slug} value={`${b.title} ${b.authors.join(' ')} ${b.slug}`} onSelect={() => run(() => navigate(bookPath(b.slug)))}>
-                  <CoverArt slug={b.slug} title={b.title} author={b.authors[0]} url={b.cover_url} className="w-4 rounded-[1px_2px_2px_1px]" />
-                  <span className="truncate">{b.title}</span>
-                  <span className="truncate text-muted-foreground">{b.authors[0]}</span>
+                <CommandItem key={b.slug} value={`${titleHaystack(b)} ${b.slug}`} onSelect={() => run(() => navigate(bookPath(b.slug)))}>
+                  <CoverArt slug={b.slug} title={shownTitle(b)} author={shownAuthors(b)[0]} url={b.cover_url} className="w-4 rounded-[1px_2px_2px_1px]" />
+                  <span className="truncate">{shownTitle(b)}</span>
+                  <span className="truncate text-muted-foreground">{shownAuthors(b)[0]}</span>
                   <CommandShortcut className="tabular">{percentLabel(b.progress)}</CommandShortcut>
                 </CommandItem>
               ))}

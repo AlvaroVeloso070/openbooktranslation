@@ -2092,7 +2092,7 @@
           "projects"
         ],
         "summary": "Import Project",
-        "description": "Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.\n\n``target_language`` and ``preset`` default to the settings' ``default_target_language``\nand ``default_preset`` (then ``fast``); the settings' ``default_engine``,\n``default_model`` and ``pipeline_defaults`` are applied over the preset.\n\nPDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are\nconverted to EPUB during the request, which can take minutes for a long book.",
+        "description": "Import a book (``.epub``, ``.txt``, ``.md``, ``.docx``, ``.pdf``) as a new project.\n\n``target_language`` and ``preset`` default to the settings' ``default_target_language``\nand ``default_preset`` (then ``fast``); the settings' ``default_engine``,\n``default_model`` and ``pipeline_defaults`` are applied over the preset.\n\nThe engine is then asked for the title and authors in the target language (a few\nseconds; ``translated_title`` and ``translated_authors``). The import never fails for\nit: when the engine cannot answer, they stay ``null`` and the first job asks again.\n\nPDF books are converted to EPUB during the request, by the built-in reader or by docling\n(the optional ``pdf`` extra); docling can take minutes for a long book. 415\n``missing_extra`` when ``OBT_PDF_READER=docling`` forces docling without the extra.",
         "operationId": "import_project",
         "requestBody": {
           "content": {
@@ -5296,6 +5296,10 @@
           "sampled_tokens": {
             "type": "integer",
             "title": "Sampled Tokens"
+          },
+          "batches": {
+            "type": "integer",
+            "title": "Batches"
           }
         },
         "type": "object",
@@ -5304,7 +5308,8 @@
           "proposed",
           "style_notes",
           "sampled_blocks",
-          "sampled_tokens"
+          "sampled_tokens",
+          "batches"
         ],
         "title": "AnalyzeOut"
       },
@@ -5328,6 +5333,19 @@
             "minimum": 100.0,
             "title": "Max Total Tokens",
             "default": 24000
+          },
+          "batch_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 150000.0,
+                "minimum": 500.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Tokens"
           },
           "style_notes": {
             "type": "string",
@@ -5840,6 +5858,74 @@
         "title": "CredentialStatus",
         "description": "What may be said about an engine's credentials (never the key itself)."
       },
+      "DismissalOut": {
+        "properties": {
+          "by": {
+            "type": "string",
+            "enum": [
+              "user",
+              "review"
+            ],
+            "title": "By"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "by",
+          "created_at"
+        ],
+        "title": "DismissalOut",
+        "description": "Who marked a finding as fine for the current translation, and why."
+      },
       "DocumentOut": {
         "properties": {
           "idx": {
@@ -5906,6 +5992,17 @@
           "subscription_based": {
             "type": "boolean",
             "title": "Subscription Based"
+          },
+          "analysis_batch_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Batch Tokens"
           }
         },
         "type": "object",
@@ -6464,6 +6561,16 @@
             "type": "boolean",
             "title": "Dismissed",
             "default": false
+          },
+          "dismissal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DismissalOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "type": "string",
@@ -7673,6 +7780,31 @@
             "title": "Chapters",
             "default": 0
           },
+          "translated_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translated Title"
+          },
+          "translated_authors": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translated Authors"
+          },
           "book_language": {
             "anyOf": [
               {
@@ -7865,6 +7997,31 @@
             "type": "integer",
             "title": "Chapters",
             "default": 0
+          },
+          "translated_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translated Title"
+          },
+          "translated_authors": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translated Authors"
           }
         },
         "type": "object",

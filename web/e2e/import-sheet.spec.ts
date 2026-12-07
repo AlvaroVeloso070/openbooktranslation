@@ -1,4 +1,18 @@
-import { expect, test } from './helpers'
+import { expect, importBook, test } from './helpers'
+
+test('an added book shows its title in the target language, with the original in the book view', async ({ page }) => {
+  const slug = await importBook(page)
+  const heading = page.getByRole('heading', { level: 2, name: /^Três Fábulas de Esopo/ })
+  await expect(heading).toBeVisible()
+  await expect(heading.getByTestId('original-title')).toHaveText('(Three Fables of Aesop)')
+  await expect(page.getByTestId('original-authors')).toHaveText('(Aesop)')
+
+  await page.goto('/')
+  const card = page.locator(`a[href="/books/${slug}"]`).first()
+  await expect(card).toContainText('Três Fábulas de Esopo')
+  await expect(card).toContainText('Esopo')
+  await expect(card).not.toContainText('Three Fables of Aesop')
+})
 
 test('a long file name is truncated inside the import sheet', async ({ page }) => {
   const name = `${'Достоевский Федор. Записки из подполья - royallib.com '.repeat(3).trim()}.epub`

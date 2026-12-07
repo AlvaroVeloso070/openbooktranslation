@@ -3,6 +3,10 @@
 A model sometimes copies a piece of the output contract (``{"id": ...}``), wraps its answer
 in a code fence, or writes HTML tags instead of placeholders. Each pattern is only flagged when
 the source does not contain it too (a book about JSON may well quote some).
+
+A markup tag is an HTML element name with ``name="value"`` attributes only: editions and
+manuscripts put prose between angle brackets (``<Aqui estavam os seus cabelos>``, an editor's
+note), which is not markup in any language.
 """
 
 from __future__ import annotations
@@ -14,10 +18,24 @@ from openbooktranslation.qa.base import Finding, QAContext, QAInput, join_words,
 MAX_MATCH_CHARS = 80
 """The matched text kept in the finding's data is cut to this length."""
 
+_ELEMENTS = (
+    "a abbr address article aside b bdi bdo big blockquote body br caption center cite code col "
+    "colgroup dd del dfn div dl dt em figcaption figure font footer h1 h2 h3 h4 h5 h6 head "
+    "header hr html i img ins kbd li main mark nav ol p pre q rp rt ruby s samp section small "
+    "span strike strong sub sup table tbody td tfoot th thead title tr tt u ul var wbr"
+)
+"""Elements a model writes when it leaks markup (EPUB XHTML is HTML)."""
+
+_TAG = re.compile(
+    r"</?(?:" + "|".join(sorted(_ELEMENTS.split(), key=len, reverse=True)) + r")"
+    r"(?:\s+[A-Za-z_:][-\w:.]*\s*=\s*(?:\"[^\"<>]*\"|'[^'<>]*'))*\s*/?>",
+    re.IGNORECASE,
+)
+
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("JSON", re.compile(r'"(?:id|text|translations?)"\s*:|\{\s*"[A-Za-z_]+"\s*:')),
     ("a code fence", re.compile(r"```|~~~")),
-    ("markup tags", re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s[^<>]*)?/?>")),
+    ("markup tags", _TAG),
     ("a block id", re.compile(r"\b\d{4}-\d{5}\b")),
 )
 

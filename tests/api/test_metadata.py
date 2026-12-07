@@ -21,6 +21,7 @@ from openbooktranslation.engines.errors import (
 from openbooktranslation.pipeline.config import PipelineConfig, save_config
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.storage.project import Project
+from tests.helpers.books import build_epub
 from tests.helpers.engines import JsonEngine
 
 from .conftest import Api, wait_until_idle
@@ -151,6 +152,80 @@ async def test_the_metadata_follows_the_target_language(api: Api, tmp_path: Path
     body = (await api.client.get(url(project))).json()
 
     assert body == ORIGINAL | {"language": "de"}
+
+
+async def test_the_summary_carries_the_translation_of_the_target_language(
+    api: Api, tmp_path: Path
+) -> None:
+    project = await api.import_epub(tmp_path)
+    [before] = (await api.client.get("/api/projects")).json()
+    assert (before["translated_title"], before["translated_authors"]) == (None, None)
+    await api.client.put(url(project), json={"title": "Fábulas", "authors": ["Esopo"]})
+
+    [item] = (await api.client.get("/api/projects")).json()
+    details = (await api.client.get(url(project, ""))).json()
+
+    assert (item["title"], item["authors"]) == ("Three Fables of Aesop", ["Aesop"])
+    assert (item["translated_title"], item["translated_authors"]) == ("Fábulas", ["Esopo"])
+    assert (details["translated_title"], details["translated_authors"]) == ("Fábulas", ["Esopo"])
+
+    data = project.load_pipeline().model_dump()
+    data["target_language"] = "de"
+    await project.save_pipeline(PipelineConfig.model_validate(data))
+
+    [other] = (await api.client.get("/api/projects")).json()
+    assert (other["translated_title"], other["translated_authors"]) == (None, None)
+
+
+# ---------------------------------------------------------------- at import
+
+
+async def upload_epub(api: Api, tmp_path: Path) -> Any:
+    epub = build_epub("public-domain-short", tmp_path / "fables.epub")
+    files = {"file": ("fables.epub", epub.read_bytes(), "application/epub+zip")}
+    response = await api.client.post(
+        "/api/projects", data={"target_language": "pt-BR"}, files=files
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def test_the_import_asks_for_the_title_in_the_target_language(
+    api: Api, tmp_path: Path
+) -> None:
+    body = await upload_epub(api, tmp_path)
+
+    assert (body["title"], body["authors"]) == ("Three Fables of Aesop", ["Aesop"])
+    assert (body["translated_title"], body["translated_authors"]) == (
+        "Três Fábulas de Esopo",
+        ["Esopo"],
+    )
+    assert body["metadata"]["origin"] == "engine"
+    [item] = (await api.client.get("/api/projects")).json()
+    assert item["translated_title"] == "Três Fábulas de Esopo"
+    assert isinstance(api.engine, JsonEngine)
+    assert len(api.engine.json_log) == 1
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        AuthRequired("sign in", hint="run claude"),
+        EngineUnavailable("not installed"),
+        RateLimited("slow down", retry_after=60),
+        {},
+    ],
+    ids=["auth", "unavailable", "rate-limited", "empty"],
+)
+async def test_the_import_succeeds_without_a_title(
+    api: Api, tmp_path: Path, titles: Titles, answer: Any
+) -> None:
+    titles.answer = answer
+
+    body = await upload_epub(api, tmp_path)
+
+    assert (body["translated_title"], body["translated_authors"]) == (None, None)
+    assert body["metadata"] == ORIGINAL
 
 
 # ---------------------------------------------------------------- suggest

@@ -235,18 +235,27 @@ The sheet starts from the defaults in **Settings → Translation** (the language
 
 #### PDF books
 
-A PDF has no chapters or paragraphs to translate in place, so the app converts it to an EPUB when you import it, with [docling](https://github.com/docling-project/docling) (MIT). It finds the chapters from the headings, drops the running headers and page numbers, moves footnotes to the end of their chapter, and keeps the pictures with their captions. From then on the book is an EPUB: you preview, translate and export it like any EPUB.
+A PDF has no chapters or paragraphs to translate in place, so the app converts it to an EPUB when you import it. It finds the chapters, drops the running headers and page numbers, moves footnotes to the end of their chapter, and keeps the pictures with their captions. The first page becomes the book's cover, in the library and in your exports. From then on the book is an EPUB: you preview, translate and export it like any EPUB.
 
-PDF support is an optional extra, because docling and the PyTorch library it runs on take about 1 GB:
+Out of the box, a built-in reader does the conversion, in seconds even for a long book. It works on PDFs made from a text document (by InDesign, LaTeX, Word and the like):
+
+- chapters and sections come from the PDF's bookmarks when it has them, otherwise from the size of the headings;
+- paragraphs are joined across lines, columns and pages, and words split by a hyphen at the end of a line are joined again;
+- lists, code, italics, bold, superscripts and subscripts are kept;
+- figures (pictures and drawings next to a "Figure N" caption) become pictures. The words inside a figure are part of the picture, so they are not translated.
+
+It has limits: it cannot read scanned pages (it says the PDF has no text layer), tables come out as plain paragraphs, and unusual layouts may come out in the wrong order.
+
+For those, install the optional `pdf` extra, which adds [docling](https://github.com/docling-project/docling) (MIT): layout models and OCR. It is not in the default install because docling and the PyTorch library it runs on take about 1 GB:
 
 ```bash
 uvx --from 'openbooktranslation[pdf]' obt serve         # run it once with PDF support
 uv tool install 'openbooktranslation[pdf]'              # or install it with PDF support
 ```
 
-Without it, importing a PDF says `install openbooktranslation[pdf]`. On Linux, PyTorch from PyPI comes with NVIDIA's GPU libraries (several GB more); uv's [PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/) shows how to install the CPU-only build instead, which is all the app needs.
+When docling is installed, it converts every PDF. To choose a reader yourself, set `OBT_PDF_READER=basic` (the built-in reader) or `OBT_PDF_READER=docling` before you start the app. On Linux, PyTorch from PyPI comes with NVIDIA's GPU libraries (several GB more); uv's [PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/) shows how to install the CPU-only build instead, which is all the app needs.
 
-The first conversion downloads docling's layout models from Hugging Face (a few hundred MB, once). A conversion takes a few seconds per page on an ordinary computer, so a long book can take several minutes. The command line shows the pages as they are converted. Scanned pages are read with OCR (RapidOCR), with docling's default settings. Check the converted book in **Preview** before you translate: tables, formulas and complex layouts may need fixes, which you can make in the original PDF or by editing the EPUB.
+With docling, the first conversion downloads its layout models from Hugging Face (a few hundred MB, once). A conversion takes a few seconds per page on an ordinary computer, so a long book can take several minutes. The command line shows the pages as they are converted. Scanned pages are read with OCR (RapidOCR), with docling's default settings. Check the converted book in **Preview** before you translate: tables, formulas and complex layouts may need fixes, which you can make in the original PDF or by editing the EPUB.
 
 #### Word books
 
@@ -295,7 +304,7 @@ The `quality` preset (**Careful**) turns these on; each one is a switch in the *
 
 - **Analyze the book first.** Before the first run, one request reads the headings and the opening of every chapter and proposes glossary entries (names, places, key terms) and **style notes** (tone, register, how characters address each other). New entries are added to the glossary, marked **From the analysis**; your own entries are never changed. The style notes are sent with every translation request; edit them as you like. The [Glossary and style](#glossary-and-style) card on the Translate screen runs it at once, so you can review the glossary before translating.
 - **Check the translation.** After each run, free checks (no engine requests) flag parts that need a look: broken formatting markers, a translation much shorter or longer than the original, text left untranslated, glossary terms not used, and stray JSON or markup. They show in Review. Detecting untranslated text by language needs the optional `qa` extra (see below); without it, only text identical to the original is flagged.
-- **Let the engine correct its translation.** Then the engine gets the flagged parts (or every part, with **Paragraphs to send: All of them**) with what the checks found, and may return corrections. A correction is kept only when its formatting is intact, and your own edits are never touched. This costs extra requests.
+- **Let the engine correct its translation.** Then the engine gets the flagged parts (or every part, with **Paragraphs to send: All of them**) with what the checks found, and may return corrections. A correction is kept only when its formatting is intact, and your own edits are never touched. When the engine judges a finding wrong (say, a glossary term that means something else in that passage), it marks it as fine and says why. This costs extra requests.
 
 To detect untranslated text by language, install the app with the `qa` extra (about 300 MB, for the language models): `uvx --from 'openbooktranslation[qa]' openbooktranslation serve`, or `uv tool install 'openbooktranslation[qa]'`.
 
@@ -308,7 +317,7 @@ Read the translation next to the original, chapter by chapter. The rail on the l
 - **Edit** a translation in place (**Enter**). Formatting such as italics, links and footnote markers appears as small chips; keep them around the right words. A chip that went missing is offered to click back in, and the editor checks them before saving. **Undo** in the toast puts the earlier text back.
 - **Retranslate** (**Alt+R**) sends one paragraph to the engine again. Its menu takes a note for the engine ("keep the pun", "this is a name") and, for this time only, another model. A paragraph you edited asks before it is replaced.
 - Your edits are marked **Edited** and are never overwritten by a run.
-- **Findings** appear under the translation in plain words ("The translation still reads as English, the original language"). When a finding is wrong, click **Mark as fine**: it no longer counts for that translation (**Undo** brings it back). **Corrected by the review** has **Show changes**: removed words struck through, added words underlined.
+- **Findings** appear under the translation in plain words ("The translation still reads as English, the original language"). When a finding is wrong, click **Mark as fine**: it no longer counts for that translation (**Undo** brings it back). Findings the engine's review judged wrong show as **marked as fine by the review**, with its reason and the model that decided; **Undo** brings them back too, and the paragraph is tagged **Confirmed by the review**. **Corrected by the review** has **Show changes**: removed words struck through, added words underlined.
 - **Run checks** runs the free checks again over the whole book. Editing or retranslating a paragraph clears its findings, and checks it again when **Check the translation** is on.
 
 ### Preview
@@ -337,7 +346,9 @@ The result shows the pages, the cover used and any warnings, with **Download** a
 
 #### Title and file names
 
-When a translation starts, the engine suggests the book's title and authors in the language you translate into: the title the book is already published under in that language, when there is one, and the authors' names as they are written there (kept, or written in the language's alphabet, never translated). It is one short request, and it never stops the translation if it fails. The **Activity** list shows it.
+When you add a book, the engine suggests its title and authors in the language you translate into: the title the book is already published under in that language, when there is one, and the authors' names as they are written there (kept, or written in the language's alphabet, never translated). It is one short request, so adding a book takes a few seconds longer, and adding the book still works if the request fails. In that case the next translation run asks again, and the **Activity** list shows it.
+
+The library, the sidebar and the book's screens then show the book under that title. On the book's **Translate** screen, the original title, and the original authors when they are written differently (for example, Russian names in Cyrillic), appear in parentheses under it. Searching the library finds a book by either title.
 
 The card at the top of the Export screen shows the title and the authors, where they come from (the original, suggested by the engine, or edited by you) and the name your files will get: **Files are named “Três Fábulas de Esopo - Esopo.epub”**.
 
@@ -363,7 +374,7 @@ The fonts built into the app cover Latin, Greek, Cyrillic, Armenian and Georgian
 
 Choosing Kindle or Kobo prepares the EPUB for e-readers (also the bilingual one, and EPUBs made from Word books):
 
-- **Cover.** The book's cover is found and fixed so that it shows in the device library and fills the screen. **Choose image…** (or drop an image on the cover, or use `obt export --cover my-cover.jpg`) uses your own image, for example for a Word or PDF book that has no cover. It is kept with the book and used by every later export, PDF exports included; **Remove your image** goes back to the book's own. JPEG, PNG, WebP or GIF, up to 20 MB. Big or unusual images are converted for you.
+- **Cover.** The book's cover is found and fixed so that it shows in the device library and fills the screen. **Choose image…** (or drop an image on the cover, or use `obt export --cover my-cover.jpg`) uses your own image, for example for a Word book, which has no cover, or a PDF whose first page is not a good cover. It is kept with the book and used by every later export, PDF exports included; **Remove your image** goes back to the book's own. JPEG, PNG, WebP or GIF, up to 20 MB. Big or unusual images are converted for you.
 - **Pages instead of locations.** The export lists page numbers, about 1850 characters per page (the size Kindle uses), and every chapter starts a new page. On a Kindle, tap the bottom-left corner of the reading screen until it shows **Page x of y** ("Page in book"). If you sent the book before, send the new export again. You can check the result before sending it by opening the EPUB in Amazon's free Kindle Previewer app. Kobo shows its own page count.
 - **Older EPUB 2 books** are turned into EPUB 3, which Kindle needs for the page list. The table of contents for older readers is kept.
 
@@ -480,7 +491,8 @@ If the engine says you are signed out, the run pauses with **"the engine needs y
 |---|---|
 | `encrypted: … DRM-protected books are not supported` | The EPUB is protected by DRM. OpenBookTranslation does not remove DRM; use a DRM-free copy |
 | An unsupported file type | Only `.epub`, `.docx`, `.pdf`, `.txt` and `.md` files are supported |
-| `install openbooktranslation[pdf]` | PDF support is not installed; see [PDF books](#pdf-books) |
+| `… has no text layer (a scanned book?)` | The PDF is made of page images. Reading it needs OCR: install the `pdf` extra; see [PDF books](#pdf-books) |
+| `install openbooktranslation[pdf]` | `OBT_PDF_READER=docling` is set but docling is not installed; install the extra or unset the variable (see [PDF books](#pdf-books)) |
 | `docling could not convert …` | docling failed on this PDF. Check the log (`logs/obt.log`); a PDF re-saved by another program (or printed to PDF) often converts |
 | `encrypted: … password-protected` | The PDF needs a password. Remove the password with the program that made it, then import it again |
 | The book is too large | The default upload limit is 200 MB; raise `max_upload_mb` in `settings.yaml` (see below) |

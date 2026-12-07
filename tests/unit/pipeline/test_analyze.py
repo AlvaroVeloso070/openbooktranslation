@@ -13,6 +13,7 @@ from openbooktranslation.pipeline.prompts import render_analyze_system, render_t
 from openbooktranslation.pipeline.stages.analyze import (
     MAX_TERMS,
     AnalysisResult,
+    batch_samples,
     render_analyze_user,
     sample_blocks,
     to_entries,
@@ -105,6 +106,85 @@ def test_sampling_is_deterministic_ordered_and_keeps_headings(
     for doc in documents:
         if doc:
             assert doc[0] in first
+
+
+# ---------------------------------------------------------------- batching
+
+
+def ids(batches: list[list[Block]]) -> list[list[str]]:
+    return [[b.id for b in batch] for batch in batches]
+
+
+def test_without_a_batch_size_the_sample_is_one_batch() -> None:
+    samples = [*chapter(0, ["heading", "paragraph"]), *chapter(1, ["paragraph"])]
+
+    assert ids(batch_samples(samples, None)) == [[b.id for b in samples]]
+    assert batch_samples([], None) == []
+    assert batch_samples([], 500) == []
+
+
+def test_whole_chapters_are_grouped_while_they_fit() -> None:
+    samples = [block(doc, seq, 100) for doc in range(4) for seq in range(2)]  # 200 per chapter
+
+    batches = batch_samples(samples, 450)
+
+    assert ids(batches) == [
+        [make_block_id(doc, seq) for doc in (0, 1) for seq in range(2)],
+        [make_block_id(doc, seq) for doc in (2, 3) for seq in range(2)],
+    ]
+
+
+def test_everything_in_one_batch_when_it_fits() -> None:
+    samples = [block(doc, 0, 100) for doc in range(3)]
+
+    assert ids(batch_samples(samples, 300)) == [[b.id for b in samples]]
+
+
+def test_an_oversized_chapter_is_split_between_its_blocks() -> None:
+    samples = [block(0, 0, 100), *(block(1, seq, 100) for seq in range(5)), block(2, 0, 100)]
+
+    batches = batch_samples(samples, 250)
+
+    assert ids(batches) == [
+        ["0000-00000"],
+        ["0001-00000", "0001-00001"],
+        ["0001-00002", "0001-00003"],
+        ["0001-00004", "0002-00000"],  # the next chapter fills the rest of the last batch
+    ]
+
+
+def test_a_block_larger_than_the_budget_is_a_batch_of_its_own() -> None:
+    samples = [block(0, 0, 50), block(1, 0, 900), block(2, 0, 50)]
+
+    assert ids(batch_samples(samples, 100)) == [["0000-00000"], ["0001-00000"], ["0002-00000"]]
+
+
+@given(
+    st.lists(st.lists(st.integers(1, 400), min_size=1, max_size=8), max_size=8),
+    st.integers(1, 2000),
+)
+def test_batching_keeps_every_block_in_order_within_the_budget(
+    spec: list[list[int]], batch_tokens: int
+) -> None:
+    samples = [
+        block(doc, seq, tokens)
+        for doc, sizes in enumerate(spec)
+        for seq, tokens in enumerate(sizes)
+    ]
+
+    batches = batch_samples(samples, batch_tokens)
+
+    assert batches == batch_samples(samples, batch_tokens)
+    assert [b for batch in batches for b in batch] == samples
+    for batch in batches:
+        assert batch
+        assert len(batch) == 1 or sum(b.tokens for b in batch) <= batch_tokens
+    for doc, sizes in enumerate(spec):
+        if sum(sizes) <= batch_tokens:  # a chapter that fits is never split
+            assert (
+                sum(any(b.document_href == f"d{doc}.xhtml" for b in batch) for batch in batches)
+                == 1
+            )
 
 
 # ---------------------------------------------------------------- glossary merge

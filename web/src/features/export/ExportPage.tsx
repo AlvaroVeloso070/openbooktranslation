@@ -50,6 +50,7 @@ import { getT, useT } from '@/i18n'
 import { api } from '@/lib/api/client'
 import { fileKind } from '@/features/preview/files'
 import type { ExportFileOut, ExportOut, OutputFormat, PdfConfig, PdfPageSize, PipelineConfig, ProjectOut } from '@/lib/api/types'
+import { shownAuthors, shownTitle } from '@/lib/bookTitle'
 import { formatBytes, formatNumber, formatRelative, OUTPUT_FORMAT_LABEL, PDF_PAGE_SIZE_LABEL, validOutputFormats } from '@/lib/format'
 import { numberProblem } from '@/lib/pipelineDefaults'
 import { percent } from '@/lib/progress'
@@ -189,7 +190,7 @@ export function ExportPage() {
         title={
           <Link to={bookPath(book.slug)} className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
             <ChevronLeft className="size-4" />
-            <span className="font-normal">{book.title}</span>
+            <span className="font-normal">{shownTitle(book)}</span>
           </Link>
         }
       />
@@ -512,7 +513,7 @@ function CoverSection({ book, reload, busy, pdf }: { book: ProjectOut; reload: (
           transition={{ type: 'spring', stiffness: 260, damping: 26 }}
           className="relative"
         >
-          <CoverArt slug={book.slug} title={book.title} author={book.authors[0]} url={book.cover_url} className="w-20" />
+          <CoverArt slug={book.slug} title={shownTitle(book)} author={shownAuthors(book)[0]} url={book.cover_url} className="w-20" />
           {working && (
             <div className="absolute inset-0 grid place-items-center rounded-[3px_6px_6px_3px] bg-background/60">
               <Loader2 className="size-4 animate-spin" aria-label={t.saving} />

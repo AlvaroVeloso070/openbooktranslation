@@ -30,7 +30,9 @@ A job translates every block in its scope that is ``pending`` or ``failed``; ``d
   and authors in the target language when none are stored for it yet (``stage="metadata"``
   events). It never fails or pauses the job: any engine error, rate limits included, is
   reported as ``stage.failed`` and the job goes on. :meth:`JobManager.suggest_metadata` asks
-  again on demand.
+  again on demand. :meth:`JobManager.suggest_metadata_on_import` asks once when a book is
+  added, so the library shows the title in the target language from the start; a failure
+  there is only logged, and the job asks again.
 
 The job row's ``config`` column holds a :class:`JobSpec`: the pipeline configuration the job
 started with and its scope (document indexes, or ``None`` for the whole book).
@@ -50,7 +52,7 @@ from pydantic import BaseModel, ConfigDict
 
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
-from openbooktranslation.engines.registry import create_engine
+from openbooktranslation.engines.registry import UnknownEngineError, create_engine
 from openbooktranslation.pipeline.chunker import Chunk
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.events import EventBus, EventType
@@ -87,6 +89,8 @@ SleepFn = Callable[[float], Awaitable[None]]
 Clock = Callable[[], datetime]
 
 _MAX_REASON_CHARS = 500
+IMPORT_METADATA_TIMEOUT = 90.0
+"""Seconds the title suggestion at import may take before the import goes on without it."""
 
 
 class JobError(Exception):
@@ -425,6 +429,38 @@ class JobManager:
             return await suggest_metadata(
                 project, engine, config, mode="replace" if replace_edit else "keep_edit"
             )
+
+    async def suggest_metadata_on_import(
+        self,
+        project: Project,
+        *,
+        timeout: float = IMPORT_METADATA_TIMEOUT,  # noqa: ASYNC109 - a timeout is only logged
+    ) -> MetadataOutcome | None:
+        """Ask for the title and authors in the target language of a book just added, when
+        none are stored for it yet.
+
+        Never raises for the engine: an engine error (sign-in, rate limit, unavailable), an
+        unknown engine, a taken project lock, a running job or ``timeout`` seconds without an
+        answer is logged and gives ``None``; the first job then asks again.
+        """
+        try:
+            self._check_not_running(project)
+            with self._lock(project):
+                await self._ensure_recovered(project)
+                config = project.load_pipeline()
+                if await project.repo.book_metadata(config.target_language) is not None:
+                    return None
+                engine = self._engine_factory(config)
+                return await asyncio.wait_for(
+                    suggest_metadata(project, engine, config, mode="insert"), timeout
+                )
+        except (EngineError, UnknownEngineError, ProjectLockedError, JobAlreadyRunning) as exc:
+            logger.warning("title suggestion at import for %s failed: %s", project.slug, exc)
+        except TimeoutError:
+            logger.warning(
+                "title suggestion at import for %s took more than %g s", project.slug, timeout
+            )
+        return None
 
     async def run_qa(self, project: Project) -> QASummary:
         """Run the deterministic QA checks over every translated block now."""
@@ -767,6 +803,7 @@ class JobManager:
             flagged=summary.blocks,
             sent=result.sent,
             revised=len(result.revised),
+            confirmed=len(result.confirmed),
             discarded=len(result.discarded),
         )
         return "stopped" if result.stopped else "completed"

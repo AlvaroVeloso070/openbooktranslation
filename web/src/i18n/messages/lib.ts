@@ -55,8 +55,9 @@ export default defineMessages({
       checking: 'Checking the translation…',
       reviewFailed: 'The review stopped early.',
       checksDone: (findings: number, flagged: number) => `Checks: ${count(findings, 'finding', 'findings')} in ${count(flagged, 'block', 'blocks')}.`,
-      checksRevised: (findings: number, flagged: number, revised: number) =>
-        `Checks: ${count(findings, 'finding', 'findings')} in ${count(flagged, 'block', 'blocks')}; the engine corrected ${count(revised, 'block', 'blocks')}.`,
+      checksRevised: (findings: number, flagged: number, revised: number, confirmed: number) =>
+        `Checks: ${count(findings, 'finding', 'findings')} in ${count(flagged, 'block', 'blocks')}; the engine corrected ${count(revised, 'block', 'blocks')}` +
+        (confirmed ? ` and found false alarms in ${count(confirmed, 'block', 'blocks')}.` : '.'),
     },
     remaining: {
       estimating: 'Estimating time left…',
@@ -144,8 +145,9 @@ export default defineMessages({
       checking: 'Verificando a tradução…',
       reviewFailed: 'A revisão parou antes do fim.',
       checksDone: (findings, flagged) => `Verificações: ${count(findings, 'problema', 'problemas')} em ${count(flagged, 'bloco', 'blocos')}.`,
-      checksRevised: (findings, flagged, revised) =>
-        `Verificações: ${count(findings, 'problema', 'problemas')} em ${count(flagged, 'bloco', 'blocos')}; o mecanismo corrigiu ${count(revised, 'bloco', 'blocos')}.`,
+      checksRevised: (findings, flagged, revised, confirmed) =>
+        `Verificações: ${count(findings, 'problema', 'problemas')} em ${count(flagged, 'bloco', 'blocos')}; o mecanismo corrigiu ${count(revised, 'bloco', 'blocos')}` +
+        (confirmed ? ` e achou alarmes falsos em ${count(confirmed, 'bloco', 'blocos')}.` : '.'),
     },
     remaining: {
       estimating: 'Calculando o tempo restante…',
@@ -232,8 +234,9 @@ export default defineMessages({
       checking: 'Comprobando la traducción…',
       reviewFailed: 'La revisión se detuvo antes de terminar.',
       checksDone: (findings, flagged) => `Comprobaciones: ${count(findings, 'problema', 'problemas')} en ${count(flagged, 'bloque', 'bloques')}.`,
-      checksRevised: (findings, flagged, revised) =>
-        `Comprobaciones: ${count(findings, 'problema', 'problemas')} en ${count(flagged, 'bloque', 'bloques')}; el motor corrigió ${count(revised, 'bloque', 'bloques')}.`,
+      checksRevised: (findings, flagged, revised, confirmed) =>
+        `Comprobaciones: ${count(findings, 'problema', 'problemas')} en ${count(flagged, 'bloque', 'bloques')}; el motor corrigió ${count(revised, 'bloque', 'bloques')}` +
+        (confirmed ? ` y encontró falsas alarmas en ${count(confirmed, 'bloque', 'bloques')}.` : '.'),
     },
     remaining: {
       estimating: 'Calculando el tiempo restante…',

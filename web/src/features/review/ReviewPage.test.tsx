@@ -314,6 +314,30 @@ describe('Review', () => {
     expect(within(rail).getByRole('button', { name: /One/ })).toHaveTextContent('2 need attention')
   })
 
+  it('shows a finding the review marked as fine, with its reason, and undoes it', async () => {
+    const dismissal = { by: 'review' as const, reason: 'Here “Fox” is the animal.', engine: 'fake', model: 'm', job_id: 1, created_at: '2026-12-04T10:00:00Z' }
+    stored[0][1] = block(1, { findings: [{ ...finding('0000-00001'), dismissed: true, dismissal }] })
+    const server = serve({
+      [`DELETE ${BASE}/blocks/0000-00001/dismissals/glossary`]: () => {
+        const b = find('0000-00001')
+        return put({ ...b, findings: b.findings.map((f) => ({ ...f, dismissed: false, dismissal: null })) })
+      },
+    })
+    const { user } = await openReview()
+    const row = paragraph('0000-00001')
+    expect(within(row).getByText('Confirmed by the review')).toBeInTheDocument()
+
+    await user.click(row)
+    expect(await within(row).findByText('Glossary marked as fine by the review')).toBeInTheDocument()
+    expect(within(row).getByText('Here “Fox” is the animal.')).toBeInTheDocument()
+    expect(within(row).getByText(/^Fake engine · Model M · /)).toBeInTheDocument()
+
+    await user.click(within(row).getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(server.calls(`DELETE ${BASE}/blocks/0000-00001/dismissals/glossary`)).toHaveLength(1))
+    expect(await within(row).findByRole('button', { name: 'Mark as fine' })).toBeInTheDocument()
+    expect(within(row).queryByText('Here “Fox” is the animal.')).not.toBeInTheDocument()
+  })
+
   it('retranslates with a note and another model, and asks before replacing an edit', async () => {
     const server = serve({
       [`POST ${BASE}/blocks/0000-00000/retranslate`]: () => ({

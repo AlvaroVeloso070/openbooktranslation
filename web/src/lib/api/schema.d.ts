@@ -488,8 +488,13 @@ export interface paths {
          *     and ``default_preset`` (then ``fast``); the settings' ``default_engine``,
          *     ``default_model`` and ``pipeline_defaults`` are applied over the preset.
          *
-         *     PDF books need the optional ``pdf`` extra (415 ``missing_extra`` without it); they are
-         *     converted to EPUB during the request, which can take minutes for a long book.
+         *     The engine is then asked for the title and authors in the target language (a few
+         *     seconds; ``translated_title`` and ``translated_authors``). The import never fails for
+         *     it: when the engine cannot answer, they stay ``null`` and the first job asks again.
+         *
+         *     PDF books are converted to EPUB during the request, by the built-in reader or by docling
+         *     (the optional ``pdf`` extra); docling can take minutes for a long book. 415
+         *     ``missing_extra`` when ``OBT_PDF_READER=docling`` forces docling without the extra.
          */
         post: operations["import_project"];
         delete?: never;
@@ -1051,6 +1056,8 @@ export interface components {
             sampled_blocks: number;
             /** Sampled Tokens */
             sampled_tokens: number;
+            /** Batches */
+            batches: number;
         };
         /**
          * AnalyzeStage
@@ -1072,6 +1079,8 @@ export interface components {
              * @default 24000
              */
             max_total_tokens: number;
+            /** Batch Tokens */
+            batch_tokens?: number | null;
             /**
              * Style Notes
              * @default
@@ -1250,6 +1259,30 @@ export interface components {
             /** Backend */
             backend: string | null;
         };
+        /**
+         * DismissalOut
+         * @description Who marked a finding as fine for the current translation, and why.
+         */
+        DismissalOut: {
+            /**
+             * By
+             * @enum {string}
+             */
+            by: "user" | "review";
+            /** Reason */
+            reason?: string | null;
+            /** Engine */
+            engine?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Job Id */
+            job_id?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
         /** DocumentOut */
         DocumentOut: {
             /** Idx */
@@ -1279,6 +1312,8 @@ export interface components {
             supports_effort: boolean;
             /** Subscription Based */
             subscription_based: boolean;
+            /** Analysis Batch Tokens */
+            analysis_batch_tokens?: number | null;
         };
         /**
          * EngineConfig
@@ -1520,6 +1555,7 @@ export interface components {
              * @default false
              */
             dismissed: boolean;
+            dismissal?: components["schemas"]["DismissalOut"] | null;
             /**
              * Created At
              * Format: date-time
@@ -2071,6 +2107,10 @@ export interface components {
              * @default 0
              */
             chapters: number;
+            /** Translated Title */
+            translated_title?: string | null;
+            /** Translated Authors */
+            translated_authors?: string[] | null;
             /** Book Language */
             book_language: string | null;
             engine: components["schemas"]["EngineRef"];
@@ -2128,6 +2168,10 @@ export interface components {
              * @default 0
              */
             chapters: number;
+            /** Translated Title */
+            translated_title?: string | null;
+            /** Translated Authors */
+            translated_authors?: string[] | null;
         };
         /** QAOut */
         QAOut: {

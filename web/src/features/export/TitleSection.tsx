@@ -2,7 +2,8 @@
  * The book's title and authors in the target language (E16), at the top of the Export screen.
  *
  * They go inside the EPUB and Word exports and name every export ("<Title> - <Authors>.epub").
- * A job asks the engine for them before translating; here the user can edit them (`PUT`), ask
+ * The engine suggests them when the book is added (or, failing that, when a job starts); the
+ * library and the book's screens show them. Here the user can edit them (`PUT`), ask
  * the engine again (`POST .../suggest`, which asks before replacing an edit) or go back to the
  * original title (`DELETE`). The values come with the book (`ProjectOut.metadata`), so every
  * change reloads the book.

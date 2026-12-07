@@ -24,6 +24,7 @@ import { useBook } from '@/features/book/useBook'
 import { getT, useT } from '@/i18n'
 import { api, ApiError, reportError } from '@/lib/api/client'
 import type { BlockOut, DocumentOut, FindingOut, PlaceholderProblem, ProjectOut } from '@/lib/api/types'
+import { shownTitle } from '@/lib/bookTitle'
 import { langName } from '@/lib/format'
 import { CHECK_LABELS } from '@/lib/quality'
 import { chapterIssues, chapterMayMatch, matchesFilter, matchesQuery, nextIssue, step, type ReviewFilter } from '@/lib/reviewFilter'
@@ -52,7 +53,7 @@ export function ReviewPage() {
         title={
           <Link to={bookPath(book.slug)} className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
             <ChevronLeft className="size-4" />
-            <span className="font-normal">{book.title}</span>
+            <span className="font-normal">{shownTitle(book)}</span>
           </Link>
         }
       >

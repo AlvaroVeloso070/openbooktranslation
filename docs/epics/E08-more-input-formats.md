@@ -52,6 +52,16 @@ As a user, I want to translate DOCX manuscripts and get DOCX back.
 - Paragraphs and headings become blocks. Runs with formatting (bold, italic, hyperlinks) become placeholders.
 - The writer rewrites text in place, preserving run formatting, much as the EPUB in-place strategy does. EPUB output is also available through E08-1.
 
+### E08-4 Built-in PDF reader (follow-up, [ADR 0016](../adr/0016-built-in-pdf-reader-pypdfium2.md))
+As a user, I want to import a PDF book without installing the heavy `pdf` extra.
+
+**Acceptance criteria**
+- [x] Without docling, a born-digital PDF is converted with pypdfium2 (a core dependency): chapters from the outline or the font sizes, paragraphs across columns and pages, hyphenated words joined, lists, code, inline styles, running headers and page numbers removed, footnotes at the end of their chapter.
+- [x] Figures (vector drawings and pictures next to a caption) are rendered to PNG with their captions; their labels leave the text. Repeated logos and tiny pictures are ignored.
+- [x] docling is used when it is installed; `OBT_PDF_READER=basic|docling` forces one, and forcing docling without the extra is the old `missing_extra` error.
+- [x] A PDF with no text layer says it needs OCR (the `pdf` extra).
+- [x] Tests run the real pypdfium2 on PDFs written in code (no network); the license test accepts pypdfium2 in the core after a hand review.
+
 ## Required tests
 - [x] **EPUB builder:** structure and metadata; `@pytest.mark.epubcheck` validity; inline spans decoded.
 - [x] **PDF:** use a small generated PDF fixture with headings, paragraphs, a footnote, a running header and an image. Check chapter detection, header removal, footnote placement and image extraction. Mark it `slow`, and skip it when the extra is not installed. CI installs the extra in one job.
@@ -92,7 +102,12 @@ As a user, I want to translate DOCX manuscripts and get DOCX back.
   - a new `pdf` CI job.
 - **Verified locally:** `uv sync --extra pdf` resolves the CPU builds (torch 2.15.0+cpu), the `pdf` tests pass (including epubcheck on the converted EPUB), and so does the license test with the extra.
 
+**Done after E08 (E08-4, [ADR 0016](../adr/0016-built-in-pdf-reader-pypdfium2.md))**
+- `formats/pdf_entries.py` holds the reader-independent mapping (entries → furniture, footnotes, captions, chapters → `Book`); `formats/pdf_basic.py` is the pypdfium2 reader; `formats/pdf.py` picks the reader (`pdf_reader()`) and keeps the docling mapping.
+- Checked on SWEBOK v4 (411 pages, InDesign, two columns): 23 chapters from the outline, 63 figures with 57 captions, running headers gone, about 15 s.
+
 **Follow-ups**
+- Built-in PDF reader: no table structure (rows come out as paragraphs), `o` sub-bullets and math are plain paragraphs, figure labels are not translated, links are not kept, and no OCR.
 - DOCX: headers, footers, footnotes/endnotes, comments and text boxes are not translated. Tracked changes inside a rewritten paragraph are flattened. Right-to-left and East Asian `w:lang` attributes (`w:bidi`, `w:eastAsia`) are not set.
 - PDF heading levels: docling often reports every section header as level 1, so sub-sections can become chapters of their own. A font-size-based level guess would help.
 - PDF: the web UI shows no page-by-page conversion progress (the upload request waits; progress is logged and printed by the CLI). Possible: an import job with SSE events.

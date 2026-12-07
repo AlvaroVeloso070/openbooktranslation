@@ -66,6 +66,31 @@ describe('Library', () => {
     expect(moby).toHaveAttribute('href', '/books/moby')
   })
 
+  it('shows the title and authors in the target language, and finds a book by its original title', async () => {
+    const russian = summary({
+      slug: 'crime',
+      title: 'Преступление и наказание',
+      authors: ['Фёдор Достоевский'],
+      translated_title: 'Crime e Castigo',
+      translated_authors: ['Fiódor Dostoiévski'],
+      updated_at: '2026-12-04T12:00:00Z',
+    })
+    mockApi({ 'GET /api/projects': [russian, ...books] })
+    const { user } = renderApp('/')
+    await loaded()
+    await waitFor(() => expect(titles()[0]).toBe('Crime e Castigo'))
+    const card = screen.getByRole('link', { name: /^Crime e Castigo/ })
+    expect(within(card).getByText('Fiódor Dostoiévski', { selector: 'p' })).toBeInTheDocument()
+    expect(card).not.toHaveTextContent('Преступление')
+    expect(card.querySelector('[data-cover]')).toHaveTextContent('Crime e Castigo')
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search titles and authors' }), 'преступление')
+    await waitFor(() => expect(titles()).toEqual(['Crime e Castigo']))
+    await user.clear(screen.getByRole('searchbox'))
+    await user.type(screen.getByRole('searchbox'), 'dostoiévski')
+    await waitFor(() => expect(titles()).toEqual(['Crime e Castigo']))
+  })
+
   it('searches, filters and sorts', async () => {
     mockApi({ 'GET /api/projects': books })
     const { user } = renderApp('/')

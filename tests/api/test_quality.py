@@ -115,6 +115,7 @@ async def test_analyze_adds_glossary_entries_and_style_notes(api: Api, tmp_path:
     assert body["style_notes"] == "Short, plain sentences."
     assert body["sampled_blocks"] > 0
     assert body["sampled_tokens"] > 0
+    assert body["batches"] == 1
     glossary = (await api.client.get(url(project, "/glossary"))).json()["entries"]
     assert [(e["term"], e["source"]) for e in glossary] == [("beta", "user"), ("Alpha", "analyze")]
     config = (await api.client.get(url(project, "/pipeline"))).json()

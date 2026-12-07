@@ -50,6 +50,8 @@ export default defineMessages({
       title: 'Add a book',
       description: 'The book stays on this computer. Only the text being translated is sent to the engine you choose.',
       notABook: 'This does not look like a book file. EPUB, PDF, Word (.docx), Markdown and plain text can be added.',
+      pdfInDevelopment:
+        'Support for complex PDFs is still in development. Layouts with columns, tables, footnotes or scanned pages may not convert well: check the chapters before translating.',
       translateInto: 'Translate into',
       writtenIn: 'Written in',
       howTo: 'How to translate',
@@ -109,6 +111,8 @@ export default defineMessages({
       title: 'Adicionar um livro',
       description: 'O livro fica neste computador. Só o texto que está sendo traduzido é enviado ao mecanismo que você escolher.',
       notABook: 'Isto não parece um arquivo de livro. É possível adicionar EPUB, PDF, Word (.docx), Markdown e texto simples.',
+      pdfInDevelopment:
+        'O suporte a PDFs complexos ainda está em desenvolvimento. Layouts com colunas, tabelas, notas de rodapé ou páginas digitalizadas podem não ser convertidos corretamente: confira os capítulos antes de traduzir.',
       translateInto: 'Traduzir para',
       writtenIn: 'Escrito em',
       howTo: 'Como traduzir',
@@ -168,6 +172,8 @@ export default defineMessages({
       title: 'Añadir un libro',
       description: 'El libro se queda en este equipo. Solo el texto que se traduce se envía al motor que elijas.',
       notABook: 'Esto no parece un archivo de libro. Se pueden añadir EPUB, PDF, Word (.docx), Markdown y texto plano.',
+      pdfInDevelopment:
+        'La compatibilidad con PDF complejos aún está en desarrollo. Los diseños con columnas, tablas, notas al pie o páginas escaneadas pueden no convertirse bien: revisa los capítulos antes de traducir.',
       translateInto: 'Traducir a',
       writtenIn: 'Escrito en',
       howTo: 'Cómo traducir',

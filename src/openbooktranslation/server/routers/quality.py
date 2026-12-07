@@ -82,6 +82,7 @@ async def analyze_project(project: ProjectDep, state: StateDep) -> AnalyzeOut:
         style_notes=outcome.style_notes,
         sampled_blocks=outcome.sampled_blocks,
         sampled_tokens=outcome.sampled_tokens,
+        batches=outcome.batches,
     )
 
 

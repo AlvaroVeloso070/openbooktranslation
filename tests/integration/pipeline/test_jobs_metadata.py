@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from openbooktranslation.engines.base import TranslationRequest
+from openbooktranslation.engines.base import Effort, Engine, TranslationRequest
 from openbooktranslation.engines.errors import (
     AuthRequired,
     EngineError,
@@ -16,9 +16,13 @@ from openbooktranslation.engines.errors import (
     InvalidOutputReason,
     RateLimited,
 )
+from openbooktranslation.engines.registry import UnknownEngineError
+from openbooktranslation.pipeline.config import PipelineConfig
+from openbooktranslation.pipeline.events import EventBus
 from openbooktranslation.pipeline.glossary import GlossaryEntry
-from openbooktranslation.pipeline.jobs import JobAlreadyRunning
+from openbooktranslation.pipeline.jobs import JobAlreadyRunning, JobManager
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult, MetadataEditedError
+from openbooktranslation.storage.lock import ProjectLock
 from openbooktranslation.storage.project import Project
 from openbooktranslation.storage.repository import JobStatus
 from tests.helpers.engines import Hook, JsonEngine
@@ -207,3 +211,132 @@ async def test_suggest_on_demand_refuses_while_a_job_runs(
     finally:
         gate.set()
         await manager.wait(md_project)
+
+
+# ---------------------------------------------------------------- at import
+
+
+async def test_the_import_suggestion_is_stored_and_the_job_does_not_ask_again(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    engine = titles(SUGGESTION)
+    manager = make_manager(engine)
+
+    outcome = await manager.suggest_metadata_on_import(md_project)
+
+    assert outcome is not None
+    assert outcome.record is not None
+    assert (outcome.record.title, outcome.record.authors, outcome.record.origin) == (
+        "Três Fábulas de Esopo",
+        ["Esopo"],
+        "engine",
+    )
+    with manager.bus.subscribe() as sub:
+        await manager.start(md_project)
+        record = await manager.wait(md_project)
+        events = drain(sub)
+    assert record is not None
+    assert record.status is JobStatus.COMPLETED
+    assert len(engine.json_log) == 1
+    assert stage_events(events) == []
+
+
+async def test_the_import_suggestion_keeps_a_stored_row(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    await md_project.repo.save_book_metadata("pt-BR", "Meu", [], origin="user", mode="insert")
+    engine = titles(SUGGESTION)
+
+    outcome = await make_manager(engine).suggest_metadata_on_import(md_project)
+
+    assert outcome is None
+    assert engine.json_log == []
+    stored = await md_project.repo.book_metadata("pt-BR")
+    assert stored is not None
+    assert stored.title == "Meu"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        InvalidOutput(InvalidOutputReason.SCHEMA, "bad"),
+        RateLimited("slow down", retry_after=60),
+        AuthRequired("sign in", hint="run claude"),
+        EngineError("something else"),
+    ],
+)
+async def test_a_failed_import_suggestion_is_only_logged(
+    md_project: Project,
+    make_manager: ManagerFactory,
+    error: EngineError,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    outcome = await make_manager(titles(error)).suggest_metadata_on_import(md_project)
+
+    assert outcome is None
+    assert await md_project.repo.book_metadata("pt-BR") is None
+    assert "title suggestion at import" in caplog.text
+
+
+async def test_an_unknown_engine_at_import_is_only_logged(md_project: Project) -> None:
+    def factory(_config: PipelineConfig) -> Engine:
+        raise UnknownEngineError("nope", ["fake"])
+
+    manager = JobManager(EventBus(), engine_factory=factory)
+
+    assert await manager.suggest_metadata_on_import(md_project) is None
+
+
+class Hanging(JsonEngine):
+    """Never answers a JSON request."""
+
+    async def complete_json[M: BaseModel](
+        self,
+        system: str,
+        user: str,
+        schema: type[M],
+        *,
+        model: str | None = None,
+        effort: Effort | None = None,
+    ) -> M:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")  # pragma: no cover
+
+
+async def test_a_slow_import_suggestion_gives_up(
+    md_project: Project, make_manager: ManagerFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    manager = make_manager(Hanging(lambda *_: SUGGESTION))
+
+    outcome = await manager.suggest_metadata_on_import(md_project, timeout=0.01)
+
+    assert outcome is None
+    assert await md_project.repo.book_metadata("pt-BR") is None
+    assert "took more than" in caplog.text
+    with ProjectLock(md_project.paths.lock):
+        pass  # released
+
+
+async def test_the_import_suggestion_skips_a_locked_or_busy_project(
+    md_project: Project, make_manager: ManagerFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    gate = asyncio.Event()
+
+    async def hold(call: int, req: TranslationRequest) -> None:
+        await gate.wait()
+
+    engine = titles(SUGGESTION, hold)
+    manager = make_manager(engine)
+    with ProjectLock(md_project.paths.lock):
+        assert await manager.suggest_metadata_on_import(md_project) is None
+
+    await md_project.repo.save_book_metadata("pt-BR", "Velho", [], origin="engine", mode="insert")
+    await manager.start(md_project)
+    try:
+        assert await manager.suggest_metadata_on_import(md_project) is None
+    finally:
+        gate.set()
+        await manager.wait(md_project)
+    assert engine.json_log == []
+    assert "in use by another process" in caplog.text
+    assert "already has a running job" in caplog.text

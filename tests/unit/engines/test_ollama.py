@@ -31,6 +31,7 @@ from openbooktranslation.engines.errors import (
 from openbooktranslation.engines.install.start import StartPlan
 from openbooktranslation.engines.locate import LocatedTool
 from openbooktranslation.engines.ollama import (
+    ANALYSIS_BATCH_TOKENS,
     AUTH_HINT,
     CONTEXT_HINT,
     DEFAULT_NUM_CTX,
@@ -44,6 +45,7 @@ from openbooktranslation.engines.ollama import (
     release_loaded_models,
     start_ollama,
 )
+from openbooktranslation.pipeline.config import AnalyzeStage
 from tests.helpers.ollama_mock import (
     OllamaMock,
     chat_response,
@@ -96,6 +98,11 @@ def test_host_comes_from_the_environment_unless_given() -> None:
     assert OllamaEngine(env={"OLLAMA_HOST": "box:1234"}).base_url == "http://box:1234"
     assert OllamaEngine(env={"OLLAMA_HOST": "box"}, host="other").base_url == ("http://other:11434")
     assert OllamaEngine(env={}).base_url == "http://127.0.0.1:11434"
+
+
+def test_the_book_analysis_is_split_into_shorter_requests() -> None:
+    assert OllamaEngine.capabilities.analysis_batch_tokens == ANALYSIS_BATCH_TOKENS
+    assert AnalyzeStage().max_total_tokens > ANALYSIS_BATCH_TOKENS
 
 
 def test_client_ignores_proxy_settings() -> None:

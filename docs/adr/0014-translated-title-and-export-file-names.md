@@ -49,8 +49,22 @@ The user asked for the files to be named **"Title - Author"** in the target lang
 - The bilingual EPUB gets only the translated title, not an "Original / Translation" pair.
 - The prompt was checked only with the fake engine; its wording with real engines needs a manual check.
 
+## Amendment (2026-12-07): asked at import, shown everywhere
+
+- **When a book is added** (`POST /api/projects`), the server asks for the title and authors once, right after the project is created (`JobManager.suggest_metadata_on_import`, mode `insert`). This is the same request as decision 1, but it comes before any analysis, so no glossary reaches it.
+  - The import never fails because of it. An engine error, an unknown engine, a busy or locked project, or no answer within 90 seconds is only logged.
+  - The job keeps its title step (decision 1) as the fallback: it asks when the import got nothing, and skips when a row exists.
+  - The CLI is unchanged: `obt translate` starts a job at once, and the job asks.
+- **The UI shows the translated title and authors** instead of the original ones everywhere: the library, the sidebar, the command palette, the toolbars and the reader. The project summary (`ProjectSummaryOut`) carries `translated_title` and `translated_authors`, or `null` while the target language has no row.
+  - The book's Translate screen adds the original title, and the original authors when they differ (for example names in Cyrillic), in parentheses, smaller and in a muted colour.
+  - Searches match both the translated and the original title and names.
+- **Consequences:**
+  - The import takes one short engine request longer.
+  - A first suggestion no longer benefits from the glossary. **Suggest with engine** on the Export screen asks again with it.
+
 ## Alternatives considered
 
+- **Ask at import in the background** (amendment): the import would return at once, but the library and the book would have to poll for the title, and the request could collide with a job started right after the import.
 - **Translate the title with the first chunk:** saves a request, but couples the title to the chunk contract and to its retries, and the title would come late for a job that pauses early.
 - **Keep the slug-based names and translate only inside the files:** the user asked for readable names.
 - **Transliterate names to ASCII:** safe everywhere, but wrong for most target languages; modern file systems handle Unicode names, so only the characters some system refuses are replaced.

@@ -10,6 +10,7 @@ import { useT } from '@/i18n'
 import type { LibraryBook } from '@/lib/api/types'
 import { BOOK_FORMAT_LABEL, formatRelative, langCode } from '@/lib/format'
 import { percent, percentLabel, STATUS_LABEL, type BookStatus } from '@/lib/progress'
+import { shownAuthors, shownTitle } from '@/lib/bookTitle'
 import { cn } from '@/lib/utils'
 import { chaptersLabel, statusOf } from './libraryView'
 
@@ -90,8 +91,8 @@ export function BookCard({ book, index, onDelete }: CardProps) {
           <div className="relative transition-transform duration-300 ease-out group-hover:-translate-y-1 group-focus-visible:-translate-y-1">
             <CoverArt
               slug={book.slug}
-              title={book.title}
-              author={book.authors[0]}
+              title={shownTitle(book)}
+              author={shownAuthors(book)[0]}
               url={book.cover_url}
               layoutId={`cover-${book.slug}`}
               className="w-full transition-shadow duration-300 group-hover:[box-shadow:var(--shadow-lift)] group-focus-visible:ring-2 group-focus-visible:ring-ring"
@@ -108,8 +109,8 @@ export function BookCard({ book, index, onDelete }: CardProps) {
             )}
           </div>
           <div className="mt-3 px-0.5">
-            <p className="line-clamp-2 font-book text-[0.98rem] leading-snug text-foreground/90">{book.title}</p>
-            <p className="mt-0.5 truncate text-[0.85rem] text-muted-foreground">{book.authors.join(', ') || t.library.card.unknownAuthor}</p>
+            <p className="line-clamp-2 font-book text-[0.98rem] leading-snug text-foreground/90">{shownTitle(book)}</p>
+            <p className="mt-0.5 truncate text-[0.85rem] text-muted-foreground">{shownAuthors(book).join(', ') || t.library.card.unknownAuthor}</p>
             <p className="mt-1 truncate text-[0.78rem] text-faint">{formatLine(book)}</p>
             <div className="mt-1 flex items-center justify-between gap-2 text-[0.8rem]">
               <span className="text-faint">
@@ -150,15 +151,15 @@ export function BookRow({ book, index, onDelete }: CardProps) {
         >
           <CoverArt
             slug={book.slug}
-            title={book.title}
-            author={book.authors[0]}
+            title={shownTitle(book)}
+            author={shownAuthors(book)[0]}
             url={book.cover_url}
             layoutId={`cover-${book.slug}`}
             className="w-9 rounded-[2px_3px_3px_2px]"
           />
           <div className="min-w-0">
-            <p className="truncate font-book text-[0.98rem] text-foreground/90">{book.title}</p>
-            <p className="truncate text-[0.85rem] text-muted-foreground">{book.authors.join(', ') || t.library.card.unknownAuthor}</p>
+            <p className="truncate font-book text-[0.98rem] text-foreground/90">{shownTitle(book)}</p>
+            <p className="truncate text-[0.85rem] text-muted-foreground">{shownAuthors(book).join(', ') || t.library.card.unknownAuthor}</p>
           </div>
           <span className="truncate text-[0.85rem] text-muted-foreground">
             {langCode(book.source_language)} → {langCode(book.target_language)}

@@ -23,6 +23,7 @@ import { useGlossary } from '@/features/book/useGlossary'
 import { getT, useT } from '@/i18n'
 import { api } from '@/lib/api/client'
 import type { PipelineConfig, ProjectOut } from '@/lib/api/types'
+import { originalAuthors, originalTitle, shownAuthors, shownTitle } from '@/lib/bookTitle'
 import { formatRemaining } from '@/lib/eta'
 import { BOOK_FORMAT_LABEL, formatClock, formatCompact, formatDate, formatNumber, langName } from '@/lib/format'
 import { loadAutoResume, saveAutoResume } from '@/lib/run'
@@ -74,10 +75,19 @@ function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Pro
   useEffect(() => {
     if (analyzeStage === 'completed') void latestRefresh.current()
   }, [analyzeStage])
+  // A run that starts by asking for the title (when the import got none) renames the book.
+  const titleSaved = run.state.stages.metadata?.status === 'completed' && run.state.stages.metadata.data.saved === true
+  const latestReload = useRef(reload)
+  useEffect(() => {
+    latestReload.current = reload
+  })
+  useEffect(() => {
+    if (titleSaved) void latestReload.current()
+  }, [titleSaved])
 
   return (
     <>
-      <Toolbar title={t.title} subtitle={book.title}>
+      <Toolbar title={t.title} subtitle={shownTitle(book)}>
         <Button variant="ghost" size="sm" onClick={() => setGlossaryOpen(true)}>
           <Sparkles /> {tt.book.analysis.title}
         </Button>
@@ -121,6 +131,36 @@ function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Pro
   )
 }
 
+/** The title and authors in the target language, with the originals in parentheses when they differ. */
+function BookTitle({ book }: { book: ProjectOut }) {
+  const original = originalTitle(book)
+  const authors = shownAuthors(book)
+  const originals = originalAuthors(book)
+  const lang = book.book_language ?? book.source_language ?? undefined
+  return (
+    <>
+      <h2 className="font-book text-[2.1rem] leading-[1.1] tracking-[-0.015em] text-foreground/95">
+        {shownTitle(book)}
+        {original && (
+          <span lang={lang} className="mt-1.5 block text-[1.05rem] leading-snug tracking-normal text-faint" data-testid="original-title">
+            ({original})
+          </span>
+        )}
+      </h2>
+      {authors.length > 0 && (
+        <p className="mt-1.5 text-[1.02rem] text-muted-foreground">
+          {authors.join(', ')}
+          {originals && (
+            <span lang={lang} className="ml-1.5 text-[0.88rem] text-faint" data-testid="original-authors">
+              ({originals.join(', ')})
+            </span>
+          )}
+        </p>
+      )}
+    </>
+  )
+}
+
 function Header({
   book,
   run,
@@ -145,10 +185,16 @@ function Header({
 
   return (
     <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-8">
-      <CoverArt slug={book.slug} title={book.title} author={book.authors[0]} url={book.cover_url} layoutId={`cover-${book.slug}`} className="w-[8.5rem]" />
+      <CoverArt
+        slug={book.slug}
+        title={shownTitle(book)}
+        author={shownAuthors(book)[0]}
+        url={book.cover_url}
+        layoutId={`cover-${book.slug}`}
+        className="w-[8.5rem]"
+      />
       <div className="flex min-w-0 flex-col">
-        <h2 className="font-book text-[2.1rem] leading-[1.1] tracking-[-0.015em] text-foreground/95">{book.title}</h2>
-        {book.authors.length > 0 && <p className="mt-1.5 text-[1.02rem] text-muted-foreground">{book.authors.join(', ')}</p>}
+        <BookTitle book={book} />
         <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-[0.88rem]">
           <Fact term={t.facts.languages}>
             {langName(book.source_language)} → {langName(book.target_language)}

@@ -13,6 +13,8 @@ local Ollama never goes through an HTTP proxy. There are no credentials to handl
   (estimated prompt tokens plus room for the answer): the book analysis sends a large
   sample. It never exceeds the model's own context length, read once per model with
   ``POST /api/show``; a request that cannot fit is refused with an actionable message.
+- The book analysis is split into calls of about :data:`ANALYSIS_BATCH_TOKENS` sample tokens
+  (``analysis_batch_tokens`` capability): small models find more glossary terms that way.
 - ``GET /api/tags`` lists the installed models (``health()``).
 - ``POST /api/pull`` downloads a model, streaming its progress as JSON lines
   (:meth:`OllamaEngine.pull_model`, E15-5).
@@ -109,6 +111,9 @@ PROMPT_TOKENS_MARGIN = 1.25
 """Our token estimate is rough (about four characters a token); models count differently."""
 JSON_ANSWER_TOKENS = 8192
 """Room left for a ``complete_json`` answer (the analysis lists up to 150 terms)."""
+ANALYSIS_BATCH_TOKENS = 6000
+"""The book analysis is sent in calls of about this many sample tokens: small local models list
+far fewer terms from one long sample than from several short ones."""
 TRANSLATION_ANSWER_OVERHEAD = 1024
 """Room for the JSON around a translation, on top of twice the source's tokens."""
 DEFAULT_TEMPERATURE = 0.3
@@ -271,6 +276,7 @@ class OllamaEngine:
         reports_usage=True,
         supports_effort=False,
         subscription_based=False,
+        analysis_batch_tokens=ANALYSIS_BATCH_TOKENS,
     )
 
     def __init__(

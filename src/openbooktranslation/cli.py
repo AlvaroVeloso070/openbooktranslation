@@ -45,7 +45,7 @@ from openbooktranslation.engines.locate import child_env, find_cli
 from openbooktranslation.engines.registry import EngineInfo, create_engine, list_engines
 from openbooktranslation.formats.base import detect_format
 from openbooktranslation.formats.errors import BookError
-from openbooktranslation.formats.pdf import require_pdf_support
+from openbooktranslation.formats.pdf import pdf_reader, require_pdf_support
 from openbooktranslation.logging import configure_logging
 from openbooktranslation.pipeline.config import (
     ConfigError,
@@ -569,7 +569,10 @@ async def _open_for_translate(
     converting = detect_format(file) == "pdf"
     if converting:
         require_pdf_support()
-        err.print("Converting the PDF to EPUB with docling (this can take a while)...")
+        if pdf_reader() == "docling":
+            err.print("Converting the PDF to EPUB with docling (this can take a while)...")
+        else:
+            err.print("Converting the PDF to EPUB with the built-in reader...")
 
     def on_progress(done: int, total: int) -> None:
         err.print(f"  converted {done}/{total} pages")
@@ -898,8 +901,9 @@ def analyze(
 ) -> None:
     """Find names and key terms (into glossary.yaml) and write style notes (pipeline.yaml).
 
-    One engine request over the headings and the opening of each chapter. Existing glossary
-    entries are kept; review the new ones (source: analyze) before translating.
+    One engine request over the headings and the opening of each chapter (several shorter
+    ones for Ollama, or with stages.analyze.batch_tokens). Existing glossary entries are kept;
+    review the new ones (source: analyze) before translating.
     """
     settings = _state(ctx).settings()
     configure_logging(settings.log_level, settings.data_dir)
@@ -910,8 +914,9 @@ def analyze(
         return project, await manager.analyze(project)
 
     project, outcome = _run_engine_task(run())
+    requests = f" in {outcome.batches} requests" if outcome.batches > 1 else ""
     typer.echo(
-        f"Analyzed {outcome.sampled_blocks} block(s): {len(outcome.added)} new glossary "
+        f"Analyzed {outcome.sampled_blocks} block(s){requests}: {len(outcome.added)} new glossary "
         f"entr{'y' if len(outcome.added) == 1 else 'ies'} ({outcome.proposed} proposed)."
     )
     for entry in outcome.added:
