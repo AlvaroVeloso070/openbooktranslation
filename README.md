@@ -1,65 +1,61 @@
 # OpenBookTranslation
 
-> Local-first, open-source pipelines for translating whole books with the LLM subscriptions you already pay for.
+> Read any book in your own language. Translate whole books on your own computer, with an AI you already use or a free model that runs offline.
 
-OpenBookTranslation runs on your own machine. You pick a book, preview it, tune a translation pipeline in a web interface, and get back a translated (or bilingual) EPUB, or a PDF. It keeps the original layout, styles, images and footnotes. The LLM work goes through engines you already have access to. The first one is **your own Claude subscription**, through the official Claude Agent SDK. An Anthropic API key works too.
+OpenBookTranslation is a free, open-source app for people who want to **read** a book that was never translated into their language, or whose translation they cannot find. You add an EPUB, Word, PDF, text or Markdown book; it translates the whole book, keeps its layout (chapters, styles, images, footnotes, table of contents), and gives you back a file ready for your e-reader: an EPUB for Kindle, Kobo or any reading app, a PDF, or a bilingual edition with the original next to the translation.
 
-**Status:** pre-alpha. It works: EPUB, text, Markdown, Word and PDF books, the Claude subscription, API key, Codex CLI, Gemini CLI and Ollama engines, quality stages, resumable jobs and the web interface. More is planned; see [the epics](docs/epics/README.md).
+The translation is done by an AI you choose:
+
+- a plan you **already pay for**: your Claude subscription, your ChatGPT plan (through OpenAI's Codex CLI), or Gemini;
+- an **Anthropic API key**, paid per use;
+- or a **free model running on your own computer** with [Ollama](https://ollama.com): nothing leaves your machine, nothing to pay, no account.
+
+Everything else stays on your computer: there is no account to create, no server of ours, no telemetry, and the app never sees your AI credentials.
+
+**What it is for:** personal reading, study and your own texts. The result is a machine translation, a good first draft you can review and correct in the app, not a replacement for a professional translator.
+
+---
+
+## Status
+
+**Alpha, version 0.2.0.** It is used to translate real books from start to end, on Linux, macOS and Windows, but it is young: expect rough edges, and file formats and settings may still change before 1.0. See [CHANGELOG.md](CHANGELOG.md) for what each release brought.
+
+**Works well today**
+
+- EPUB, Word (DOCX), plain text and Markdown books, in and out
+- the Claude subscription, Anthropic API key and Codex (ChatGPT) engines
+- long jobs that pause on a usage limit and resume later without losing work
+- review and editing side by side, quality checks, a glossary and style notes
+- EPUB export for Kindle and Kobo, PDF export, bilingual EPUB
+- a one-line installer with a desktop icon, and the interface in English, Portuguese (Brazil) and Spanish
+
+**Still rough**
+
+- **PDF import.** Simple books (a single column of text) convert well. Columns, complex tables, many footnotes or scanned pages may not: check the chapters before translating. The optional [docling](https://github.com/docling-project/docling) extra adds OCR for scanned PDFs and better tables.
+- **Small local models.** Ollama works end to end, but a model small enough for an ordinary laptop is slower and less accurate than the large cloud models (see [below](#free-and-offline-local-models-with-ollama)).
+- **Gemini.** Google's Gemini CLI no longer accepts Google AI Pro/Ultra or free personal sign-ins; it needs a paid Gemini API key or a Gemini Code Assist license.
+
+Where it is going next is tracked in [the epics](docs/epics/README.md). Ideas and bug reports are welcome as [GitHub issues](https://github.com/AlvaroVeloso070/openbooktranslation/issues).
 
 ---
 
 ## Features
 
-### MVP
-- **EPUB in, EPUB out.** The original XHTML is rewritten in place, so CSS, fonts, images and links survive. TXT and Markdown are also supported.
-- **Word and PDF.** DOCX books are translated in place (you get a DOCX back, or an EPUB). PDFs are converted to EPUB when you import them, by a built-in reader (chapters from the bookmarks or the headings, figures kept as pictures). For scanned PDFs (OCR) and complex layouts, the optional extra adds [docling](https://github.com/docling-project/docling): `uv tool install 'openbooktranslation[pdf]'`.
-- **Configurable pipelines** with presets (`fast`, `quality`), editable in the UI or as YAML.
-- **Quality stages:** a glossary and style analysis before translating, QA checks and an optional LLM review pass after, and a bilingual EPUB output.
-- **PDF export** for every book, made with [Typst](https://typst.app/) inside the app: cover, title page, table of contents, page sizes from A5 to Letter.
-- **Translated titles.** The engine suggests the book's title and authors in your language (editable). They go inside the EPUB, Word and PDF files and name them: `Três Fábulas de Esopo - Esopo.epub`.
-- **Engines:**
-  - your Claude subscription, through the Claude Agent SDK and your logged-in `claude` CLI
-  - Anthropic API key
-  - your ChatGPT plan, through OpenAI's official Codex CLI (`codex exec`)
-  - Gemini, through Google's official Gemini CLI (a paid Gemini API key or a Code Assist Standard/Enterprise license)
-  - local models through Ollama
-  - a fake engine for development and tests
-- **Resumable jobs.** Every segment is tracked in SQLite. When you hit a usage limit, the job pauses; resume it later without losing work.
-- **Web UI on localhost:**
+- **The book stays a book.** EPUB XHTML is rewritten in place, so CSS, fonts, images, links, footnotes and the table of contents survive. Word books are translated in place too (export to DOCX or EPUB). TXT and Markdown are supported.
+- **PDF import in every install.** A built-in reader turns a PDF into an EPUB: chapters from the bookmarks or the headings, paragraphs joined across columns and pages, running headers and page numbers removed, footnotes moved to the end of their chapter, figures kept, and the first page as the cover. Install `openbooktranslation[pdf]` for OCR and better tables with docling.
+- **Quality stages:** an analysis before translating proposes a glossary and style notes; free checks after each run flag broken formatting, untranslated text, odd lengths and unused glossary terms; an optional LLM review corrects what was flagged, and marks the false alarms as fine, with its reason.
+- **Configurable pipelines** with presets (`fast`, `quality`), editable in the interface or as YAML: languages, model, effort, chunk size, context, style instructions and glossary.
+- **Translated titles.** When you add a book, the engine suggests its title and authors in your language (editable). The library shows them, and they go inside the exported files and name them: `Três Fábulas de Esopo - Esopo.epub`.
+- **Export for any reader:** EPUB ready for Kindle and Kobo (cover, page numbers, complete table of contents), a PDF made with [Typst](https://typst.app/) (cover, title page, contents, A5 to Letter), or a bilingual EPUB. Use your own cover if you like.
+- **Resumable jobs.** Every paragraph is tracked in SQLite. When you hit a usage limit the job pauses and tells you when it can continue; crashes and restarts are recovered.
+- **Web interface on localhost:**
   - a library of covers; drop a book anywhere to add it
-  - live progress with the time left, the engine and model, and the book's settings (languages, glossary, style prompt, quality stages)
-  - side-by-side review and editor, with the quality findings ("mark as fine") and the review's corrections
+  - live progress with the speed and time left, the engine and model, and the book's settings
+  - side-by-side review and editor, with the quality findings and the review's corrections as a diff
   - a reader: one page, two pages, or the original next to the translation
-  - export for any reading app, Kindle or Kobo, or as a PDF, with your own cover
-  - one settings window: themes, engines (and the Anthropic API key, kept in your OS keychain), defaults for new books
-  - the interface in English, Portuguese or Spanish
-
-### Later
-- More interface languages
-
----
-
-## How it works
-
-```
- Browser (localhost)                       Your machine
-┌─────────────────────────────┐   ┌─────────────────────────────────────────────┐
-│ Library · Translate         │   │ FastAPI ──► Job runner ──► Pipeline stages  │
-│ Review · Preview · Export   │◄─►│                            │                │
-└─────────────────────────────┘   │                            ▼                │
-                                  │                         Engine adapter      │
-                                  │   ┌───────────────┬────────┴──────────┐     │
-                                  │   ▼               ▼                   ▼     │
-                                  │ claude CLI     Anthropic API     codex CLI, │
-                                  │ (your login)   (your key)        gemini CLI,│
-                                  │                                  gemini,    │
-                                  │ Project folder + SQLite          ollama     │
-                                  └─────────────────────────────────────────────┘
-```
-
-Pipeline: **ingest → normalize → (analyze) → chunk → translate → (review) → rebuild**. Details are in [docs/architecture.md](docs/architecture.md).
-
-**Stack:** Python 3.12+ with FastAPI, SQLite and lxml on the server; a React + TypeScript single-page app (Vite, Tailwind CSS, shadcn/ui) built into the package, so running it needs no Node.js; [foliate-js](https://github.com/johnfactotum/foliate-js) for the reader.
+  - one settings window: themes, engines (each installed and signed in from there), defaults for new books
+  - the interface in English, Portuguese (Brazil) or Spanish
+- **A command line** for everything: `obt translate`, `obt export`, `obt analyze`, `obt qa`, `obt doctor`, …
 
 | Translate | Review |
 |---|---|
@@ -69,17 +65,42 @@ Pipeline: **ingest → normalize → (analyze) → chunk → translate → (revi
 
 ---
 
-## Using your Claude subscription
+## Choose your AI
 
-OpenBookTranslation **never asks for, reads, stores or forwards your Claude credentials.**
+The engines are interchangeable: each book has its own, and you can switch at any time (a paused book resumes with the new one). On the first start, a setup assistant asks which AI you already use, installs its official tool and opens the vendor's own sign-in; **Settings → Engines** (or `obt engines install` and `obt engines login`) does the same later.
 
-1. Install Claude Code (the official `claude` CLI) and sign in **yourself** by running `claude` and then `/login`.
+| Engine | For whom | What you need | Where your text goes |
+|---|---|---|---|
+| **Claude subscription** | Claude Pro or Max subscribers | the official `claude` CLI, signed in by you | Anthropic, under your plan |
+| **Anthropic API key** | pay per use | a key from the [Claude Console](https://platform.claude.com/), kept in your OS keychain | Anthropic, billed to your key |
+| **Codex CLI** | ChatGPT subscribers | OpenAI's official `codex` CLI, signed in by you | OpenAI, under your plan |
+| **Gemini CLI** | Gemini API or Code Assist users | Google's official `gemini` CLI, with a paid Gemini API key or a Code Assist Standard/Enterprise license | Google |
+| **Ollama** | anyone, free and offline | [Ollama](https://ollama.com) and a model (the app installs both) | nowhere: it stays on your computer |
+
+OpenBookTranslation **never asks for, reads, stores or forwards your credentials.** The subscription engines only run the vendor's own unmodified tool, which signs in by itself. The one exception is an Anthropic API key you choose to save in the app: it goes to your system's keychain, never to the app's files ([ADR 0010](docs/adr/0010-api-key-in-os-keychain.md)). The [user guide](docs/user-guide.md#4-choose-an-engine) covers each engine step by step.
+
+### Free and offline: local models with Ollama
+
+With [Ollama](https://ollama.com), the translation runs on your own computer: the book never leaves it, there is nothing to pay, no account and no usage limit. It is also the way to translate without an internet connection.
+
+The app takes care of the setup:
+
+- **Installs Ollama** with its official installer (**Install…** in Settings → Engines, or `obt engines install ollama`), and **starts it** when a translation needs it.
+- **Downloads models** with progress and a cancel button: `gemma4:e4b` (about 6.6 GB) is suggested and was checked on a whole book; any model from the [Ollama library](https://ollama.com/library) can be downloaded by name (for example `qwen3:8b`).
+- **Adapts to small models:** the context window grows with each request up to the model's limit; the book analysis is split into shorter requests, so a small model finds many more glossary terms; a paragraph whose formatting the model broke is retried alone while the rest is kept.
+- **Frees the memory** when you quit: the models it used are unloaded from Ollama.
+
+What to expect: the speed depends on your hardware (a GPU helps a lot), a larger model translates better but needs more memory, and a model that fits an ordinary laptop is below the large cloud models. The quality checks and the review screen help you find and fix what it got wrong. Set `OLLAMA_HOST` to use an Ollama running on another machine. Details are in the [user guide](docs/user-guide.md#ollama-local-models).
+
+### Using your Claude subscription
+
+1. Install Claude Code (the official `claude` CLI) and sign in **yourself** by running `claude` and then `/login` (or use **Install…** and **Open sign-in window** in the app).
 2. In OpenBookTranslation, choose the **Claude (subscription)** engine. The app calls the official Claude Agent SDK, which runs your unmodified `claude` binary under your own account.
 3. Usage counts against your plan's limits. A full book is a large job: expect it to span several usage windows on smaller plans. Jobs pause and resume for exactly this reason.
 
-Anthropic's terms allow an end user to sign in to the unmodified Claude Code binary with their own subscription. They do not allow third-party apps to offer claude.ai login or to handle subscription tokens. OpenBookTranslation is built to stay on the right side of that line. These terms have changed before; see [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance). That is why the **Anthropic API key** engine is a first-class alternative.
+Anthropic's terms allow an end user to sign in to the unmodified Claude Code binary with their own subscription. They do not allow third-party apps to offer claude.ai login or to handle subscription tokens. OpenBookTranslation is built to stay on the right side of that line. These terms have changed before; see [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance). That is why the **Anthropic API key** engine, and the other engines, are first-class alternatives.
 
-OpenBookTranslation is an independent project. It is not affiliated with or endorsed by Anthropic. It is "Powered by Claude" when you use a Claude engine.
+OpenBookTranslation is an independent project. It is not affiliated with or endorsed by Anthropic, OpenAI, Google or Ollama. It is "Powered by Claude" when you use a Claude engine.
 
 ---
 
@@ -105,6 +126,8 @@ Prefer the terminal? With [uv](https://docs.astral.sh/uv/getting-started/install
 uvx openbooktranslation serve      # opens http://127.0.0.1:<port> in your browser
 # or, headless:
 uvx openbooktranslation translate my-book.epub --to pt-BR --engine claude-subscription
+# or free and offline, with a local model (Ollama installed and the model downloaded):
+uvx openbooktranslation translate my-book.epub --to pt-BR --engine ollama --model gemma4:e4b
 # try the interface without any account (the fake engine):
 uvx openbooktranslation serve --engine-override fake
 ```
@@ -112,6 +135,30 @@ uvx openbooktranslation serve --engine-override fake
 `uvx openbooktranslation doctor` checks your setup. The [user guide](docs/user-guide.md) covers choosing an engine, the whole translation flow, troubleshooting and where your data lives.
 
 Development setup: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
+## How it works
+
+```
+ Browser (localhost)                       Your machine
+┌─────────────────────────────┐   ┌─────────────────────────────────────────────┐
+│ Library · Translate         │   │ FastAPI ──► Job runner ──► Pipeline stages  │
+│ Review · Preview · Export   │◄─►│                            │                │
+└─────────────────────────────┘   │                            ▼                │
+                                  │                         Engine adapter      │
+                                  │   ┌───────────────┬────────┴──────────┐     │
+                                  │   ▼               ▼                   ▼     │
+                                  │ claude CLI     Anthropic API     codex CLI, │
+                                  │ (your login)   (your key)        gemini CLI,│
+                                  │                                  Ollama     │
+                                  │ Project folder + SQLite          (local)    │
+                                  └─────────────────────────────────────────────┘
+```
+
+Pipeline: **ingest → normalize → (analyze) → chunk → translate → (review) → rebuild**. Details are in [docs/architecture.md](docs/architecture.md).
+
+**Stack:** Python 3.12+ with FastAPI, SQLite and lxml on the server; a React + TypeScript single-page app (Vite, Tailwind CSS, shadcn/ui) built into the package, so running it needs no Node.js; [foliate-js](https://github.com/johnfactotum/foliate-js) for the reader.
 
 ---
 
