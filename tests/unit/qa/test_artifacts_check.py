@@ -1,5 +1,7 @@
 """QA check: leftover JSON, code fences and markup."""
 
+# ruff: noqa: RUF001 (Cyrillic book text)
+
 from __future__ import annotations
 
 import pytest
@@ -29,6 +31,9 @@ def test_clean_translation_passes() -> None:
         ("Ele <em>abriu</em> a porta.", "markup tags"),
         ("Ele abriu a porta.<br/>", "markup tags"),
         ('Ele abriu a <span class="x">porta</span>.', "markup tags"),
+        ("<P>Ele abriu a porta.</P>", "markup tags"),
+        ("Ele abriu a <a href='#n1' epub:type=\"noteref\">porta</a>.", "markup tags"),
+        ("Ele abriu a <i >porta</i >.", "markup tags"),
         ("0003-00001: Ele abriu a porta.", "a block id"),
     ],
 )
@@ -52,7 +57,7 @@ def test_several_artifacts_are_listed_in_one_finding() -> None:
 
 
 def test_a_long_match_is_cut() -> None:
-    [finding] = check_artifacts(item("<span " + "x" * 200 + ">porta</span>"), CONTEXT)
+    [finding] = check_artifacts(item('<span class="' + "x" * 200 + '">porta</span>'), CONTEXT)
 
     assert len(str(finding.data["match"])) == 80
 
@@ -75,3 +80,23 @@ def test_artifacts_also_in_the_source_are_fine() -> None:
 )
 def test_ordinary_punctuation_is_not_an_artifact(translation: str) -> None:
     assert check_artifacts(item(translation), CONTEXT) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        # An editor's notes between angle brackets (Tolstoy's drafts, in pre-1918 Russian).
+        (
+            "Зач.: <на того, кто лежалъ въ гробу.> <Тутъ были и волоса его> Въ гробу лежалъ",
+            "Зач.: <Referindo-se àquele que jazia no caixão.> <Aqui estavam também os seus "
+            "cabelos> No caixão jazia",
+        ),
+        ("<какая то крошечная частица простой> Отъ чего же", "<alguma partícula> De que razão"),
+        # Prose that starts with a word that is also an element name.
+        ("<на его мундирѣ>", "<em seu uniforme>"),
+        ("<и съ его руками>", "<a casa dele>"),
+        ("<sic>", "<sic>"),
+    ],
+)
+def test_prose_between_angle_brackets_is_not_markup(source: str, translation: str) -> None:
+    assert check_artifacts(item(translation, source=source), CONTEXT) == []

@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **More glossary terms with Ollama:** the book analysis now sends a local model several shorter requests (about 6000 tokens of the book each) instead of one long one, so small models such as Gemma 4 E4B find many more names and terms. Each request is told the terms already found. Other engines still send one request; `stages.analyze.batch_tokens` in `pipeline.yaml` sets the size for any engine.
 
+### Fixed
+
+- **"Stray markup" on text between angle brackets:** an editor's notes such as `<Aqui estavam os seus cabelos>` (common in scholarly editions and drafts) were reported as markup tags the original does not have, when the original was in another script. Only HTML elements (`<em>`, `<span class="…">`, `<br/>`) count as markup now. Run the review again to clear the old warnings.
+
 ## [0.1.2] - 2026-12-06
 
 ### Added
