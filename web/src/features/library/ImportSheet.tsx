@@ -2,12 +2,13 @@
  * The import sheet: opens for a book file dropped anywhere or picked with "Add book", asks for
  * the target language, the source language and the preset, then uploads it
  * (`POST /api/projects`) with a progress bar. Errors stay in the sheet with the server's message
- * and hint (e.g. a PDF without the `pdf` extra).
+ * and hint (e.g. a PDF without the `pdf` extra). A PDF also gets a note that complex layouts are
+ * still in development.
  *
  * The target language starts from the settings' `default_target_language`, else the last one
  * used, else the browser's; the preset from `default_preset`, else Quick.
  */
-import { AlertCircle, FileText } from 'lucide-react'
+import { AlertCircle, AlertTriangle, FileText } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
@@ -145,6 +146,12 @@ function ImportForm({ file }: { file: File }) {
           </div>
         </div>
         {unknownType && <p className="text-[0.82rem] text-warn">{m.notABook}</p>}
+        {isPdf && (
+          <div role="status" className="flex gap-2.5 rounded-lg border border-warn/30 bg-warn/8 px-3 py-2.5 text-[0.82rem] leading-relaxed">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" />
+            <p className="min-w-0">{m.pdfInDevelopment}</p>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-4">
           <Label htmlFor="import-target">{m.translateInto}</Label>
           <LanguageSelect id="import-target" value={target} onChange={setTarget} />

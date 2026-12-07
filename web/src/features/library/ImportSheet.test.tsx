@@ -135,6 +135,15 @@ describe('Import sheet', () => {
     expect(MockXhr.instances).toHaveLength(2)
   })
 
+  it('warns that complex PDFs are still in development, only for a PDF', async () => {
+    const { dialog } = await openSheet(new File(['%PDF-1.4'], 'Report.pdf', { type: 'application/pdf' }))
+    expect(within(dialog).getByRole('status')).toHaveTextContent(/complex PDFs is still in development/)
+    act(() => useUi.getState().set({ importFile: epub() }))
+    const again = await screen.findByRole('dialog', { name: 'Add a book' })
+    await waitFor(() => expect(again).toHaveTextContent('Three Fables.epub'))
+    expect(within(again).queryByText(/complex PDFs/)).not.toBeInTheDocument()
+  })
+
   it('warns about a file that does not look like a book', async () => {
     const { dialog } = await openSheet(new File(['x'], 'notes.odt'))
     expect(within(dialog).getByText(/does not look like a book file/)).toBeInTheDocument()
