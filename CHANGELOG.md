@@ -6,14 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - **PDF import without the extra:** PDFs now import in every install, with a built-in reader ([pypdfium2](https://github.com/pypdfium2-team/pypdfium2), a few MB). It takes the chapters from the PDF's bookmarks (or from the heading sizes), joins paragraphs across columns and pages and words split by a hyphen, keeps lists, code and inline styles, drops running headers and page numbers, moves footnotes to the end of their chapter, and turns figures (pictures and drawings with a "Figure N" caption) into pictures. A 400-page book converts in about 15 seconds. The `pdf` extra (docling) is now optional: when it is installed it is used instead, and it adds OCR for scanned PDFs and better tables. `OBT_PDF_READER=basic|docling` chooses the reader ([ADR 0016](docs/adr/0016-built-in-pdf-reader-pypdfium2.md)).
+- **The review can mark false alarms as fine:** the quality checks are mechanical, and some of their findings are wrong (a glossary term can be right in one passage and wrong in the next: "the house" is a room here and the building there). The optional review pass now judges each finding it is sent: when it is a false alarm, the finding is marked as fine with the review's reason, instead of staying open. The Review screen shows it as **marked as fine by the review**, with the reason and the model that decided, and tags the paragraph **Confirmed by the review**; **Undo** brings the finding back. Your own **Mark as fine** and **Undo** still win.
 
 ### Changed
 
 - **Books show their translated title:** when you add a book, the engine is asked for its title and authors in the language you translate into. The library, the sidebar and the book's screens show that title, and the Translate screen shows the original title and authors in parentheses, smaller and muted. Search finds a book by either title. If the engine cannot answer, the book is still added, and the first translation run asks again.
 - **More glossary terms with Ollama:** the book analysis now sends a local model several shorter requests (about 6000 tokens of the book each) instead of one long one, so small models such as Gemma 4 E4B find many more names and terms. Each request is told the terms already found. Other engines still send one request; `stages.analyze.batch_tokens` in `pipeline.yaml` sets the size for any engine.
+- **Importing a PDF:** the import sheet now says that support for complex PDFs is still in development: layouts with columns, tables, footnotes or scanned pages may not convert well, so check the chapters before translating.
 
 ### Fixed
 
@@ -108,7 +112,8 @@ The first release (MVP).
 - The app contacts nothing by itself unless you turn on the update check; then only `pypi.org`, once a day at most.
 - PDF exports are compiled in a temporary folder that holds only the book's checked images, with no Typst packages, so a book cannot make the PDF read other files or the network; book text never becomes Typst markup. SVG images lose their links to other files first.
 
-[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/AlvaroVeloso070/openbooktranslation/releases/tag/v0.1.0
