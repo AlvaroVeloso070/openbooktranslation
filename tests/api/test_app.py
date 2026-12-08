@@ -40,7 +40,23 @@ async def test_health_reports_the_version(api: Api) -> None:
     response = await api.client.get("/api/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "version": __version__, "engine_override": None}
+    assert response.json() == {
+        "status": "ok",
+        "version": __version__,
+        "engine_override": None,
+        "app_window": False,
+    }
+
+
+async def test_health_tells_the_ui_it_runs_in_the_app_window(settings: Settings) -> None:
+    """``obt launch`` with the app window (ADR 0018): the UI then asks before the window
+    closes while a translation runs."""
+    app = create_app(settings, options=ServerOptions(static_dir=None, app_window=True))
+
+    async with client_for(app) as client:
+        response = await client.get("/api/health")
+
+    assert response.json()["app_window"] is True
 
 
 async def test_fastapi_native_telemetry_is_off(

@@ -511,3 +511,29 @@ def test_onboarding_completed_is_written_and_reapplied(data_dir: Path) -> None:
     settings = load_settings(data_dir)
     assert apply_file_settings(settings, FileSettings()).onboarding_completed is False
     assert apply_file_settings(settings, load_settings_file(path)).onboarding_completed is True
+
+
+# ------------------------------------------------------------------ window (ADR 0018)
+
+
+def test_the_app_opens_in_its_own_window_by_default(data_dir: Path) -> None:
+    settings = load_settings(data_dir)
+
+    assert settings.window == "app"
+    assert settings.source("window") == "default"
+
+
+def test_window_comes_from_the_file(data_dir: Path) -> None:
+    (data_dir / "settings.yaml").write_text("window: browser\n", encoding="utf-8")
+
+    settings = load_settings(data_dir)
+
+    assert settings.window == "browser"
+    assert settings.source("window") == "file"
+
+
+def test_an_unknown_window_mode_is_an_error(data_dir: Path) -> None:
+    (data_dir / "settings.yaml").write_text("window: kiosk\n", encoding="utf-8")
+
+    with pytest.raises(SettingsError, match="window"):
+        load_settings(data_dir)

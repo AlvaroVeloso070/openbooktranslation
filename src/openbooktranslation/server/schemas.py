@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, StringConstraints
 
+from openbooktranslation.appwindow import WindowMode
 from openbooktranslation.engines.base import MAX_NOTE_CHARS, EngineCapabilities, HealthStatus
 from openbooktranslation.engines.install.plan import InstallPlan
 from openbooktranslation.engines.install.recipes import InstallRecipe
@@ -49,6 +50,9 @@ class HealthOut(BaseModel):
     version: str
     engine_override: str | None = None
     """``fake`` when the server runs with ``--engine-override fake`` (tests, demos)."""
+    app_window: bool = False
+    """Whether the UI is shown in the app's own window (``obt launch``, ADR 0018): closing the
+    last window stops the server, so the UI asks first while a translation runs."""
 
 
 class EngineOut(BaseModel):
@@ -208,6 +212,9 @@ class SettingsOut(BaseModel):
     """Whether the first-run assistant is done: finished, dismissed, or not needed because
     the install was already in use (it has projects or a ``default_engine``). ``false``: the
     web UI opens the assistant."""
+    window: WindowMode
+    """Where ``obt launch`` opens the app: ``app`` (its own window, when a Chromium-based
+    browser is installed) or ``browser`` (a tab). Takes effect at the next start."""
     overridden: list[str]
     """Editable settings whose value comes from a flag or an environment variable, so an edit
     is saved but has no effect until it is removed there."""
@@ -242,6 +249,8 @@ class SettingsIn(BaseModel):
     onboarding_completed: bool | None = None
     """``true`` once the first-run assistant was finished or dismissed; ``null`` removes it
     from ``settings.yaml`` (it then depends on whether the install is in use)."""
+    window: WindowMode | None = None
+    """``app`` or ``browser``; ``null`` resets it to ``app``."""
 
 
 # ---------------------------------------------------------------- projects

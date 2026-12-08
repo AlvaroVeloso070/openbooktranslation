@@ -4,8 +4,10 @@ opt-in update check, and no request to PyPI without consent."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
+import sys
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -17,7 +19,7 @@ import httpx2
 import pytest
 from typer.testing import CliRunner
 
-from openbooktranslation import __version__, desktop, instance, launcher, updates
+from openbooktranslation import __version__, appwindow, desktop, instance, launcher, updates
 from openbooktranslation.cli import app
 from openbooktranslation.instance import InstanceInfo, instance_path, lock_path
 from openbooktranslation.launcher import KEEP_OPEN, LaunchOptions, launch
@@ -660,3 +662,244 @@ def test_launch_serves_reuses_and_quits(settings: Settings) -> None:
 def test_launch_module_uses_serve_from_the_module(settings: Settings) -> None:
     assert launcher.serve_module is serve_module
     assert serve_module.ServeConfig is ServeConfig
+
+
+# ---------------------------------------------------------------- the app window (ADR 0018)
+
+
+BROWSER = Path("/opt/browsers/José Chrome/chrome")
+
+
+class OpeningServe(FakeServe):
+    """A ``serve`` stand-in that also opens the UI, as the real one does once it answers."""
+
+    def __call__(self, settings: Settings, config: ServeConfig, **kwargs: Any) -> None:
+        super().__call__(settings, config, **kwargs)
+        if config.open_browser:
+            kwargs["open_url"](f"http://127.0.0.1:{self.port}/")
+
+
+class FakeWindow:
+    def __init__(self) -> None:
+        self.waited = False
+
+    def wait(self) -> int:
+        self.waited = True
+        return 0
+
+
+class Windows:
+    """Records the app windows started and the windows watched."""
+
+    def __init__(self, error: OSError | None = None) -> None:
+        self.error = error
+        self.commands: list[list[str]] = []
+        self.started: list[FakeWindow] = []
+        self.watched: list[tuple[FakeWindow, str]] = []
+
+    def spawn(self, command: Any) -> FakeWindow:
+        self.commands.append(list(command))
+        if self.error is not None:
+            raise self.error
+        window = FakeWindow()
+        self.started.append(window)
+        return window
+
+    def watch(self, window: Any, url: str) -> None:
+        self.watched.append((window, url))
+
+
+def run_app_launch(
+    settings: Settings,
+    windows: Windows,
+    *,
+    browser: Path | None = BROWSER,
+    options: LaunchOptions | None = None,
+    serve: FakeServe | None = None,
+    **kwargs: Any,
+) -> tuple[int, list[str], list[str]]:
+    return run_launch(
+        settings,
+        options=options or LaunchOptions(window="app"),
+        serve=serve if serve is not None else OpeningServe(port=8124),
+        find_browser=lambda: browser,
+        spawn_window=windows.spawn,
+        watch=windows.watch,
+        **kwargs,
+    )
+
+
+def test_the_app_opens_in_its_own_window_and_is_watched(settings: Settings) -> None:
+    windows = Windows()
+    serve = OpeningServe(port=8124)
+
+    code, _said, opened = run_app_launch(settings, windows, serve=serve)
+
+    assert code == 0
+    assert opened == []  # no browser tab
+    (command,) = windows.commands
+    assert command == appwindow.app_window_command(
+        BROWSER, "http://127.0.0.1:8124/", settings.data_dir / "app-window"
+    )
+    assert windows.watched == [(windows.started[0], "http://127.0.0.1:8124/")]
+    (config,) = serve.calls
+    assert config.options.app_window is True
+
+
+def test_without_a_chromium_browser_a_tab_opens(settings: Settings) -> None:
+    windows = Windows()
+    serve = OpeningServe(port=8124)
+
+    _code, _said, opened = run_app_launch(settings, windows, browser=None, serve=serve)
+
+    assert opened == ["http://127.0.0.1:8124/"]
+    assert windows.commands == []
+    assert windows.watched == []
+    assert serve.calls[0].options.app_window is False
+
+
+def test_a_browser_that_cannot_start_falls_back_to_a_tab(settings: Settings) -> None:
+    windows = Windows(error=PermissionError("denied"))
+
+    _code, _said, opened = run_app_launch(settings, windows)
+
+    assert len(windows.commands) == 1
+    assert opened == ["http://127.0.0.1:8124/"]
+    assert windows.watched == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [LaunchOptions(window="browser"), LaunchOptions(window="app", open_browser=False)],
+    ids=["browser-mode", "no-browser"],
+)
+def test_no_window_is_looked_for(settings: Settings, options: LaunchOptions) -> None:
+    looked: list[bool] = []
+    windows = Windows()
+    serve = OpeningServe(port=8124)
+
+    run_launch(
+        settings,
+        options=options,
+        serve=serve,
+        find_browser=lambda: looked.append(True) or BROWSER,
+        spawn_window=windows.spawn,
+        watch=windows.watch,
+    )
+
+    assert looked == []
+    assert windows.commands == []
+    assert serve.calls[0].options.app_window is False
+
+
+def test_a_running_app_opens_another_window_without_a_watch(settings: Settings) -> None:
+    write_instance(settings, port=8123)
+    windows = Windows()
+    serve = OpeningServe()
+
+    code, _said, opened = run_app_launch(
+        settings, windows, serve=serve, alive=lambda _p: True, probe=lambda _u, _t: True
+    )
+
+    assert code == 0
+    assert serve.calls == []
+    assert opened == []
+    assert [c[1] for c in windows.commands] == ["--app=http://127.0.0.1:8123/"]
+    assert windows.watched == []  # the launcher that started the server watches
+
+
+def test_closing_the_window_stops_the_app() -> None:
+    clock = iter([100.0, 160.0])  # opened, then closed a minute later
+    asked: list[str] = []
+    window = FakeWindow()
+
+    stopped = launcher.watch_window(
+        window,
+        "http://127.0.0.1:8124/",
+        quit_app=lambda url: asked.append(url) or True,
+        monotonic=lambda: next(clock),
+    )
+
+    assert stopped is True
+    assert window.waited
+    assert asked == ["http://127.0.0.1:8124/"]
+
+
+def test_a_window_handed_to_a_running_browser_keeps_the_app() -> None:
+    clock = iter([100.0, 100.5])  # the process ended at once
+    asked: list[str] = []
+
+    stopped = launcher.watch_window(
+        FakeWindow(),
+        "http://127.0.0.1:8124/",
+        quit_app=lambda url: asked.append(url) or True,
+        monotonic=lambda: next(clock),
+    )
+
+    assert stopped is False
+    assert asked == []
+
+
+@pytest.mark.parametrize(
+    ("args", "setting", "expected"),
+    [
+        ([], None, "app"),
+        ([], "browser", "browser"),
+        (["--browser"], "app", "browser"),
+    ],
+)
+def test_obt_launch_window_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    data_dir: Path,
+    args: list[str],
+    setting: str | None,
+    expected: str,
+) -> None:
+    if setting is not None:
+        (data_dir / "settings.yaml").write_text(f"window: {setting}\n", encoding="utf-8")
+    seen: list[LaunchOptions] = []
+
+    def fake_launch(_settings: Settings, options: LaunchOptions, **_kwargs: object) -> int:
+        seen.append(options)
+        return 0
+
+    monkeypatch.setattr(launcher, "launch", fake_launch)
+    result = runner.invoke(app, ["--data-dir", str(data_dir), "launch", *args])
+
+    assert result.exit_code == 0, result.output
+    assert [options.window for options in seen] == [expected]
+
+
+@pytest.mark.slow
+@pytest.mark.enable_socket
+@pytest.mark.allow_hosts(["127.0.0.1"])
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in browser is a shell script")
+def test_closing_the_real_window_stops_the_real_server(settings: Settings, tmp_path: Path) -> None:
+    """A real launch whose "browser" is a script that records its arguments and exits after a
+    moment, as if the user closed the window: the server stops by itself."""
+    record = tmp_path / "args.txt"
+    browser = tmp_path / "fake browser"
+    browser.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$@" > "{record}"\nsleep 0.5\n', encoding="utf-8"
+    )
+    browser.chmod(0o755)
+    said: list[str] = []
+    thread = threading.Thread(
+        target=launch,
+        args=(settings, LaunchOptions(window="app")),
+        kwargs={
+            "announce": said.append,
+            "client_factory": Recorder().client,
+            "find_browser": lambda: browser,
+            "watch": functools.partial(launcher.watch_window, handoff_seconds=0.1),
+        },
+        daemon=True,
+    )
+    thread.start()
+    thread.join(30)
+
+    assert not thread.is_alive(), said
+    assert not instance_path(settings.run_dir).exists()
+    args = record.read_text(encoding="utf-8").splitlines()
+    assert args[0].startswith("--app=http://127.0.0.1:")
+    assert f"--user-data-dir={settings.data_dir / 'app-window'}" in args

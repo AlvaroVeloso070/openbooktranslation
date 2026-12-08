@@ -7316,6 +7316,11 @@
               }
             ],
             "title": "Engine Override"
+          },
+          "app_window": {
+            "type": "boolean",
+            "title": "App Window",
+            "default": false
           }
         },
         "type": "object",
@@ -9048,6 +9053,21 @@
               }
             ],
             "title": "Onboarding Completed"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "app",
+                  "browser"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
           }
         },
         "type": "object",
@@ -9134,6 +9154,14 @@
             "type": "boolean",
             "title": "Onboarding Completed"
           },
+          "window": {
+            "type": "string",
+            "enum": [
+              "app",
+              "browser"
+            ],
+            "title": "Window"
+          },
           "overridden": {
             "items": {
               "type": "string"
@@ -9166,6 +9194,7 @@
           "log_level",
           "pipeline_defaults",
           "onboarding_completed",
+          "window",
           "overridden",
           "data_dir",
           "host",

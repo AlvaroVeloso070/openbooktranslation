@@ -47,6 +47,9 @@ class ServerOptions:
     """A newer version the launcher's update check found (ADR 0011)."""
     after_update: UpdateOutcome | None = None
     """How the update before this start went (``obt launch --after-update``)."""
+    app_window: bool = False
+    """The UI opens in the app's own window (``obt launch``, ADR 0018), whose closing stops
+    the server."""
 
 
 @dataclass
