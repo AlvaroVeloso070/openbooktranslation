@@ -5,7 +5,10 @@
  * popover, the settings window (Engines, Translation) and the sidebar footer.
  *
  * - The list and each engine's models are fetched once and kept (they change only with the
- *   server); concurrent calls share one request.
+ *   server); concurrent calls share one request. The list says whether each engine looks set up
+ *   (`configured`, found by the server without a health check), so the engine select lists the
+ *   right engines from its first render; {@link EnginesState.refresh} fetches it again (the
+ *   select does when it opens, so a tool installed or a key saved since then shows up).
  * - Health checks run only when asked for ({@link EnginesState.check}): the `claude-subscription`
  *   and `gemini-cli` checks send a tiny request with the user's plan and may start a CLI, so
  *   nothing checks when a screen loads. The select reuses a result for {@link HEALTH_TTL_MS}
@@ -38,6 +41,8 @@ interface EnginesState {
   health: Record<string, HealthEntry | undefined>
   /** Fetch the engine list (once; concurrent calls share one request). */
   load: () => Promise<void>
+  /** Fetch the engine list again (its `configured` flags), keeping the current one if that fails. */
+  refresh: () => Promise<void>
   /** Fetch an engine's models (once unless `force`; concurrent calls share one request). Null on failure. */
   loadModels: (engineId: string, force?: boolean) => Promise<ModelList | null>
   /** The engine list, then the models of every engine. */
@@ -55,6 +60,7 @@ interface EnginesState {
 }
 
 let inflight: Promise<void> | null = null
+let refreshing: Promise<void> | null = null
 const modelsInflight = new Map<string, Promise<ModelList | null>>()
 const healthInflight = new Map<string, Promise<EngineHealthOut | null>>()
 
@@ -83,6 +89,20 @@ export const useEngines = create<EnginesState>()((set, get) => {
           inflight = null
         })
       return inflight
+    },
+    refresh: () => {
+      if (get().status !== 'ready') return get().load()
+      if (refreshing) return refreshing
+      refreshing = api
+        .engines({ toast: false })
+        .then(
+          (engines) => set({ engines }),
+          () => undefined,
+        )
+        .finally(() => {
+          refreshing = null
+        })
+      return refreshing
     },
     loadModels: (engineId, force = false) => {
       const known = get().models[engineId]
@@ -146,6 +166,7 @@ export const useEngines = create<EnginesState>()((set, get) => {
       }),
     reset: () => {
       inflight = null
+      refreshing = null
       modelsInflight.clear()
       healthInflight.clear()
       set({ ...INITIAL, models: {}, health: {} })
@@ -154,22 +175,40 @@ export const useEngines = create<EnginesState>()((set, get) => {
 })
 
 /**
- * Whether the engine select lets people pick an engine: not when a check said it is not set up.
- * An engine never checked, or whose check could not run, stays available.
+ * What the engine select makes of an engine:
+ * - `ready`: it can be picked. A health check answered `ok`; or none has answered yet (or it could
+ *   not run) and the server found the engine set up (`configured`: its tool is found, its API key
+ *   is available).
+ * - `pending`: no health answer yet and the server could not tell (`configured` null): listed as
+ *   "checking", without its models, until the check answers.
+ * - `unavailable`: a health check found it not installed, not signed in or not answering; or none
+ *   has answered and the server found it not set up. A check that could not run does not make an
+ *   engine that is not known to be configured ready.
  */
-export function engineReady(entry: HealthEntry | undefined): boolean {
-  if (!entry || entry.failed) return true
-  const status = entry.result?.status
-  return status === undefined || status === 'ok'
+export type EngineState = 'ready' | 'pending' | 'unavailable'
+
+export function engineState(engine: EngineOut | undefined, entry: HealthEntry | undefined): EngineState {
+  const status = entry && !entry.failed ? entry.result?.status : undefined
+  if (status !== undefined) return status === 'ok' ? 'ready' : 'unavailable'
+  const configured = engine?.configured
+  if (configured === true) return 'ready'
+  if (configured === false || entry?.failed) return 'unavailable'
+  return 'pending'
+}
+
+/** Whether the engine select lets people pick the engine's models ({@link engineState} is `ready`). */
+export function engineReady(engine: EngineOut | undefined, entry: HealthEntry | undefined): boolean {
+  return engineState(engine, entry) === 'ready'
 }
 
 /**
- * Whether the engine select lists an engine: only those set up, so not one a check found not
- * installed, not signed in or not answering. The book's own engine stays listed (its model is
- * kept), and so does an Ollama that is installed and can be started from there.
+ * Whether the engine select lists an engine: those set up, from the first render, and those still
+ * being checked; not one the server or a health check found not set up. The book's own engine stays
+ * listed (its model is kept, with what is wrong), and so does an Ollama that is installed and can be
+ * started from there.
  */
-export function engineListed(entry: HealthEntry | undefined, current: boolean): boolean {
-  return current || engineReady(entry) || entry?.result?.can_start === true
+export function engineListed(engine: EngineOut | undefined, entry: HealthEntry | undefined, current: boolean): boolean {
+  return current || engineState(engine, entry) !== 'unavailable' || entry?.result?.can_start === true
 }
 
 /** "Claude (your subscription)" → "Claude": the name without its parenthesis, for tight spaces. */

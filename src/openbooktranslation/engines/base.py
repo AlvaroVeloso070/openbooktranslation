@@ -164,6 +164,31 @@ class Engine(Protocol):
         ...
 
 
+@runtime_checkable
+class SetupAware(Protocol):
+    """An engine that can tell, cheaply, whether it looks set up (optional, next to
+    :class:`Engine`).
+
+    :meth:`configured` answers without sending anything anywhere: no request to the vendor,
+    no plan request, no child process, and it never reads credential files or OAuth tokens.
+    It only looks at what the app may look at anyway: where the vendor's command is
+    (``engines/locate.py``), whether an API key variable is set or a key is saved in the OS
+    keychain (ADR 0010). The UI lists such engines before any health check has run.
+    """
+
+    def configured(self) -> bool | None:
+        """``True``: looks set up (a health check may still find it signed out); ``False``:
+        not set up; ``None``: cannot tell without asking it."""
+        ...
+
+
+def engine_configured(engine: Engine) -> bool | None:
+    """:meth:`SetupAware.configured` for engines that implement it, else ``None``."""
+    if isinstance(engine, SetupAware):
+        return engine.configured()
+    return None
+
+
 OUTPUT_INSTRUCTIONS = (
     "Translate the blocks below. Reply with JSON only, with no commentary, in the form "
     '{"translations": [{"id": "<block id>", "text": "<translation>"}]}, with exactly one '

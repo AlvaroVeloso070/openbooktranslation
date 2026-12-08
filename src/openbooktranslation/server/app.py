@@ -129,6 +129,7 @@ def create_app(
             ttl=opts.health_ttl,
             engine_options=engine_options,
             override=None if fake_setup is None else fake_setup.health,
+            configured_override=None if fake_setup is None else fake_setup.configured,
         ),
         run_id=secrets.token_hex(4),
         sleep=sleep,

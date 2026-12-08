@@ -60,6 +60,14 @@ class EngineOut(BaseModel):
     cli_name: str | None = None
     """The vendor command the engine runs (``claude``, ``codex``, ``gemini``); only these
     engines take a ``cli_path`` setting."""
+    configured: bool | None = None
+    """Whether the engine looks set up, found without a health check: no request to the
+    vendor, no plan request, no credential file read. ``claude-subscription``, ``codex-cli``,
+    ``gemini-cli``: the command is found (setting, ``PATH``, standard folders);
+    ``anthropic-api``: ``ANTHROPIC_API_KEY`` is set or a key is saved in the OS keychain;
+    ``ollama``: the ``ollama`` command is found (``null`` for an ``OLLAMA_HOST`` on another
+    computer without it); ``fake``: only under ``--engine-override fake``. ``null``: unknown
+    (the health check tells). A health check may still find a configured engine signed out."""
 
 
 class EngineHealthOut(BaseModel):
