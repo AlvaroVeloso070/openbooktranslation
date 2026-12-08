@@ -83,7 +83,7 @@ The first time the app opens, a short **setup assistant** gets one engine ready.
 2. **Which AI do you already use?** Pick a card: *Claude Pro or Max* (your Claude subscription), *ChatGPT* (the Codex CLI), *A Google account* (the Gemini CLI), *Free and offline* (Ollama) or *An Anthropic API key*. Each card shows whether that engine already works on this computer; one that is **Ready** is selected for you.
 3. **Install** (only when its tool is missing): the exact command, who publishes it and the page that documents it. Nothing runs until you click **Install**; then you see the installer's output as it runs, with **Cancel install**. Installers that need your password open in a terminal window instead, where you answer them yourself.
 4. **Sign in** (only when it is not ready yet): **Open sign-in window** opens the vendor's own sign-in in a terminal window (for Claude, type `/login` there). The assistant says "Waiting for you to sign in…" and checks every 5 seconds, for up to 10 minutes, until the engine is ready; **Check again** checks at once. For an API key, this step is the key field; for Ollama, it downloads a first model.
-5. **Also check the meaning?** (only when you picked an engine): where the embedding model of the [meaning checks](#meaning-checks-with-embeddings-optional) runs. Choose *In the app* (recommended, about 130 MB, selected for you when its add-on is installed), *In Ollama*, or *Not now*. The model can be downloaded right there. Choosing one also turns on the free checks for new books.
+5. **Also check the meaning?** (only when you picked an engine): where the embedding model of the [meaning checks](#meaning-checks-with-embeddings-optional) runs. Choose *In the app* (recommended, about 130 MB, selected for you when its add-on is installed), *In Ollama*, or *Not now*. The model can be downloaded right there. Choosing one also turns on the free checks for new books. When *In the app* needs its add-on, **Install the embed add-on when I finish** (on by default) installs it as you finish the assistant: the app closes, installs it and opens again, once.
 6. **Updates**: whether the app may check for new versions by itself (see [Updates](#updates)).
 7. **Done**: the engine becomes the one new books use (unless you switch that off), and **Add a book** opens the file picker.
 
@@ -249,7 +249,7 @@ Out of the box, a built-in reader does the conversion, in seconds even for a lon
 
 It has limits: it cannot read scanned pages (it says the PDF has no text layer), tables come out as plain paragraphs, and unusual layouts may come out in the wrong order.
 
-For those, install the optional `pdf` extra, which adds [docling](https://github.com/docling-project/docling) (MIT): layout models and OCR. It is not in the default install because docling and the PyTorch library it runs on take about 1 GB:
+For those, install the optional `pdf` extra, which adds [docling](https://github.com/docling-project/docling) (MIT): layout models and OCR. It is not in the default install because docling and the PyTorch library it runs on take about 1 GB. With `OBT_PDF_READER=docling` set, a PDF import without it offers **Install add-on**, which closes the app, installs it and opens the app again. From a terminal:
 
 ```bash
 uvx --from 'openbooktranslation[pdf]' obt serve         # run it once with PDF support
@@ -313,13 +313,13 @@ To detect untranslated text by language, install the app with the `qa` extra (ab
 
 #### Meaning checks with embeddings (optional)
 
-An embedding model compares the meaning of the original and the translation across languages, without engine requests. With it, the checks also flag **sentences left out of the translation, or added to it** (shown as **Meaning** in Review), so that the correction pass looks at exactly those parts. It can also send the engine the most similar passages already translated elsewhere in the book (consistent recurring phrases and voices), and let the analysis read varied passages instead of only chapter openings. None of this needs PyTorch. For every new book, turn it on in **Settings → Quality → Meaning checks**: choose **In the app** or **In Ollama**, and download the model from there, with progress. Or set it in a book's `pipeline.yaml` (or, for every new book, in `pipeline_defaults` in `settings.yaml`):
+An embedding model compares the meaning of the original and the translation across languages, without engine requests. With it, the checks also flag **sentences left out of the translation, or added to it** (shown as **Meaning** in Review), so that the correction pass looks at exactly those parts. It can also send the engine the most similar passages already translated elsewhere in the book (consistent recurring phrases and voices), and let the analysis read varied passages instead of only chapter openings. None of this needs PyTorch. For every new book, turn it on in **Settings → Quality → Meaning checks**: choose **In the app** or **In Ollama**, and download the model from there, with progress. *In the app* needs the `embed` add-on (about 155 MB): when it is missing, **Install add-on** closes the app, installs it and opens the app again (only for an app installed with the installer; otherwise add the `embed` extra the way you installed the app). Or set it in a book's `pipeline.yaml` (or, for every new book, in `pipeline_defaults` in `settings.yaml`):
 
 ```yaml
 embeddings:
   provider: ollama        # your Ollama: run `ollama pull bge-m3` once (about 1.2 GB)
-  # provider: onnx        # in the app: install `openbooktranslation[embed]`, then
-  #                       # `obt embeddings pull` (about 130 MB, downloaded once)
+  # provider: onnx        # in the app: the embed add-on (Install in Settings → Quality),
+  #                       # then `obt embeddings pull` (about 130 MB, downloaded once)
 stages:
   translate:
     context:

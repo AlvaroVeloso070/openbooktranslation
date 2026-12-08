@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **No more commands to type:** when the in-app meaning checks need the `embed` add-on, **Settings → Quality → Meaning checks** now has an **Install add-on** button. The app closes, installs it and opens again, and says whether it worked. The setup assistant installs it once you finish it, so the app restarts only once. A PDF import that needs the `pdf` add-on offers the same button. Both work for an app installed with the installer; any other install gets a sentence instead of a command. **Settings → Advanced** gets **Restart now** for a change that needs a restart, and the screen after **Quit** no longer suggests a terminal command ([ADR 0019](docs/adr/0019-no-shell-commands-in-the-ui.md)).
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

@@ -1,6 +1,6 @@
 # ADR 0017: Optional multilingual embeddings, from Ollama or ONNX Runtime, without PyTorch
 
-- **Status:** Accepted (defaults and thresholds from the E17-0 spike, below)
+- **Status:** Accepted (defaults and thresholds from the E17-0 spike, below; the `embed` extra installs from the UI in one click since [ADR 0019](0019-no-shell-commands-in-the-ui.md))
 - **Date:** 2026-12-08
 
 ## Context

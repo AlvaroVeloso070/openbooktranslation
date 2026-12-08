@@ -130,3 +130,8 @@ As a user who agreed to automatic updates, I want the app to update itself, so t
 - **Install size:** `claude-agent-sdk` wheels bundle a ~400 MB `claude` binary that the app does not use (ADR 0012 decision 5), so an install is about 500 MB. Watch for an SDK option or a slimmer wheel.
 - **PDF export adds to every install** (E16, [ADR 0013](../adr/0013-pdf-export-with-typst.md)): the `typst` core dependency is a ~30 MB download (about 81 MB installed), which the one-line installer and every update now fetch too.
 - Corporate Windows machines may block `irm | iex` (ExecutionPolicy, AppLocker): document downloading `install.ps1` and running it.
+- **No shell commands in the UI** ([ADR 0019](../adr/0019-no-shell-commands-in-the-ui.md), 0.3.1): add-ons (`embed`, `pdf`) install in one click and **Settings → Advanced** restarts the app, through the update helper; the quit screen no longer names `obt launch`. Still showing a command, for a later pass:
+  - About's update fallback for installs not made by the installer (`notInstaller` with `status.command`);
+  - the install, sign-in and start commands shown in the engine setup (`EngineSetupActions.tsx`, ADR 0012);
+  - the `ANTHROPIC_API_KEY` / `ant auth login` alternatives next to the API key field (`ApiKeyField.tsx`).
+  - Note: `RESTART_FIELDS` is empty today, so **Restart now** shows only once a setting needs a new server.

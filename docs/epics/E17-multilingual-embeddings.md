@@ -156,8 +156,8 @@ As a user, I want the analysis to look at varied passages, not only chapter open
 - E17-7, settings UI (done 2026-12-08): **Settings → Quality → Meaning checks** (`EmbeddingsGroup`).
   - What it sets: the provider and model of new books (`pipeline_defaults.embeddings`), the similar passages per request and the varied sampling.
   - Model state: downloaded or in Ollama; if not, a **Download** with progress. In-app models download through `/api/embeddings/models/download`, Ollama models through the Ollama download routes.
-  - It shows the add-on command when ONNX Runtime is missing, and says when Ollama is not running.
+  - It offers **Install add-on** when ONNX Runtime is missing (0.3.1, [ADR 0019](../adr/0019-no-shell-commands-in-the-ui.md); 0.3.0 showed a command), and says when Ollama is not running.
   - Covered by `tests/api/test_embeddings.py` and `EmbeddingsGroup.test.tsx`.
 - Follow-up: per-book embedding settings in the book's own settings (the app-wide defaults cover new books today).
 - Glossary matching that tolerates inflections (fuzzy or prefix matching, no model needed).
-- E14: install optional extras (`embed`, `pdf`) from the UI.
+- Done in 0.3.1 ([ADR 0019](../adr/0019-no-shell-commands-in-the-ui.md)): install the optional extras (`embed`, `pdf`) from the UI in one click, through the update helper. The setup assistant queues the `embed` install until it finishes.
