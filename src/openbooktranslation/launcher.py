@@ -123,6 +123,7 @@ def watch_window(
     owner: Callable[[], int | None] = lambda: None,
     alive: Callable[[int], bool] = pid_alive,
     quit_app: Callable[[str], bool] = request_quit,
+    fallback: Callable[[str], object] = webbrowser.open,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     handoff_seconds: float = HANDOFF_SECONDS,
@@ -131,13 +132,20 @@ def watch_window(
     """Wait until the app's windows are closed, then stop the app at ``url``; whether it was
     asked to stop.
 
-    Usually that is when ``window``'s browser process ends. A process that ends at once handed
-    the window over to a browser already running with the app's profile: then the app waits for
-    that browser (``owner``, its process id) instead. When it cannot be known (Windows), the
-    app keeps running and Quit stops it."""
+    Usually that is when ``window``'s browser process ends. A process that ends at once either
+    failed (an exit code other than 0: the UI opens in a browser tab with ``fallback``, and Quit
+    stops the app) or handed the window over to a browser already running with the app's
+    profile: then the app waits for that browser (``owner``, its process id) instead. When that
+    one cannot be known (Windows), the app keeps running and Quit stops it."""
     started = monotonic()
-    window.wait()
+    code = window.wait()
     if monotonic() - started < handoff_seconds:
+        if code != 0:
+            logger.warning(
+                "the app window did not open (exit code %s); opening a browser tab", code
+            )
+            fallback(url)
+            return False
         pid = owner()
         if pid is None or not alive(pid):
             logger.info("the app window opened in a browser that was already running")
@@ -218,7 +226,11 @@ def launch(
 
     def watch_profile(window: appwindow.AppWindow, url: str) -> object:
         return watch_window(
-            window, url, owner=lambda: appwindow.profile_owner_pid(profile), alive=alive
+            window,
+            url,
+            owner=lambda: appwindow.profile_owner_pid(profile),
+            alive=alive,
+            fallback=open_url,
         )
 
     watcher = watch or watch_profile

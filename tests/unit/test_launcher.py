@@ -680,12 +680,13 @@ class OpeningServe(FakeServe):
 
 
 class FakeWindow:
-    def __init__(self) -> None:
+    def __init__(self, code: int = 0) -> None:
         self.waited = False
+        self.code = code
 
     def wait(self) -> int:
         self.waited = True
-        return 0
+        return self.code
 
 
 class Windows:
@@ -840,6 +841,40 @@ def test_a_window_handed_to_an_unknown_browser_keeps_the_app() -> None:
     assert asked == []
 
 
+def test_a_window_that_failed_at_once_opens_a_tab() -> None:
+    clock = iter([100.0, 100.2])  # the browser gave up at once (no display, a broken profile)
+    asked: list[str] = []
+    tabs: list[str] = []
+
+    stopped = launcher.watch_window(
+        FakeWindow(code=1),
+        "http://127.0.0.1:8124/",
+        owner=lambda: 4321,
+        alive=lambda _pid: True,
+        quit_app=lambda url: asked.append(url) or True,
+        fallback=tabs.append,
+        monotonic=lambda: next(clock),
+    )
+
+    assert (stopped, asked, tabs) == (False, [], ["http://127.0.0.1:8124/"])
+
+
+def test_a_window_closed_after_a_while_with_an_error_still_stops_the_app() -> None:
+    clock = iter([100.0, 400.0])
+    asked: list[str] = []
+    tabs: list[str] = []
+
+    stopped = launcher.watch_window(
+        FakeWindow(code=137),
+        "http://127.0.0.1:8124/",
+        quit_app=lambda url: asked.append(url) or True,
+        fallback=tabs.append,
+        monotonic=lambda: next(clock),
+    )
+
+    assert (stopped, tabs) == (True, [])
+
+
 def test_a_window_handed_to_a_dead_browser_keeps_the_app() -> None:
     clock = iter([100.0, 100.5])
     asked: list[str] = []
@@ -890,15 +925,16 @@ def test_the_default_watch_follows_the_profile(
         owners.append(profile)
         return 77
 
-    def fake_watch(window: object, url: str, *, owner: Any, alive: Any) -> bool:
+    def fake_watch(window: object, url: str, *, owner: Any, alive: Any, fallback: Any) -> bool:
         watched.append((window, url, owner()))
+        fallback("tab")
         return True
 
     monkeypatch.setattr(appwindow, "profile_owner_pid", owner_pid)
     monkeypatch.setattr(launcher, "watch_window", fake_watch)
     windows = Windows()
 
-    run_launch(
+    _code, _said, opened = run_launch(
         settings,
         options=LaunchOptions(window="app"),
         serve=OpeningServe(port=8124),
@@ -907,6 +943,7 @@ def test_the_default_watch_follows_the_profile(
     )
 
     assert watched == [(windows.started[0], "http://127.0.0.1:8124/", 77)]
+    assert opened == ["tab"]  # the fallback is the launcher's own browser opener
     assert owners == [settings.data_dir / "app-window"]
 
 
