@@ -2,6 +2,8 @@
 
 > Read any book in your own language. Translate whole books on your own computer, with an AI you already use or a free model that runs offline.
 
+**Website:** [openbooktranslate.app](https://openbooktranslate.app) (in English, Portuguese and Spanish)
+
 OpenBookTranslation is a free, open-source app for people who want to **read** a book that was never translated into their language, or whose translation they cannot find. You add an EPUB, Word, PDF, text or Markdown book; it translates the whole book, keeps its layout (chapters, styles, images, footnotes, table of contents), and gives you back a file ready for your e-reader: an EPUB for Kindle, Kobo or any reading app, a PDF, or a bilingual edition with the original next to the translation.
 
 The translation is done by an AI you choose:
