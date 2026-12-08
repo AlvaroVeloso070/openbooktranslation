@@ -7,7 +7,10 @@ otherwise. Pure functions find the browser (:func:`find_chromium`) and build its
 
 The window runs with a **profile of its own** (``<data>/app-window``), apart from the user's
 everyday browser profile. So the browser process started here lives exactly as long as the app's
-windows: the launcher waits for it and stops the server when the last window closes.
+windows: the launcher waits for it and stops the server when the last window closes. When a
+browser already runs with that profile (a window left open by an earlier run, or by the run
+before an update), the new process hands the window over to it and ends at once; on Linux and
+macOS :func:`profile_owner_pid` then names the process to wait for instead.
 
 Browsers packaged as a snap or a Flatpak are skipped: their sandbox cannot use a profile folder
 in the app's data directory.
@@ -17,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
@@ -56,6 +60,10 @@ WINDOWS_EXES = (
     ("LOCALAPPDATA", r"Chromium\Application\chrome.exe"),
 )
 _SANDBOX_MARKERS = (b"/snap/", b"flatpak run")
+SINGLETON_LOCK = "SingletonLock"
+"""Linux and macOS: a symbolic link in the profile folder to ``<hostname>-<pid>`` of the browser
+process that uses the profile."""
+_LOCK_TARGET = re.compile(r"-(\d+)$")
 _SCRIPT_LIMIT = 64 * 1024
 
 
@@ -71,6 +79,17 @@ Spawner = Callable[[Sequence[str]], AppWindow]
 def profile_dir(data_dir: Path) -> Path:
     """The window's own browser profile."""
     return data_dir / PROFILE_FOLDER
+
+
+def profile_owner_pid(profile: Path) -> int | None:
+    """The browser process using ``profile``, from its ``SingletonLock`` (``None`` on Windows,
+    which keeps no such link, or when no browser uses it)."""
+    try:
+        target = os.readlink(profile / SINGLETON_LOCK)
+    except OSError:
+        return None
+    match = _LOCK_TARGET.search(target)
+    return int(match.group(1)) if match else None
 
 
 def _read_head(path: Path) -> bytes:

@@ -203,3 +203,26 @@ def test_spawn_starts_a_waitable_process() -> None:
 
     assert isinstance(window, subprocess.Popen)
     assert window.wait() == 0
+
+
+# ---------------------------------------------------------------- the browser using the profile
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps no SingletonLock link")
+def test_the_profile_owner_comes_from_the_singleton_lock(tmp_path: Path) -> None:
+    profile = tmp_path / ODD
+    profile.mkdir()
+    (profile / "SingletonLock").symlink_to("my-host.local-31337")
+
+    assert appwindow.profile_owner_pid(profile) == 31337
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps no SingletonLock link")
+def test_an_odd_singleton_lock_names_nobody(tmp_path: Path) -> None:
+    (tmp_path / "SingletonLock").symlink_to("not-a-pid")
+
+    assert appwindow.profile_owner_pid(tmp_path) is None
+
+
+def test_a_profile_without_a_browser_has_no_owner(tmp_path: Path) -> None:
+    assert appwindow.profile_owner_pid(tmp_path) is None

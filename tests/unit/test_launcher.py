@@ -825,7 +825,7 @@ def test_closing_the_window_stops_the_app() -> None:
     assert asked == ["http://127.0.0.1:8124/"]
 
 
-def test_a_window_handed_to_a_running_browser_keeps_the_app() -> None:
+def test_a_window_handed_to_an_unknown_browser_keeps_the_app() -> None:
     clock = iter([100.0, 100.5])  # the process ended at once
     asked: list[str] = []
 
@@ -838,6 +838,76 @@ def test_a_window_handed_to_a_running_browser_keeps_the_app() -> None:
 
     assert stopped is False
     assert asked == []
+
+
+def test_a_window_handed_to_a_dead_browser_keeps_the_app() -> None:
+    clock = iter([100.0, 100.5])
+    asked: list[str] = []
+
+    stopped = launcher.watch_window(
+        FakeWindow(),
+        "http://127.0.0.1:8124/",
+        owner=lambda: 4321,
+        alive=lambda _pid: False,
+        quit_app=lambda url: asked.append(url) or True,
+        monotonic=lambda: next(clock),
+    )
+
+    assert (stopped, asked) == (False, [])
+
+
+def test_a_window_handed_to_a_running_browser_waits_for_it() -> None:
+    """After an update (or with a window left open), the browser already using the app's
+    profile shows the new window: the app stops when that browser ends."""
+    clock = iter([100.0, 100.5])
+    checks = iter([True, True, True, False])  # the handoff check, then two polls, then gone
+    slept: list[float] = []
+    asked: list[str] = []
+
+    stopped = launcher.watch_window(
+        FakeWindow(),
+        "http://127.0.0.1:8124/",
+        owner=lambda: 4321,
+        alive=lambda pid: pid == 4321 and next(checks),
+        quit_app=lambda url: asked.append(url) or True,
+        monotonic=lambda: next(clock),
+        sleep=slept.append,
+        poll_seconds=0.5,
+    )
+
+    assert stopped is True
+    assert slept == [0.5, 0.5]
+    assert asked == ["http://127.0.0.1:8124/"]
+
+
+def test_the_default_watch_follows_the_profile(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owners: list[Path] = []
+    watched: list[tuple[object, str, int | None]] = []
+
+    def owner_pid(profile: Path) -> int | None:
+        owners.append(profile)
+        return 77
+
+    def fake_watch(window: object, url: str, *, owner: Any, alive: Any) -> bool:
+        watched.append((window, url, owner()))
+        return True
+
+    monkeypatch.setattr(appwindow, "profile_owner_pid", owner_pid)
+    monkeypatch.setattr(launcher, "watch_window", fake_watch)
+    windows = Windows()
+
+    run_launch(
+        settings,
+        options=LaunchOptions(window="app"),
+        serve=OpeningServe(port=8124),
+        find_browser=lambda: BROWSER,
+        spawn_window=windows.spawn,
+    )
+
+    assert watched == [(windows.started[0], "http://127.0.0.1:8124/", 77)]
+    assert owners == [settings.data_dir / "app-window"]
 
 
 @pytest.mark.parametrize(

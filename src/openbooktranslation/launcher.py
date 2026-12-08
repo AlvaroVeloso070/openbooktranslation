@@ -112,22 +112,39 @@ def window_opener(
     return open_window
 
 
+WINDOW_POLL_SECONDS = 1.0
+"""How often a browser that took over the app window is checked."""
+
+
 def watch_window(
     window: appwindow.AppWindow,
     url: str,
     *,
+    owner: Callable[[], int | None] = lambda: None,
+    alive: Callable[[int], bool] = pid_alive,
     quit_app: Callable[[str], bool] = request_quit,
     monotonic: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
     handoff_seconds: float = HANDOFF_SECONDS,
+    poll_seconds: float = WINDOW_POLL_SECONDS,
 ) -> bool:
-    """Wait until the app window's browser process ends, then stop the app at ``url``; whether
-    it was asked to stop. A process that ends at once handed the URL over to a browser already
-    running with the app's profile: the app keeps running (Quit stops it)."""
+    """Wait until the app's windows are closed, then stop the app at ``url``; whether it was
+    asked to stop.
+
+    Usually that is when ``window``'s browser process ends. A process that ends at once handed
+    the window over to a browser already running with the app's profile: then the app waits for
+    that browser (``owner``, its process id) instead. When it cannot be known (Windows), the
+    app keeps running and Quit stops it."""
     started = monotonic()
     window.wait()
     if monotonic() - started < handoff_seconds:
-        logger.info("the app window opened in a browser that was already running")
-        return False
+        pid = owner()
+        if pid is None or not alive(pid):
+            logger.info("the app window opened in a browser that was already running")
+            return False
+        logger.info("the app window opened in the browser already running (pid %d)", pid)
+        while alive(pid):
+            sleep(poll_seconds)
     logger.info("the app window was closed; stopping")
     return quit_app(url)
 
@@ -189,16 +206,23 @@ def launch(
     startup_wait: float = STARTUP_WAIT_SECONDS,
     find_browser: Callable[[], Path | None] = appwindow.find_chromium,
     spawn_window: appwindow.Spawner = appwindow.spawn,
-    watch: Callable[[appwindow.AppWindow, str], object] = watch_window,
+    watch: Callable[[appwindow.AppWindow, str], object] | None = None,
 ) -> int:
     """Reuse the running app or start it; returns the exit code."""
     run_dir = settings.run_dir
     path = instance_path(run_dir)
     use_window = options.open_browser and options.window == "app"
     browser = find_browser() if use_window else None
-    open_window = window_opener(
-        browser, appwindow.profile_dir(settings.data_dir), open_url, spawn_window
-    )
+    profile = appwindow.profile_dir(settings.data_dir)
+    open_window = window_opener(browser, profile, open_url, spawn_window)
+
+    def watch_profile(window: appwindow.AppWindow, url: str) -> object:
+        return watch_window(
+            window, url, owner=lambda: appwindow.profile_owner_pid(profile), alive=alive
+        )
+
+    watcher = watch or watch_profile
+
     running = find_running(path, alive=alive, probe=probe)
     if running is not None:
         return _reuse(running, options, announce, open_window)
@@ -256,7 +280,7 @@ def launch(
             # serve() calls this on a thread of its own, so waiting for the window is fine
             window = open_window(url)
             if window is not None:
-                watch(window, url)
+                watcher(window, url)
 
         try:
             run = serve_fn or serve_module.serve  # looked up now, so tests can replace it
