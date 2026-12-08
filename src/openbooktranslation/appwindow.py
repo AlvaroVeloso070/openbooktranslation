@@ -160,6 +160,7 @@ def app_window_command(browser: Path, url: str, profile: Path) -> list[str]:
         f"--class={APP_ID}",  # Linux: the window class the desktop entry names
         "--no-first-run",
         "--no-default-browser-check",
+        "--disable-features=Translate",  # the page says so too (index.html); not in this window
         f"--window-size={width},{height}",
     ]
 
