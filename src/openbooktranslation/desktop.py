@@ -6,7 +6,9 @@ Pure functions build each system's files (:func:`desktop_entry`, :func:`info_pli
 
 - **Linux:** ``$XDG_DATA_HOME/applications/openbooktranslation.desktop`` (default
   ``~/.local/share``) and PNG icons in ``$XDG_DATA_HOME/icons/hicolor/<size>/apps/``; with
-  ``desktop``, a copy in the XDG desktop folder when there is one.
+  ``desktop``, a copy in the XDG desktop folder when there is one. An icon cache that another
+  app left in that ``hicolor`` folder is rebuilt (:func:`refresh_icon_cache`), or GNOME would
+  not find the icon.
 - **macOS:** ``~/Applications/OpenBookTranslation.app`` (``Info.plist``, a shell launcher,
   ``icon.icns``); with ``desktop``, a link to it on the desktop. Written locally, so it carries
   no quarantine attribute.
@@ -178,6 +180,36 @@ class LinuxPaths:
     icons: dict[int, Path]
     desktop: Path | None
 
+    @property
+    def theme(self) -> Path:
+        """The user's ``hicolor`` icon theme folder."""
+        return next(iter(self.icons.values())).parents[2]
+
+
+ICON_CACHE = "icon-theme.cache"
+ICON_CACHE_TOOLS = ("gtk-update-icon-cache", "gtk4-update-icon-cache")
+
+
+def refresh_icon_cache(
+    theme: Path, run: Runner, which: Callable[[str], str | None] | None = None
+) -> None:
+    """Make GTK see the icons just added to (or removed from) the ``theme`` folder.
+
+    Some apps run ``gtk-update-icon-cache`` on the user's ``hicolor`` folder, leaving an
+    ``icon-theme.cache`` there. GTK trusts that cache while it is not older than the folder,
+    and adding a file to ``hicolor/48x48/apps`` leaves ``hicolor``'s own time alone: the cache,
+    which does not list our icon, keeps winning and GNOME shows a blank one. So the folder's time
+    is moved to now (the cache is then stale and GTK reads the folders), and the cache is rebuilt
+    when one of the GTK tools is installed."""
+    with contextlib.suppress(OSError):
+        os.utime(theme)
+    if not (theme / ICON_CACHE).is_file():
+        return
+    find = which or shutil.which
+    tool = next((found for name in ICON_CACHE_TOOLS if (found := find(name))), None)
+    if tool is not None:
+        _quiet(run, [tool, "--force", "--quiet", "--ignore-theme-index", str(theme)])
+
 
 def linux_paths(home: Path, env: Mapping[str, str]) -> LinuxPaths:
     data = _xdg_data_home(home, env)
@@ -205,6 +237,7 @@ def _install_linux(
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ICONS_DIR / f"{APP_ID}-{size}.png", target)
         written.append(str(target))
+    refresh_icon_cache(paths.theme, run)
     if paths.desktop is not None:
         if desktop:
             paths.desktop.write_text(content, encoding="utf-8")
@@ -218,12 +251,15 @@ def _install_linux(
     return written
 
 
-def _remove_linux(home: Path, env: Mapping[str, str]) -> list[str]:
+def _remove_linux(home: Path, env: Mapping[str, str], run: Runner) -> list[str]:
     paths = linux_paths(home, env)
     targets = [paths.entry, *paths.icons.values()]
     if paths.desktop is not None:
         targets.append(paths.desktop)
-    return _unlink_all(targets)
+    removed = _unlink_all(targets)
+    if paths.theme.is_dir():
+        refresh_icon_cache(paths.theme, run)
+    return removed
 
 
 # ---------------------------------------------------------------- macOS
@@ -446,4 +482,4 @@ def remove_shortcuts(
         return _run_powershell(run, windows_remove_script())
     if os_name == "macos":
         return _remove_macos(home)
-    return _remove_linux(home, env)
+    return _remove_linux(home, env, run)
