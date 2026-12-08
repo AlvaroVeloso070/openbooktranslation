@@ -306,6 +306,7 @@ function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
   const showReview = review !== null && (reviewing || run.remaining === 0)
   const speed = reviewing ? review.perMinute : run.paragraphsPerMinute
   const times = stageTimes(book.durations, now)
+  const status = phaseText(phase, book, overall.failed, reviewing)
 
   useEffect(() => {
     // Engines (and their capabilities) for the cost line and the effort control.
@@ -362,25 +363,25 @@ function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
         {phase === 'done' && book.progress.failed === 0 && <DoneNotice key="done" slug={book.slug} />}
       </AnimatePresence>
 
-      <div className="flex items-end justify-between gap-6">
-        <div className="flex items-baseline gap-5">
-          <span className="sr-only">{t.percentTranslated(percentText(overall))}</span>
-          <AnimatedNumber
-            value={pct}
-            format={(n) => `${n >= 100 ? 100 : Math.floor(n)}%`}
-            className="font-book text-[3.4rem] leading-none font-light tracking-[-0.03em] text-foreground/90"
-          />
-          <div className="pb-1">
-            <p className="text-[0.95rem] text-foreground/85" data-testid="run-status">
-              {phaseText(phase, book, overall.failed, reviewing)}
-            </p>
-            <p className="text-[0.88rem] text-muted-foreground" data-testid="run-count">
-              {t.paragraphCount(formatNumber(overall.done), formatNumber(overall.total))}
-            </p>
-          </div>
+      {/* One row on the last baseline: the big number, the two lines beside it (the second one
+          sits on the number's baseline) and the time left on the right. */}
+      <div className="flex items-baseline-last gap-5">
+        <span className="sr-only">{t.percentTranslated(percentText(overall))}</span>
+        <AnimatedNumber
+          value={pct}
+          format={(n) => `${n >= 100 ? 100 : Math.floor(n)}%`}
+          className="shrink-0 font-book text-[3.4rem] leading-none font-light tracking-[-0.03em] text-foreground/90"
+        />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[0.95rem] text-foreground/85" data-testid="run-status" title={status}>
+            {status}
+          </p>
+          <p className="truncate text-[0.88rem] text-muted-foreground" data-testid="run-count">
+            {t.paragraphCount(formatNumber(overall.done), formatNumber(overall.total))}
+          </p>
         </div>
         {(running || paused) && !reviewing && (
-          <div className="pb-1 text-right" data-testid="time-left">
+          <div className="shrink-0 text-right" data-testid="time-left">
             <p className="text-[0.95rem] text-foreground/85">{paused ? t.paused : formatRemaining(eta.remainingMs)}</p>
             <p className="text-[0.88rem] text-muted-foreground">
               {paused ? t.timeLeftOnResume : eta.remainingMs !== null ? t.doneAround(formatClock(now + eta.remainingMs)) : t.measuring}
@@ -442,16 +443,16 @@ function ReviewProgress({ review, running, paused, now }: { review: NonNullable<
   const { remainingMs } = review.eta
   return (
     <div className="mt-6" data-testid="review-progress">
-      <div className="flex items-end justify-between gap-6">
-        <div>
-          <p className="text-[0.95rem] text-foreground/85">
+      <div className="flex items-baseline-last justify-between gap-6">
+        <div className="min-w-0">
+          <p className="truncate text-[0.95rem] text-foreground/85">
             {t.review.title}
             {review.pct !== null && <span className="tabular text-muted-foreground"> · {review.status === 'done' ? 100 : Math.floor(review.pct)}%</span>}
           </p>
-          <p className="text-[0.88rem] text-muted-foreground">{line}</p>
+          <p className="truncate text-[0.88rem] text-muted-foreground">{line}</p>
         </div>
         {review.status === 'running' && (running || paused) && (
-          <div className="text-right" data-testid="review-time-left">
+          <div className="shrink-0 text-right" data-testid="review-time-left">
             <p className="text-[0.95rem] text-foreground/85">{paused ? t.paused : formatRemaining(remainingMs)}</p>
             <p className="text-[0.88rem] text-muted-foreground">
               {paused ? t.timeLeftOnResume : remainingMs !== null ? t.doneAround(formatClock(now + remainingMs)) : t.measuring}
