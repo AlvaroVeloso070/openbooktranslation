@@ -39,8 +39,27 @@ import { useEngineModels } from './useEngineModels'
 /** The search box, for the `/` shortcut (the toolbar and the list are siblings). */
 const searchBox: { current: HTMLInputElement | null } = { current: null }
 
-/** About how tall a paragraph is, to keep room for the ones not loaded yet. */
-const ROW_REM = 5.5
+/** About how tall a paragraph is, to keep room for the ones not loaded yet (as tall as a row off screen). */
+const ROW_REM = 6
+/** How long a chapter picked in the rail stays at the top after the last change of layout above it. */
+const PIN_MS = 1500
+/** The longest it stays there, whatever keeps changing. */
+const PIN_MAX_MS = 8000
+/** Keys that do not move the list, so they do not let go of a picked chapter. */
+const STILL_KEYS = new Set(['Tab', 'Shift', 'Control', 'Alt', 'Meta'])
+
+/** A chapter picked in the rail, held at the top of the list until `until` (never past `deadline`). */
+interface Pin {
+  idx: number
+  until: number
+  deadline: number
+}
+
+/** The pin, while it holds. */
+function held(pin: { current: Pin | null }): Pin | null {
+  if (pin.current && performance.now() > pin.current.until) pin.current = null
+  return pin.current
+}
 
 export function ReviewPage() {
   const { book, reload } = useBook()
@@ -202,6 +221,7 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
   const [askFor, setAskFor] = useState<string | null>(null)
   const [activeChapter, setActiveChapter] = useState(() => book.documents.find((d) => d.blocks > 0)?.idx ?? 0)
   const scroller = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const sections = useRef(new Map<number, HTMLElement>())
   const observer = useRef<IntersectionObserver | null>(null)
 
@@ -410,12 +430,44 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
     return () => window.removeEventListener('keydown', onKey)
   }, [editing, visible, ids, selected, busy, select, retranslate])
 
+  // A chapter picked in the rail stays at the top while what is above it settles: pages that
+  // load, rows that take their real height. Until the person moves the list, or the layout has
+  // been still for a moment.
+  const pinned = useRef<Pin | null>(null)
+  const anchor = useCallback(() => {
+    const pin = held(pinned)
+    if (!pin) return
+    // Instantly, every time: the layout above changed, the chapter goes back to the top.
+    sections.current.get(pin.idx)?.scrollIntoView({ block: 'start', behavior: 'auto' })
+    pin.until = Math.min(performance.now() + PIN_MS, pin.deadline)
+  }, [])
+  const unpin = useCallback(() => {
+    pinned.current = null
+  }, [])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => !STILL_KEYS.has(e.key) && unpin()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [unpin])
+  useEffect(() => {
+    const el = content.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => anchor())
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [anchor])
+
   // Which chapter the list is in, for the chapter rail.
   const spy = useRef(0)
   const onScroll = useCallback(() => {
     cancelAnimationFrame(spy.current)
     spy.current = requestAnimationFrame(() => {
       if (!scroller.current) return
+      const pin = held(pinned)
+      if (pin) {
+        setActiveChapter(pin.idx)
+        return
+      }
       const top = scroller.current.getBoundingClientRect().top + 72
       const shown = [...sections.current.keys()].sort((a, b) => a - b)
       let active = shown[0]
@@ -424,12 +476,25 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
       setActiveChapter(active)
     })
   }, [])
-  // A filter can leave the list too short to scroll: follow it anyway.
-  useLayoutEffect(onScroll, [groups, onScroll])
+  // A filter can leave the list too short to scroll: follow it anyway. A page that loaded above
+  // a picked chapter puts it back at the top first.
+  useLayoutEffect(() => {
+    anchor()
+    onScroll()
+  }, [groups, anchor, onScroll])
 
+  const shown = useMemo(() => new Set(groups.map((g) => g.doc.idx)), [groups])
   const goToChapter = (idx: number) => {
+    const section = sections.current.get(idx)
+    if (!section) return
+    const now = performance.now()
+    pinned.current = { idx, until: now + PIN_MS, deadline: now + PIN_MAX_MS }
     setActiveChapter(idx)
-    sections.current.get(idx)?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' })
+    // Its first page, so the chapter opens on paragraphs rather than on a placeholder.
+    if (!chapters[idx]?.items.length) void useReviewStore.getState().loadMore(idx)
+    // Instantly: a smooth scroll would pass the placeholders of the chapters on the way, and each
+    // would load a page and move the target down.
+    section.scrollIntoView({ block: 'start', behavior: 'auto' })
   }
 
   const total = book.progress.total
@@ -447,10 +512,14 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
   return (
     <>
       <div className="flex min-h-0 flex-1">
-        <ChapterRail book={book} issues={issues} active={activeChapter} onPick={goToChapter} />
+        <ChapterRail book={book} issues={issues} active={activeChapter} shown={shown} onPick={goToChapter} />
         <div
           ref={scroller}
           onScroll={onScroll}
+          // The person moves the list: a chapter picked in the rail lets go.
+          onWheel={unpin}
+          onTouchMove={unpin}
+          onPointerDown={unpin}
           className="min-w-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           onClick={(e) => e.target === e.currentTarget && select(null)}
           // Focusable, so the list scrolls with the keyboard before a paragraph is selected.
@@ -459,7 +528,7 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
           aria-label={t.paragraphsRegion}
           data-testid="review-list"
         >
-          <div className="mx-auto max-w-[74rem] px-10 pb-24">
+          <div ref={content} className="mx-auto max-w-[74rem] px-10 pb-24">
             <div className="sticky top-0 z-20 -mx-10 grid grid-cols-2 gap-x-12 border-b border-border/70 bg-background px-10 py-2.5 text-[0.8rem] text-faint">
               <span>
                 {t.original} · {langName(book.source_language ?? book.book_language)}

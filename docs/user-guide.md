@@ -332,7 +332,7 @@ The meaning check runs whenever a provider is set and the checks are on; `stages
 
 ![The Review screen](images/review.png)
 
-Read the translation next to the original, chapter by chapter. The rail on the left lists the chapters with how many paragraphs need a look; the sidebar's **Review** count is the same for the whole book. Filter by **Needs attention** (findings and failed paragraphs), **Corrected** (by the engine's review), **Edited** (by you) or **Failed**, or search the text. Click a paragraph, or move with **J**/**K** (**N** jumps to the next one that needs attention).
+Read the translation next to the original, chapter by chapter. The rail on the left lists the chapters with how many paragraphs need a look; click one to go to it (a chapter dimmed there has nothing in the current filter or search). The sidebar's **Review** count is the same for the whole book. Filter by **Needs attention** (findings and failed paragraphs), **Corrected** (by the engine's review), **Edited** (by you) or **Failed**, or search the text. Click a paragraph, or move with **J**/**K** (**N** jumps to the next one that needs attention).
 
 - **Edit** a translation in place (**Enter**). Formatting such as italics, links and footnote markers appears as small chips; keep them around the right words. A chip that went missing is offered to click back in, and the editor checks them before saving. **Undo** in the toast puts the earlier text back.
 - **Retranslate** (**Alt+R**) sends one paragraph to the engine again. Its menu takes a note for the engine ("keep the pun", "this is a name") and, for this time only, another model. A paragraph you edited asks before it is replaced.

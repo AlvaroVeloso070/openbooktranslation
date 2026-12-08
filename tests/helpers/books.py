@@ -65,6 +65,40 @@ def fables_with_cover(cover: bytes, name: str = "cover.png") -> dict[str, Overri
     return {"OEBPS/content.opf": opf, f"OEBPS/{name}": cover, "OEBPS/cover.svg": None}
 
 
+#: The chapters of ``public-domain-short``: file, heading, and who its long paragraphs are about.
+FABLES = (
+    ("fable1.xhtml", "I. The Fox and the Grapes", "fox"),
+    ("fable2.xhtml", "II. The Tortoise and the Hare", "tortoise"),
+    ("fable3.xhtml", "III. The Boy Who Cried Wolf", "shepherd boy"),
+)
+
+
+def long_fables(paragraphs: int) -> dict[str, Override]:
+    """Overrides that give each fable of ``public-domain-short`` ``paragraphs`` paragraphs.
+
+    Their lengths vary (one to eight sentences), so the rows of the Review list differ in height:
+    the e2e specs use it to check that the list lands on a chapter past hundreds of paragraphs.
+    """
+    sentence = "The {who} walked on past the fields and the river, and the road went on."
+    overrides: dict[str, Override] = {}
+    for href, heading, who in FABLES:
+        body = "\n".join(
+            f"    <p>{n + 1}. " + " ".join([sentence.format(who=who)] * (1 + n % 8)) + "</p>"
+            for n in range(paragraphs)
+        )
+        title = heading.split(". ", 1)[1]
+        overrides[f"OEBPS/{href}"] = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            "<!DOCTYPE html>\n"
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"'
+            ' lang="en" xml:lang="en">\n'
+            f"<head><title>{title}</title></head>\n"
+            f'<body>\n  <section epub:type="chapter">\n    <h2>{heading}</h2>\n'
+            f"{body}\n  </section>\n</body>\n</html>\n"
+        )
+    return overrides
+
+
 def read_entry(epub: Path, name: str) -> bytes:
     with zipfile.ZipFile(epub) as archive:
         return archive.read(name)

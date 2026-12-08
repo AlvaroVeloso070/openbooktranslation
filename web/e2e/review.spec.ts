@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, importBook, paragraph, test, toasts, translate } from './helpers'
+import { expect, importBook, LONG_BOOK, paragraph, test, toasts, translate } from './helpers'
 
 // The main server's fake engine (playwright.config.ts) translates "x" as "[pt-BR] x"; with the
 // Careful preset the analysis adds "Fox" → "Raposa" to the glossary (which the fake translations
@@ -53,6 +53,32 @@ test('filters and search narrow the list', async ({ page }) => {
   await expect(rail.getByRole('button', { name: /The Fox and the Grapes/ })).toContainText(/\d+ need attention/)
   await rail.getByRole('button', { name: /The Boy Who Cried Wolf/ }).click()
   await expect(paragraph(page, 'III. The Boy Who Cried Wolf', 1)).toBeInViewport()
+})
+
+test('the chapter rail lands on a chapter past hundreds of paragraphs', async ({ page }) => {
+  // 250 paragraphs per fable, of one to eight sentences: more than a page (200) per chapter, and
+  // rows whose real heights differ from the room kept for them.
+  const slug = await importBook(page, { book: LONG_BOOK })
+  await translate(page, slug)
+  await page.goto(`/books/${slug}/review`)
+  await expect(paragraph(page, FOX, 1)).toBeVisible()
+  const rail = page.getByRole('navigation', { name: 'Chapters' })
+  const list = page.getByTestId('review-list')
+
+  for (const chapter of ['III. The Boy Who Cried Wolf', 'II. The Tortoise and the Hare', FOX, 'III. The Boy Who Cried Wolf']) {
+    const pick = rail.getByRole('button', { name: new RegExp(chapter.split('. ')[1]) })
+    await pick.click()
+    // Pages load above the chapter and rows take their real height; give it all time to settle.
+    await page.waitForTimeout(2500)
+    const heading = paragraph(page, chapter, 1)
+    await expect(heading).toBeInViewport()
+    await expect(heading).toContainText(chapter)
+    // At the top of the list (under the sticky column titles), not merely somewhere on screen.
+    const top = (await heading.boundingBox())!.y - (await list.boundingBox())!.y
+    expect(top).toBeGreaterThan(0)
+    expect(top).toBeLessThan(150)
+    await expect(pick).toHaveAttribute('aria-current', 'location')
+  }
 })
 
 test('edit a paragraph with formatting chips, save, and undo', async ({ page }) => {

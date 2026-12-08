@@ -228,6 +228,109 @@ describe('Review', () => {
     expect(server.calls(`GET ${BASE}/documents/1/blocks`)).toHaveLength(0)
   })
 
+  it('lands on a chapter picked in the rail and holds it at the top while pages load above', async () => {
+    const server = serve()
+    useReviewStore.setState({ pageSize: 2 })
+    const scrolled: Element[] = []
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this)
+    })
+    const { user } = renderApp(`/books/${SLUG}/review`)
+    const rail = await screen.findByRole('navigation', { name: 'Chapters' })
+    const two = screen.getByRole('region', { name: 'Two' })
+
+    await user.click(within(rail).getByRole('button', { name: /Two/ }))
+    expect(scrolled[0]).toBe(two)
+    expect(within(rail).getByRole('button', { name: /Two/ })).toHaveAttribute('aria-current', 'location')
+    // The chapter's first page loads at once, without waiting for the observer.
+    await waitFor(() => expect(paragraph('0001-00001')).toBeInTheDocument())
+    expect(query(server.calls(`GET ${BASE}/documents/1/blocks`)[0])).toEqual({ offset: '0', limit: '2' })
+    // Loading the page changed the layout: still there, and nowhere else.
+    expect(scrolled.every((el) => el === two)).toBe(true)
+
+    // A page of the chapter above loads and pushes it down: it goes back to the top.
+    scrolled.length = 0
+    reach(0)
+    await waitFor(() => expect(paragraph('0000-00001')).toBeInTheDocument())
+    expect(scrolled).toContain(two)
+    expect(scrolled.every((el) => el === two)).toBe(true)
+
+    // The person scrolls: the next page above does not move the list any more.
+    fireEvent.wheel(screen.getByTestId('review-list'))
+    scrolled.length = 0
+    reach(0)
+    await waitFor(() => expect(paragraph('0000-00003')).toBeInTheDocument())
+    expect(scrolled).toEqual([])
+  })
+
+  it('keeps the picked chapter marked in the rail until the list is moved or settles', async () => {
+    serve()
+    const scrolled: Element[] = []
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this)
+    })
+    const { user } = await openReview()
+    const rail = screen.getByRole('navigation', { name: 'Chapters' })
+    const list = screen.getByTestId('review-list')
+    const one = () => within(rail).getByRole('button', { name: /One/ })
+    const two = () => within(rail).getByRole('button', { name: /Two/ })
+    // jsdom has no layout: every section is at the top, so the scroll spy names the last one.
+    fireEvent.scroll(list)
+    await waitFor(() => expect(two()).toHaveAttribute('aria-current', 'location'))
+
+    // Picked, chapter One stays marked through the scroll events the jump itself causes.
+    await user.click(one())
+    expect(scrolled[0]).toBe(screen.getByRole('region', { name: 'One' }))
+    fireEvent.scroll(list)
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(one()).toHaveAttribute('aria-current', 'location')
+
+    // A turn of the wheel lets go: the scroll spy follows the list again.
+    fireEvent.wheel(list)
+    fireEvent.scroll(list)
+    await waitFor(() => expect(two()).toHaveAttribute('aria-current', 'location'))
+
+    // So does a key that moves the list...
+    await user.click(one())
+    fireEvent.scroll(list)
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    expect(one()).toHaveAttribute('aria-current', 'location')
+    fireEvent.keyDown(list, { key: 'PageDown' })
+    fireEvent.scroll(list)
+    await waitFor(() => expect(two()).toHaveAttribute('aria-current', 'location'))
+
+    // ...and a moment without changes.
+    await user.click(one())
+    const later = performance.now() + 60_000
+    vi.spyOn(performance, 'now').mockReturnValue(later)
+    fireEvent.scroll(list)
+    await waitFor(() => expect(two()).toHaveAttribute('aria-current', 'location'))
+  })
+
+  it('dims the chapters a filter leaves empty, and does not jump to them', async () => {
+    const server = serve()
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView')
+    const { user } = await openReview()
+    const rail = screen.getByRole('navigation', { name: 'Chapters' })
+    await waitFor(() => expect(within(rail).getByRole('button', { name: /One/ })).toHaveTextContent('2 need attention'))
+
+    await user.click(screen.getByRole('radio', { name: /Needs attention/ }))
+    const two = within(rail).getByRole('button', { name: /Two/ })
+    expect(two).toHaveAttribute('aria-disabled', 'true')
+    expect(two).toHaveAccessibleName(/Nothing here matches what the list shows/)
+    expect(within(rail).getByRole('button', { name: /One/ })).not.toHaveAttribute('aria-disabled')
+
+    scrollIntoView.mockClear()
+    await user.click(two)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(two).not.toHaveAttribute('aria-current')
+    expect(server.calls(`GET ${BASE}/documents/1/blocks`)).toHaveLength(0)
+
+    // Back to everything: it is a place to go again.
+    await user.click(screen.getByRole('radio', { name: 'All' }))
+    expect(within(rail).getByRole('button', { name: /Two/ })).not.toHaveAttribute('aria-disabled')
+  })
+
   it('edits with the chip editor, shows the server’s problems, saves and undoes', async () => {
     let refuse = true
     const server = serve({
