@@ -152,6 +152,9 @@ function Updates() {
   )
 }
 
+const WEBSITE = 'https://openbooktranslation.app'
+const SOURCE = 'https://github.com/AlvaroVeloso070/openbooktranslation'
+
 export function AboutPanel() {
   const a = useT().settings.about
   const health = useServer((s) => s.health)
@@ -173,14 +176,14 @@ export function AboutPanel() {
         <Updates />
       </section>
       <p className="mt-6 max-w-sm text-[0.88rem] leading-relaxed text-muted-foreground">{a.blurb}</p>
-      <a
-        href="https://github.com/AlvaroVeloso070/openbooktranslation"
-        target="_blank"
-        rel="noreferrer"
-        className="mt-4 text-[0.88rem] text-primary underline-offset-4 hover:underline"
-      >
-        {a.sourceCode}
-      </a>
+      <div className="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-1 text-[0.88rem]">
+        <a href={WEBSITE} target="_blank" rel="noreferrer" className="text-primary underline-offset-4 hover:underline">
+          {a.website}
+        </a>
+        <a href={SOURCE} target="_blank" rel="noreferrer" className="text-primary underline-offset-4 hover:underline">
+          {a.sourceCode}
+        </a>
+      </div>
     </div>
   )
 }

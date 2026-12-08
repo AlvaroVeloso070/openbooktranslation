@@ -71,6 +71,16 @@ describe('Settings window', () => {
     expect(within(dialog).getByText(/runs on the “fake” engine/)).toBeInTheDocument()
   })
 
+  it('links the website and the source code from About', async () => {
+    const { dialog, user } = await openSettings()
+    await user.click(within(dialog).getByRole('button', { name: 'About' }))
+    expect(await within(dialog).findByRole('link', { name: 'Website' })).toHaveAttribute('href', 'https://openbooktranslation.app')
+    expect(within(dialog).getByRole('link', { name: 'Source code and documentation' })).toHaveAttribute(
+      'href',
+      'https://github.com/AlvaroVeloso070/openbooktranslation',
+    )
+  })
+
   it('lists every panel, and each one loads the settings from the server', async () => {
     mockApi({
       'GET /api/projects': [],

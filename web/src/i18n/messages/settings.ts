@@ -79,6 +79,7 @@ export default defineMessages({
       blurb:
         'Translates whole books with the AI services you already use. Runs on your computer, sends no telemetry, and is free software under the Apache 2.0 license.',
       sourceCode: 'Source code and documentation',
+      website: 'Website',
     },
     advanced: {
       logLevels: { ERROR: 'Errors', WARNING: 'Warnings', INFO: 'Normal', DEBUG: 'Everything' },
@@ -419,6 +420,7 @@ export default defineMessages({
       blurb:
         'Traduz livros inteiros com os serviços de IA que você já usa. Roda no seu computador, não envia telemetria e é software livre sob a licença Apache 2.0.',
       sourceCode: 'Código-fonte e documentação',
+      website: 'Site',
     },
     advanced: {
       logLevels: { ERROR: 'Erros', WARNING: 'Avisos', INFO: 'Normal', DEBUG: 'Tudo' },
@@ -760,6 +762,7 @@ export default defineMessages({
       blurb:
         'Traduce libros enteros con los servicios de IA que ya usas. Se ejecuta en tu equipo, no envía telemetría y es software libre con licencia Apache 2.0.',
       sourceCode: 'Código fuente y documentación',
+      website: 'Sitio web',
     },
     advanced: {
       logLevels: { ERROR: 'Errores', WARNING: 'Advertencias', INFO: 'Normal', DEBUG: 'Todo' },
