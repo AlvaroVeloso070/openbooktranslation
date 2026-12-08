@@ -21,7 +21,12 @@ export function applyRateEvent(rates: Rates, event: JobEvent): Rates {
     case 'chunk.completed': {
       const tokens = typeof data.tokens === 'number' ? data.tokens : 0
       const blocks = Array.isArray(data.block_ids) ? data.block_ids.length : 0
-      return { tokens: recordChunk(rates.tokens, { at, tokens }), blocks: recordChunk(rates.blocks, { at, tokens: blocks }) }
+      // The runner's timing (absent from older servers' events): see `rate` in lib/eta.
+      const timing = typeof data.elapsed_ms === 'number' && typeof data.workers === 'number' ? { elapsed: data.elapsed_ms, workers: data.workers } : {}
+      return {
+        tokens: recordChunk(rates.tokens, { at, tokens, ...timing }),
+        blocks: recordChunk(rates.blocks, { at, tokens: blocks, ...timing }),
+      }
     }
     case 'job.paused':
       return { tokens: pauseEta(rates.tokens, at), blocks: pauseEta(rates.blocks, at) }

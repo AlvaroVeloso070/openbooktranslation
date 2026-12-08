@@ -568,3 +568,54 @@ async def test_a_single_long_chapter_is_split_between_idle_workers(
     assert [block_id for block_id, ok in with_context.items() if not ok] == [order[7]]
     assert (await project.repo.progress()).overall == StatusCounts(done=13)
 
+
+async def run_runner(project: Project, engine: HookEngine, clock: list[float]) -> list[dict]:
+    """Run the translate stage alone with a fake clock; the ``chunk.completed`` data."""
+    job = await project.repo.create_job({})
+    events: list[tuple[str, dict]] = []
+    runner = PipelineRunner(
+        repo=project.repo,
+        engine=engine,
+        config=project.load_pipeline(),
+        glossary=[],
+        job_id=job.id,
+        emit=lambda type, data: events.append((type, data)),
+        clock=lambda: clock[0],
+    )
+    assert await runner.run() == "completed"
+    return [data for type, data in events if type == "chunk.completed"]
+
+
+async def test_chunks_report_their_workers_time_for_the_speed(md_project: Project) -> None:
+    configure(md_project, chunk_tokens=1)  # 7 one-block chunks, one worker
+    clock = [100.0]
+
+    async def hook(call: int, req: TranslationRequest) -> None:
+        clock[0] += 5  # every call takes 5 s
+        if call == 2:
+            raise EngineUnavailable("down")  # its time goes to the next chunk done
+
+    completed = await run_runner(md_project, HookEngine(hook), clock)
+
+    assert [data["elapsed_ms"] for data in completed] == [5000, 10_000, 5000, 5000, 5000, 5000]
+    assert {data["workers"] for data in completed} == {1}
+
+
+async def test_parallel_chunks_report_how_many_workers_run(md_project: Project) -> None:
+    configure(md_project, concurrency=2)  # one chunk per document, two workers
+    clock = [0.0]
+    both = asyncio.Event()
+
+    async def hook(call: int, req: TranslationRequest) -> None:
+        if engine.in_flight == 2:
+            both.set()
+        await asyncio.wait_for(both.wait(), 10)
+        clock[0] += 30
+
+    engine = HookEngine(hook)
+    completed = await run_runner(md_project, engine, clock)
+
+    # Both workers were busy for the first answer; the speed is 2 * tokens / elapsed.
+    assert completed[0]["workers"] == 2
+    assert completed[0]["elapsed_ms"] in {30_000, 60_000}
+    assert all(data["workers"] in {1, 2} for data in completed)
