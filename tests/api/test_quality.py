@@ -13,14 +13,17 @@ from pydantic import BaseModel
 from openbooktranslation.engines.base import TranslationRequest
 from openbooktranslation.engines.errors import (
     AuthRequired,
+    EngineError,
     EngineUnavailable,
     InvalidOutput,
     InvalidOutputReason,
     RateLimited,
 )
 from openbooktranslation.pipeline.config import PipelineConfig, save_config
+from openbooktranslation.pipeline.events import Subscription
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
+from openbooktranslation.storage.lock import ProjectLock
 from openbooktranslation.storage.project import Project
 from tests.helpers.engines import JsonEngine
 
@@ -91,6 +94,25 @@ async def translate_all(api: Api, project: Project) -> None:
 # ---------------------------------------------------------------- analyze
 
 
+async def analyze(api: Api, project: Project) -> dict[str, Any]:
+    """Start the analysis, wait for it to end, and return ``GET .../analysis``."""
+    started = await api.client.post(url(project, "/analyze"))
+    assert started.status_code == 202, started.text
+    assert started.json()["status"] == "running"
+    await asyncio.wait_for(api.manager.wait_analysis(project), 10)
+    response = await api.client.get(url(project, "/analysis"))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def stage_events(sub: Subscription) -> list[tuple[str, dict[str, Any], int | None]]:
+    events: list[tuple[str, dict[str, Any], int | None]] = []
+    while (event := sub.get_nowait()) is not None:
+        if event.type.startswith("stage."):
+            events.append((event.type, event.data, event.job_id))
+    return events
+
+
 async def test_analyze_adds_glossary_entries_and_style_notes(api: Api, tmp_path: Path) -> None:
     project = await api.import_md(tmp_path)
     await api.client.put(
@@ -98,10 +120,12 @@ async def test_analyze_adds_glossary_entries_and_style_notes(api: Api, tmp_path:
         json={"entries": [{"term": "beta", "translation": "Bê"}]},
     )
 
-    response = await api.client.post(url(project, "/analyze"))
+    run = await analyze(api, project)
 
-    assert response.status_code == 200, response.text
-    body = response.json()
+    assert run["status"] == "completed"
+    assert run["started_at"] == run["finished_at"] == "2026-12-04T12:00:00Z"
+    assert (run["error"], run["kind"], run["hint"]) == (None, None, None)
+    body = run["result"]
     assert body["added"] == [
         {
             "term": "Alpha",
@@ -122,29 +146,145 @@ async def test_analyze_adds_glossary_entries_and_style_notes(api: Api, tmp_path:
     assert config["stages"]["analyze"]["style_notes"] == "Short, plain sentences."
     details = (await api.client.get(url(project))).json()
     assert details["analyzed_at"] == "2026-12-04T12:00:00Z"
+    assert details["analysis"] == run
+
+
+async def test_the_analysis_runs_in_the_background(
+    api: Api, engine: JsonEngine, tmp_path: Path
+) -> None:
+    project = await api.import_md(tmp_path)
+    release = engine.hold_json()
+
+    with api.bus.subscribe(project=project.slug) as sub:
+        response = await api.client.post(url(project, "/analyze"))
+        assert response.status_code == 202, response.text
+        assert response.json() == {
+            "status": "running",
+            "started_at": "2026-12-04T12:00:00Z",
+            "finished_at": None,
+            "result": None,
+            "error": None,
+            "kind": None,
+            "hint": None,
+        }
+        await asyncio.wait_for(engine.json_waiting.wait(), 10)
+
+        # The book says it is being analyzed, to any screen that asks.
+        details = (await api.client.get(url(project))).json()
+        assert details["analysis"]["status"] == "running"
+        assert details["analyzed_at"] is None
+        assert (await api.client.get(url(project, "/analysis"))).json()["status"] == "running"
+        # Nothing else may run meanwhile, and the answer says why (not "in use by another
+        # process").
+        for path in ("/analyze", "/jobs", "/qa", "/metadata/suggest"):
+            refused = await api.client.post(url(project, path))
+            assert (refused.status_code, refused.json()["error"]["code"]) == (409, "job_running")
+            assert "analysis" in refused.json()["error"]["message"]
+        deleted = await api.client.delete(url(project))
+        assert deleted.status_code == 409
+
+        release.set()
+        await asyncio.wait_for(api.manager.wait_analysis(project), 10)
+        events = stage_events(sub)
+
+    assert events == [
+        ("stage.started", {"stage": "analyze"}, None),
+        ("stage.completed", {"stage": "analyze", "added": 2, "proposed": 2}, None),
+    ]
+    details = (await api.client.get(url(project))).json()
+    assert details["analysis"]["status"] == "completed"
+    assert len(details["analysis"]["result"]["added"]) == 2
+    assert details["analyzed_at"] == "2026-12-04T12:00:00Z"
+    # The lock is free again: a translation can start.
+    await translate_all(api, project)
+
+
+async def test_analysis_is_404_before_one_is_started(api: Api, tmp_path: Path) -> None:
+    project = await api.import_md(tmp_path)
+
+    response = await api.client.get(url(project, "/analysis"))
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "analysis_not_found"
+    assert (await api.client.get(url(project))).json()["analysis"] is None
 
 
 @pytest.mark.parametrize(
-    ("error", "status", "code"),
+    ("error", "kind", "hint"),
     [
-        (InvalidOutput(InvalidOutputReason.SCHEMA, "no terms"), 502, "analysis_failed"),
-        (EngineUnavailable("down"), 502, "analysis_failed"),
-        (RateLimited(retry_after=30), 429, "rate_limited"),
-        (AuthRequired(hint="sign in"), 503, "auth_required"),
+        (InvalidOutput(InvalidOutputReason.SCHEMA, "no terms"), "InvalidOutput", None),
+        (EngineUnavailable("down"), "EngineUnavailable", None),
+        (RateLimited(retry_after=30), "RateLimited", None),
+        (AuthRequired(hint="sign in"), "AuthRequired", "sign in"),
     ],
 )
 async def test_analyze_engine_errors(
-    api: Api, answers: Answers, tmp_path: Path, error: Exception, status: int, code: str
+    api: Api,
+    answers: Answers,
+    tmp_path: Path,
+    error: EngineError,
+    kind: str,
+    hint: str | None,
 ) -> None:
     project = await api.import_md(tmp_path)
     answers.analysis = error
 
-    response = await api.client.post(url(project, "/analyze"))
+    with api.bus.subscribe(project=project.slug) as sub:
+        run = await analyze(api, project)
+        events = stage_events(sub)
 
-    assert response.status_code == status
-    assert response.json()["error"]["code"] == code
-    assert (await api.client.get(url(project))).json()["analyzed_at"] is None
+    assert run["status"] == "failed"
+    assert run["finished_at"] == "2026-12-04T12:00:00Z"
+    assert (run["result"], run["error"], run["kind"], run["hint"]) == (
+        None,
+        error.message,
+        kind,
+        hint,
+    )
+    assert events[-1] == (
+        "stage.failed",
+        {"stage": "analyze", "error": error.message, "kind": kind},
+        None,
+    )
+    details = (await api.client.get(url(project))).json()
+    assert details["analysis"] == run
+    assert details["analyzed_at"] is None
     assert project.load_glossary() == []
+    # A failed analysis lets go of the book.
+    await translate_all(api, project)
+
+
+async def test_an_unexpected_error_in_the_analysis_is_recorded(
+    api: Api, answers: Answers, tmp_path: Path
+) -> None:
+    project = await api.import_md(tmp_path)
+    answers.analysis = RuntimeError("boom")
+
+    run = await analyze(api, project)
+
+    assert (run["status"], run["error"], run["kind"]) == (
+        "failed",
+        "RuntimeError: boom",
+        "RuntimeError",
+    )
+
+
+async def test_stopping_the_server_stops_the_analysis(
+    api: Api, engine: JsonEngine, tmp_path: Path
+) -> None:
+    project = await api.import_md(tmp_path)
+    engine.hold_json()
+    await api.client.post(url(project, "/analyze"))
+    await asyncio.wait_for(engine.json_waiting.wait(), 10)
+
+    await api.manager.shutdown()
+
+    run = api.manager.analysis(project)
+    assert run is not None
+    assert (run.status, run.kind, run.running) == ("failed", "Cancelled", False)
+    assert project.load_glossary() == []
+    # The project lock was released.
+    ProjectLock(project.paths.lock, project.slug).acquire().release()
 
 
 async def test_analyze_is_a_409_while_a_job_runs(api: Api, tmp_path: Path) -> None:

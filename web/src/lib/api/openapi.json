@@ -2593,7 +2593,7 @@
           "projects"
         ],
         "summary": "Get Project",
-        "description": "Project details: metadata, progress per document, latest job, token usage.",
+        "description": "Project details: metadata, progress per document, latest job, token usage, and the\nanalysis started with ``POST .../analyze`` (``analysis``).",
         "operationId": "get_project",
         "parameters": [
           {
@@ -2664,7 +2664,7 @@
           "projects"
         ],
         "summary": "Delete Project",
-        "description": "Delete a project and all its files. 409 while a job runs on it.",
+        "description": "Delete a project and all its files. 409 while a job or an analysis runs on it.",
         "operationId": "delete_project",
         "parameters": [
           {
@@ -5149,7 +5149,7 @@
           "quality"
         ],
         "summary": "Analyze Project",
-        "description": "Run the analyze stage now: one engine request over the headings and the opening of\neach chapter. New terms are added to the glossary (``source: analyze``) and the style\nnotes are saved in ``pipeline.yaml``. 409 while a job runs.",
+        "description": "Start the analyze stage in the background and answer at once (``status: running``).\n\nThe analysis sends the headings and the opening of each chapter to the engine (one request\nor a few batches). New terms are added to the glossary (``source: analyze``) and the style\nnotes are saved in ``pipeline.yaml``. Follow it with ``GET .../analysis`` (or the\nproject's ``analysis`` field) until its ``status`` is ``completed`` (with ``result``) or\n``failed`` (with ``error``, ``kind`` and ``hint``: engine errors, rate limits and sign-in\nincluded, end up there). The bus also gets ``stage.started``/``stage.completed``/\n``stage.failed`` with ``stage: analyze``. 409 ``job_running`` while a job or another\nanalysis runs.",
         "operationId": "analyze_project",
         "parameters": [
           {
@@ -5163,12 +5163,12 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnalyzeOut"
+                  "$ref": "#/components/schemas/AnalysisRunOut"
                 }
               }
             }
@@ -5212,9 +5212,42 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/projects/{slug}/analysis": {
+      "get": {
+        "tags": [
+          "quality"
+        ],
+        "summary": "Get Analysis",
+        "description": "The analysis ``POST .../analyze`` started last, running or ended. 404\n``analysis_not_found`` when none was started since the server started.",
+        "operationId": "get_analysis",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisRunOut"
+                }
+              }
+            }
           },
-          "429": {
-            "description": "The engine is rate limited",
+          "400": {
+            "description": "Bad request",
             "content": {
               "application/json": {
                 "schema": {
@@ -5223,8 +5256,8 @@
               }
             }
           },
-          "502": {
-            "description": "The engine's analysis failed",
+          "404": {
+            "description": "No analysis was started",
             "content": {
               "application/json": {
                 "schema": {
@@ -5233,8 +5266,18 @@
               }
             }
           },
-          "503": {
-            "description": "The engine needs a sign-in",
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
             "content": {
               "application/json": {
                 "schema": {
@@ -5685,6 +5728,91 @@
   },
   "components": {
     "schemas": {
+      "AnalysisRunOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalyzeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "started_at",
+          "finished_at",
+          "result",
+          "error",
+          "kind",
+          "hint"
+        ],
+        "title": "AnalysisRunOut",
+        "description": "The analysis ``POST .../analyze`` started in the background (the book's latest since\nthe server started)."
+      },
       "AnalyzeOut": {
         "properties": {
           "added": {
@@ -8468,6 +8596,16 @@
             ],
             "title": "Analyzed At"
           },
+          "analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "findings": {
             "$ref": "#/components/schemas/FindingSummary"
           },
@@ -8499,6 +8637,7 @@
           "tokens_done",
           "usage",
           "analyzed_at",
+          "analysis",
           "findings",
           "metadata",
           "durations"

@@ -18,6 +18,7 @@ from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorRe
 from openbooktranslation.server.routers.exports import cover_url
 from openbooktranslation.server.routers.metadata import metadata_out
 from openbooktranslation.server.schemas import (
+    AnalysisRunOut,
     DocumentOut,
     EngineRef,
     JobOut,
@@ -105,8 +106,9 @@ async def _latest_job(project: Project) -> JobOut | None:
     return None if job is None else JobOut.of(job)
 
 
-async def project_details(project: Project) -> ProjectOut:
+async def project_details(project: Project, manager: JobManager) -> ProjectOut:
     repo = project.repo
+    analysis = manager.analysis(project)
     info = await repo.project_info()
     progress = await repo.progress()
     counts = {doc.idx: doc.counts for doc in progress.documents}
@@ -134,6 +136,7 @@ async def project_details(project: Project) -> ProjectOut:
         tokens_done=sum(doc.tokens_done for doc in documents),
         usage=await repo.usage_summary(),
         analyzed_at=info.analyzed_at,
+        analysis=None if analysis is None else AnalysisRunOut.of(analysis),
         findings=await repo.finding_summary(),
         metadata=await metadata_out(project),
         durations=await repo.stage_durations(),
@@ -226,7 +229,7 @@ async def import_project(
     finally:
         await asyncio.to_thread(shutil.rmtree, folder, True)
     await state.manager.suggest_metadata_on_import(project)
-    return await project_details(project)
+    return await project_details(project, state.manager)
 
 
 def _language_error(field: str, value: str) -> FieldError:
@@ -264,14 +267,15 @@ def _save_upload(source: BinaryIO, path: Path, kind: str, limit: int) -> None:
 
 
 @router.get("/projects/{slug}")
-async def get_project(project: ProjectDep) -> ProjectOut:
-    """Project details: metadata, progress per document, latest job, token usage."""
-    return await project_details(project)
+async def get_project(project: ProjectDep, state: StateDep) -> ProjectOut:
+    """Project details: metadata, progress per document, latest job, token usage, and the
+    analysis started with ``POST .../analyze`` (``analysis``)."""
+    return await project_details(project, state.manager)
 
 
 @router.delete("/projects/{slug}", status_code=204)
 async def delete_project(slug: str, state: StateDep) -> Response:
-    """Delete a project and all its files. 409 while a job runs on it."""
+    """Delete a project and all its files. 409 while a job or an analysis runs on it."""
     project = await state.store.open_project(slug)
     _check_idle(state.manager, project)
     await state.store.delete_project(slug)
@@ -279,14 +283,14 @@ async def delete_project(slug: str, state: StateDep) -> Response:
 
 
 def _check_idle(manager: JobManager, project: Project) -> None:
-    if manager.is_running(project):
+    if manager.is_busy(project):
         raise ProjectLockedError(project.slug)
 
 
 @router.get("/projects/{slug}/documents")
-async def list_documents(project: ProjectDep) -> list[DocumentOut]:
+async def list_documents(project: ProjectDep, state: StateDep) -> list[DocumentOut]:
     """The book's documents (chapters) with per-document progress."""
-    return (await project_details(project)).documents
+    return (await project_details(project, state.manager)).documents
 
 
 @router.get(

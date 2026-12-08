@@ -40,7 +40,8 @@ const REFRESH_MS = 800
 /** Codes that mean "the job changed meanwhile": the stream or a reload brings the real state. */
 const STALE = new Set(['job_not_running', 'job_not_paused', 'job_running'])
 
-export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectOut | null>) {
+/** `analyzing`: the book's analysis runs, so no run can start, resume or stop until it ends. */
+export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectOut | null>, analyzing = false) {
   const slug = book.slug
   const [started, setStarted] = useState<JobOut | null>(null)
   const [starting, setStarting] = useState(false)
@@ -152,7 +153,7 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
   const job = state.job ?? (started && started.id === jobId ? started : (book.latest_job ?? null))
   const remaining = remainingBlocks(book)
   const pending = starting ? 'start' : state.pending
-  const controls = runControls({ status: job?.status ?? null, running: state.running, remaining, pending })
+  const controls = runControls({ status: job?.status ?? null, running: state.running, remaining, pending, analyzing })
   const overall = overallProgress(book, state.progress, job)
   // The sidebar's "In progress" entry follows the same counts as the screen.
   const { done, failed, total } = overall
@@ -245,8 +246,12 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
     feed,
     failures,
     retrying,
-    /** Whether a run is active (retrying single paragraphs must wait). */
-    busy: job?.status === 'running',
+    /** Whether a run is active (the analysis must wait). */
+    jobRunning: job?.status === 'running',
+    /** The book's analysis runs. */
+    analyzing,
+    /** Whether a run or the analysis is active (retrying single paragraphs must wait). */
+    busy: job?.status === 'running' || analyzing,
     start,
     pause: () => control('pause'),
     resume: () => control('resume'),
