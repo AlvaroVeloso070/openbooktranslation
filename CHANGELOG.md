@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **Time left and speed with parallel requests:** with several requests at once, the answers arrive in bursts (requests that started together finish within seconds of each other), and the time left was measured from the time between answers: at the start of a run it could say "less than a minute" for a job of an hour, and it stayed too optimistic for a while. Each part done now reports how long its request took and how many requests are running, and the speed is measured from that.
+- **The analysis keeps showing after you switch screens:** **Run analysis** used to stop saying the book was being analyzed once you went to Review, Preview or Export and came back, while the analysis was still running; clicking it again or **Start translation** then failed with a misleading "in use by another process". The analysis now runs in the background: the Translate screen shows it running whenever you come back, says once when it is done (or why it failed), and keeps the translation from starting until it ends. For the API, `POST /api/projects/{slug}/analyze` answers 202 at once; follow it with `GET /api/projects/{slug}/analysis` or the book's `analysis` field. Starting a translation or another analysis meanwhile is a 409 `job_running`.
 
 ## [0.2.0] - 2026-12-07
 

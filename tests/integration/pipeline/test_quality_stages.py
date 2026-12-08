@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from openbooktranslation.engines.base import TranslationRequest
 from openbooktranslation.engines.errors import (
+    AuthRequired,
     ContentRefused,
     EngineUnavailable,
     InvalidOutput,
@@ -20,7 +21,7 @@ from openbooktranslation.engines.errors import (
 from openbooktranslation.engines.fake import FakeEngine, ScriptItem
 from openbooktranslation.pipeline.config import PipelineConfig, save_config
 from openbooktranslation.pipeline.glossary import GlossaryEntry
-from openbooktranslation.pipeline.jobs import JobAlreadyRunning
+from openbooktranslation.pipeline.jobs import AnalysisRunning, JobAlreadyRunning
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult, run_analysis
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.review import (
@@ -373,10 +374,90 @@ async def test_manager_refuses_to_analyze_while_a_job_runs(
         with pytest.raises(JobAlreadyRunning):
             await manager.analyze(md_project)
         with pytest.raises(JobAlreadyRunning):
+            await manager.start_analysis(md_project)
+        with pytest.raises(JobAlreadyRunning):
             await manager.run_qa(md_project)
     finally:
         gate.set()
         await manager.wait(md_project)
+    assert manager.analysis(md_project) is None
+
+
+async def test_manager_runs_the_analysis_in_the_background(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    import asyncio
+
+    engine = JsonEngine(lambda *a: ANALYSIS)
+    gate = engine.hold_json()
+    manager = make_manager(engine)
+
+    with manager.bus.subscribe() as sub:
+        run = await manager.start_analysis(md_project)
+        await asyncio.wait_for(engine.json_waiting.wait(), 10)
+
+        assert (run.status, run.running, run.started_at) == ("running", True, FIXED_NOW)
+        assert manager.analysis(md_project) is run
+        assert manager.is_analyzing(md_project)
+        assert manager.is_busy(md_project)
+        assert not manager.is_running(md_project)
+        assert manager.any_running()
+        # A job, another analysis and the other on-demand stages wait for it.
+        for attempt in (
+            manager.start(md_project),
+            manager.resume(md_project),
+            manager.start_analysis(md_project),
+            manager.analyze(md_project),
+            manager.run_qa(md_project),
+            manager.suggest_metadata(md_project),
+            manager.retranslate(md_project, ["0000-00001"]),
+        ):
+            with pytest.raises(AnalysisRunning) as raised:
+                await attempt
+            assert raised.value.job_id is None
+
+        gate.set()
+        assert await manager.wait_analysis(md_project) is run
+        events = drain(sub)
+
+    assert (run.status, run.running, run.finished_at) == ("completed", False, FIXED_NOW)
+    assert run.outcome is not None
+    assert len(run.outcome.added) == 3
+    assert not manager.any_running()
+    assert (await md_project.repo.project_info()).analyzed_at == FIXED_NOW
+    assert [(e.type, e.job_id, e.data) for e in events] == [
+        ("stage.started", None, {"stage": "analyze"}),
+        ("stage.completed", None, {"stage": "analyze", "added": 3, "proposed": 3}),
+    ]
+    # The lock is free again.
+    await manager.start(md_project)
+    await manager.wait(md_project)
+
+
+async def test_a_background_analysis_records_its_engine_error(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    manager = make_manager(JsonEngine(lambda *a: AuthRequired("signed out", hint="sign in")))
+
+    await manager.start_analysis(md_project)
+    run = await manager.wait_analysis(md_project)
+
+    assert run is not None
+    assert (run.status, run.error, run.kind, run.hint) == (
+        "failed",
+        "signed out",
+        "AuthRequired",
+        "sign in",
+    )
+    assert run.outcome is None
+    assert (await md_project.repo.project_info()).analyzed_at is None
+
+
+async def test_wait_analysis_without_one(md_project: Project, make_manager: ManagerFactory) -> None:
+    manager = make_manager(JsonEngine(lambda *a: ANALYSIS))
+
+    assert await manager.wait_analysis(md_project) is None
+    assert not manager.is_analyzing(md_project)
 
 
 async def test_a_job_analyzes_first_once_and_uses_the_style_notes(

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useLocale } from '@/i18n'
 import { jsonResponse } from '@/lib/testing/fixtures'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
-import { credential, settingsOut, settingsRoutes } from '@/lib/testing/settings'
+import { credential, ENGINES, settingsOut, settingsRoutes } from '@/lib/testing/settings'
 import { useUi, type SettingsSection } from '@/stores/ui'
 import type { SettingsOut } from './settingsApi'
 
@@ -135,12 +135,46 @@ describe('Translation defaults', () => {
     await waitFor(() => expect(style).toHaveValue('archaic')) // the approach's again
   })
 
-  it('opens Engines to change the engine', async () => {
-    setup({ default_engine: 'anthropic-api', default_model: 'claude-sonnet-5-5' })
+  it('picks the default engine and model at the top, saves them at once, and lists only engines that are set up', async () => {
+    setup(
+      { default_engine: 'anthropic-api', default_model: 'claude-sonnet-5-5' },
+      { 'GET /api/engines': ENGINES.map((e) => (e.id === 'ollama' ? { ...e, configured: false } : e)) },
+    )
     const { dialog, user } = await openAt('translation')
-    expect(await within(dialog).findByText('Anthropic API · Claude Sonnet 5.5')).toBeInTheDocument()
-    await user.click(within(dialog).getByRole('button', { name: 'Change…' }))
+    const block = await within(dialog).findByRole('region', { name: 'Default engine and model for new books' })
+    // First in the panel, before the target language.
+    const target = within(dialog).getByRole('combobox', { name: 'Translate into' })
+    expect(block.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const select = within(block).getByRole('combobox', { name: 'Engine and model' })
+    await waitFor(() => expect(select).toHaveTextContent('Claude Sonnet 5.5'))
+    expect(select).toHaveTextContent('Anthropic API')
+
+    await user.click(select)
+    const listbox = await screen.findByRole('listbox')
+    // Ollama is not set up: never offered, not even before its check answers.
+    expect(within(listbox).queryByText('Ollama (local models)')).toBeNull()
+    const claude = listbox.querySelector<HTMLElement>('[data-engine="claude-subscription"]')!
+    await user.click(within(claude).getByRole('option', { name: /Claude Opus 5\.5/ }))
+
+    await waitFor(async () => expect(await puts()).toEqual([{ default_engine: 'claude-subscription', default_model: 'claude-opus-5-5' }]))
+    expect(await screen.findByText('New books will use Claude (your subscription)')).toBeInTheDocument()
+    await waitFor(() => expect(select).toHaveTextContent('Claude (your subscription)'))
+    expect(select).toHaveTextContent('Claude Opus 5.5')
+
+    await user.click(within(block).getByRole('button', { name: 'Set up more engines' }))
     expect(await within(dialog).findByRole('heading', { level: 2, name: 'Engines' })).toBeInTheDocument()
+  })
+
+  it('shows the default engine and model in Portuguese and Spanish', async () => {
+    setup()
+    const { dialog } = await openAt('translation')
+    await within(dialog).findByRole('region', { name: 'Default engine and model for new books' })
+    act(() => useLocale.setState({ locale: 'pt' }))
+    expect(within(dialog).getByRole('region', { name: 'Mecanismo e modelo padrão para novos livros' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Configurar mais mecanismos' })).toBeInTheDocument()
+    act(() => useLocale.setState({ locale: 'es' }))
+    expect(within(dialog).getByRole('region', { name: 'Motor y modelo predeterminados para libros nuevos' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Configurar más motores' })).toBeInTheDocument()
   })
 })
 
@@ -318,6 +352,26 @@ describe('Engines', () => {
 
     await user.type(field, '/bin{Enter}')
     expect(await within(claude).findByRole('alert')).toHaveTextContent('must be an absolute path')
+  })
+
+  it('shows the default engine’s model in its card’s header, with the card closed', async () => {
+    setup({ default_engine: 'anthropic-api', default_model: 'claude-sonnet-5-5' })
+    const { dialog, user } = await openAt('engines')
+    const api = await within(dialog).findByTestId('engine-card-anthropic-api')
+    const header = within(api).getAllByRole('button')[0]
+    await user.click(header) // close it
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(within(header).getByText('Default')).toBeInTheDocument()
+    expect(await within(header).findByTestId('engine-default-model')).toHaveTextContent('Claude Sonnet 5.5')
+    // Only the default engine shows one.
+    expect(within(within(dialog).getByTestId('engine-card-claude-subscription')).queryByTestId('engine-default-model')).toBeNull()
+  })
+
+  it('shows the engine’s own default model in the header when none is saved', async () => {
+    setup({ default_engine: 'anthropic-api', default_model: null })
+    const { dialog } = await openAt('engines')
+    const api = await within(dialog).findByTestId('engine-card-anthropic-api')
+    expect(await within(api).findByTestId('engine-default-model')).toHaveTextContent('Claude Opus 5.5')
   })
 
   it('makes another engine the default, and shows why Ollama has no models', async () => {

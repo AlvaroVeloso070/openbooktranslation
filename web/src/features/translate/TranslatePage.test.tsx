@@ -1,11 +1,12 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ANALYSIS_POLL_MS } from '@/features/book/useAnalysis'
 import { useLocale } from '@/i18n'
 import type { EngineOut, JobEvent, JobOut, ProjectOut } from '@/lib/api/types'
 import { AUTO_RESUME_KEY } from '@/lib/run'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
-import { config, counts, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
+import { analysisDone, analysisRun, config, counts, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { MockEventSource } from '@/lib/testing/mockEventSource'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
@@ -19,6 +20,7 @@ const engine = (id: string, name: string, overrides: Partial<EngineOut> = {}): E
   subscription_based: false,
   setup_hint: `Install ${name}.`,
   capabilities: { structured_output: true, reports_usage: true, supports_effort: true, subscription_based: false },
+  configured: true,
   ...overrides,
 })
 
@@ -130,6 +132,25 @@ describe('Translate screen', () => {
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(1))
     expect(MockEventSource.last.url).toBe(`${BASE}/jobs/7/events`)
     expect(await started.calls(`POST ${BASE}/jobs`)[0].json()).toEqual({ scope: null })
+  })
+
+  it('keeps the translation from starting while the analysis runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let run = analysisRun()
+      const server = api({ [`GET ${BASE}/analysis`]: () => run }, project({ analysis: run, progress: counts({ done: 0, pending: 10 }) }))
+      await open()
+      const start = screen.getByRole('button', { name: 'Start translation' })
+      expect(start).toBeDisabled()
+      expect(screen.getByTestId('analysis-status')).toHaveTextContent('Analyzing the book…')
+
+      run = analysisDone()
+      await act(() => vi.advanceTimersByTimeAsync(ANALYSIS_POLL_MS))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start translation' })).toBeEnabled())
+      expect(server.calls(`POST ${BASE}/jobs`)).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('catches up with a run that ended before its stream connected', async () => {
@@ -534,17 +555,21 @@ describe('Translate screen in other languages', () => {
   })
 })
 
+/** A response the test releases when it wants (a slow health check). */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined
+  const promise = new Promise<T>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
 describe('Engine and model select', () => {
-  it('lists only the engines that are set up, and links to the engine settings', async () => {
+  it('never lists an engine that is not set up, not even while its check runs, and links to the engine settings', async () => {
+    const claudeHealth = deferred<unknown>()
     const server = api({
-      'GET /api/engines/claude-subscription/health': {
-        engine: 'claude-subscription',
-        status: 'auth_required',
-        message: 'Not logged in.',
-        hint: 'Run `claude`, then `/login`.',
-        checked_at: '2026-12-04T10:00:00Z',
-        cached: false,
-      },
+      'GET /api/engines': [{ ...ENGINES[0], configured: false }, ENGINES[1]],
+      'GET /api/engines/claude-subscription/health': () => claudeHealth.promise,
       'GET /api/engines/fake/health': { engine: 'fake', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
     })
     const { user } = await open()
@@ -555,16 +580,76 @@ describe('Engine and model select', () => {
     await waitFor(() => expect(trigger).toHaveTextContent('Fake model'))
 
     await user.click(trigger)
-    await waitFor(() => expect(screen.queryByRole('option', { name: /Claude Opus 5\.5/ })).not.toBeInTheDocument())
-    expect(server.calls('GET /api/engines/claude-subscription/health')).toHaveLength(1)
+    // At once, with its check still running: the engine that is not set up is not there.
     const listbox = screen.getByRole('listbox')
-    expect(within(listbox).queryByText('Not logged in.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Claude Opus 5\.5/ })).not.toBeInTheDocument()
+    expect(within(listbox).queryByText('Claude subscription')).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Fake model/ })).not.toHaveAttribute('aria-disabled')
+    expect(server.calls('GET /api/engines/claude-subscription/health')).toHaveLength(1)
+
+    // Its check answers that it is not signed in: still not there, and no message about it.
+    claudeHealth.resolve({
+      engine: 'claude-subscription',
+      status: 'auth_required',
+      message: 'Not logged in.',
+      hint: 'Run `claude`, then `/login`.',
+      checked_at: '2026-12-04T10:00:00Z',
+      cached: false,
+    })
+    await waitFor(() => expect(server.calls('GET /api/engines')).toHaveLength(2))
+    await act(async () => {
+      await claudeHealth.promise
+    })
+    expect(screen.queryByRole('option', { name: /Claude Opus 5\.5/ })).not.toBeInTheDocument()
+    expect(within(listbox).queryByText('Not logged in.')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('option', { name: 'Set up another engine…' }))
     expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
     expect(useUi.getState().settingsSection).toBe('engines')
     expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(0)
+  })
+
+  it('lists a configured engine with its models from the first render, before its check answers', async () => {
+    const claudeHealth = deferred<unknown>()
+    api({
+      'GET /api/engines/claude-subscription/health': () => claudeHealth.promise,
+      'GET /api/engines/fake/health': { engine: 'fake', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
+    })
+    const { user } = await open()
+    snapshot(job({ status: 'completed' }))
+    const trigger = await screen.findByRole('combobox', { name: 'Engine and model' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+
+    await user.click(trigger)
+    const opus = screen.getByRole('option', { name: /Claude Opus 5\.5/ })
+    expect(opus).not.toHaveAttribute('aria-disabled')
+    expect(within(screen.getByRole('listbox')).getByLabelText('Checking')).toBeInTheDocument()
+    claudeHealth.resolve({ engine: 'claude-subscription', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false })
+    await waitFor(() => expect(within(screen.getByRole('listbox')).queryByLabelText('Checking')).not.toBeInTheDocument())
+    expect(screen.getByRole('option', { name: /Claude Opus 5\.5/ })).toBeInTheDocument()
+  })
+
+  it('shows an engine the server cannot tell about as checking, without models, until its check answers', async () => {
+    const claudeHealth = deferred<unknown>()
+    api({
+      'GET /api/engines': [{ ...ENGINES[0], configured: null }, ENGINES[1]],
+      'GET /api/engines/claude-subscription/health': () => claudeHealth.promise,
+      'GET /api/engines/fake/health': { engine: 'fake', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
+    })
+    const { user } = await open()
+    snapshot(job({ status: 'completed' }))
+    const trigger = await screen.findByRole('combobox', { name: 'Engine and model' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+
+    await user.click(trigger)
+    const listbox = screen.getByRole('listbox')
+    expect(within(listbox).getByText('Claude subscription')).toBeInTheDocument()
+    expect(within(listbox).getByText('Checking whether it is set up…')).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Claude Opus 5\.5/ })).not.toBeInTheDocument()
+
+    claudeHealth.resolve({ engine: 'claude-subscription', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false })
+    expect(await screen.findByRole('option', { name: /Claude Opus 5\.5/ })).not.toHaveAttribute('aria-disabled')
+    expect(within(listbox).queryByText('Checking whether it is set up…')).not.toBeInTheDocument()
   })
 
   it('keeps the book’s own engine listed with what is wrong', async () => {

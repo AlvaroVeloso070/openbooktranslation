@@ -168,7 +168,10 @@ export const api = {
   /** Answers with the job *before* the cancel: wait for `job.cancelled` on the stream. */
   cancelJob: (slug: string, jobId: number, o?: CallOptions) => call(() => client.POST('/api/projects/{slug}/jobs/{job_id}/cancel', atJob(slug, jobId)), o),
 
+  /** Start the analysis in the background (202 with `status: running`); follow it with {@link api.analysis}. */
   analyze: (slug: string, o?: CallOptions) => call(() => client.POST('/api/projects/{slug}/analyze', at(slug)), o),
+  /** The analysis started last (404 `analysis_not_found` when none was, since the server started). */
+  analysis: (slug: string, o?: CallOptions) => call(() => client.GET('/api/projects/{slug}/analysis', at(slug)), o),
   runQa: (slug: string, o?: CallOptions) => call(() => client.POST('/api/projects/{slug}/qa', at(slug)), o),
   findings: (
     slug: string,

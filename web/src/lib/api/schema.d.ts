@@ -97,7 +97,8 @@ export interface paths {
         };
         /**
          * List Engines
-         * @description Every engine with its capabilities and setup hint (no health check).
+         * @description Every engine with its capabilities, setup hint and whether it looks set up
+         *     (``configured``). No health check: nothing is sent to any vendor.
          */
         get: operations["list_engines"];
         put?: never;
@@ -581,14 +582,15 @@ export interface paths {
         };
         /**
          * Get Project
-         * @description Project details: metadata, progress per document, latest job, token usage.
+         * @description Project details: metadata, progress per document, latest job, token usage, and the
+         *     analysis started with ``POST .../analyze`` (``analysis``).
          */
         get: operations["get_project"];
         put?: never;
         post?: never;
         /**
          * Delete Project
-         * @description Delete a project and all its files. 409 while a job runs on it.
+         * @description Delete a project and all its files. 409 while a job or an analysis runs on it.
          */
         delete: operations["delete_project"];
         options?: never;
@@ -1028,11 +1030,39 @@ export interface paths {
         put?: never;
         /**
          * Analyze Project
-         * @description Run the analyze stage now: one engine request over the headings and the opening of
-         *     each chapter. New terms are added to the glossary (``source: analyze``) and the style
-         *     notes are saved in ``pipeline.yaml``. 409 while a job runs.
+         * @description Start the analyze stage in the background and answer at once (``status: running``).
+         *
+         *     The analysis sends the headings and the opening of each chapter to the engine (one request
+         *     or a few batches). New terms are added to the glossary (``source: analyze``) and the style
+         *     notes are saved in ``pipeline.yaml``. Follow it with ``GET .../analysis`` (or the
+         *     project's ``analysis`` field) until its ``status`` is ``completed`` (with ``result``) or
+         *     ``failed`` (with ``error``, ``kind`` and ``hint``: engine errors, rate limits and sign-in
+         *     included, end up there). The bus also gets ``stage.started``/``stage.completed``/
+         *     ``stage.failed`` with ``stage: analyze``. 409 ``job_running`` while a job or another
+         *     analysis runs.
          */
         post: operations["analyze_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis
+         * @description The analysis ``POST .../analyze`` started last, running or ended. 404
+         *     ``analysis_not_found`` when none was started since the server started.
+         */
+        get: operations["get_analysis"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1114,6 +1144,32 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AnalysisRunOut
+         * @description The analysis ``POST .../analyze`` started in the background (the book's latest since
+         *     the server started).
+         */
+        AnalysisRunOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "completed" | "failed";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            result: components["schemas"]["AnalyzeOut"] | null;
+            /** Error */
+            error: string | null;
+            /** Kind */
+            kind: string | null;
+            /** Hint */
+            hint: string | null;
+        };
         /** AnalyzeOut */
         AnalyzeOut: {
             /** Added */
@@ -1514,6 +1570,8 @@ export interface components {
             capabilities: components["schemas"]["EngineCapabilities"];
             /** Cli Name */
             cli_name?: string | null;
+            /** Configured */
+            configured?: boolean | null;
         };
         /** EngineRef */
         EngineRef: {
@@ -2292,6 +2350,7 @@ export interface components {
             usage: components["schemas"]["UsageSummary"];
             /** Analyzed At */
             analyzed_at: string | null;
+            analysis: components["schemas"]["AnalysisRunOut"] | null;
             findings: components["schemas"]["FindingSummary"];
             metadata: components["schemas"]["BookMetadataOut"];
             durations: components["schemas"]["StageDurations"];
@@ -6932,12 +6991,12 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AnalyzeOut"];
+                    "application/json": components["schemas"]["AnalysisRunOut"];
                 };
             };
             /** @description Bad request */
@@ -6976,8 +7035,30 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The engine is rate limited */
-            429: {
+        };
+    };
+    get_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisRunOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6985,8 +7066,8 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The engine's analysis failed */
-            502: {
+            /** @description No analysis was started */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6994,8 +7075,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The engine needs a sign-in */
-            503: {
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

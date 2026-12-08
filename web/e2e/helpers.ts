@@ -1,9 +1,10 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test as base, type Locator, type Page } from '@playwright/test'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
-/** The fixture book and a cover image (built by global-setup.ts). */
+/** The fixture book, a long variant of it (250 paragraphs per fable) and a cover image (built by global-setup.ts). */
 export const BOOK = join(process.env.OBT_E2E_TMP ?? '', 'books', 'Three Fables.epub')
+export const LONG_BOOK = join(process.env.OBT_E2E_TMP ?? '', 'books', 'Long Fables.epub')
 export const COVER = join(process.env.OBT_E2E_TMP ?? '', 'books', 'cover.png')
 
 /**
@@ -54,17 +55,20 @@ export async function chooseLanguage(page: Page, combobox: Locator, tag: string)
 }
 
 /**
- * Adds the fixture book from the Library ("Add book", the import sheet) and returns the new
- * book's slug once its Translate screen is open.
+ * Adds the fixture book (or `book`) from the Library ("Add book", the import sheet) and returns
+ * the new book's slug once its Translate screen is open.
  */
-export async function importBook(page: Page, { target = 'pt-BR', preset = 'Quick' }: { target?: string; preset?: 'Quick' | 'Careful' } = {}) {
+export async function importBook(
+  page: Page,
+  { target = 'pt-BR', preset = 'Quick', book = BOOK }: { target?: string; preset?: 'Quick' | 'Careful'; book?: string } = {},
+) {
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Library', level: 1 })).toBeVisible()
   const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Add book' }).first().click()
-  await (await chooser).setFiles(BOOK)
+  await (await chooser).setFiles(book)
   const sheet = page.getByRole('dialog', { name: 'Add a book' })
-  await expect(sheet.getByText('Three Fables.epub')).toBeVisible()
+  await expect(sheet.getByText(basename(book))).toBeVisible()
   await chooseLanguage(page, sheet.getByRole('combobox', { name: 'Translate into' }), target)
   await sheet.getByRole('radio', { name: new RegExp(`^${preset}`) }).click()
   await sheet.getByRole('button', { name: 'Add to library' }).click()

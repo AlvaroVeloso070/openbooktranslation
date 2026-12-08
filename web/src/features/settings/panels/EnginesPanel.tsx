@@ -1,6 +1,7 @@
 /**
  * Engines: one card per engine with its status (checked on demand), the actions that set it up,
- * its models and which one new books use (`default_engine`/`default_model`). The setup actions
+ * its models and which one new books use (`default_engine`/`default_model`, also chosen at the top
+ * of Translation; the default engine's model shows in its card's header). The setup actions
  * (`EngineSetupActions`, E15-6) install the vendor's tool after showing its command, open the
  * vendor's sign-in in a terminal window, download Ollama models (the suggested one, or any by
  * name), and show the commands to run by hand; OpenBookTranslation never handles the credentials of subscription and CLI engines
@@ -19,7 +20,7 @@ import { getT, useT } from '@/i18n'
 import type { EngineOut } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { defaultEngine, useAppSettings } from '@/stores/appSettings'
-import { useEngines } from '@/stores/engines'
+import { modelName, useEngines } from '@/stores/engines'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import { ApiKeyField } from '../ApiKeyField'
@@ -44,6 +45,10 @@ export function EnginesPanel() {
   useEffect(() => {
     void useEngines.getState().load()
   }, [])
+  // For the default engine's model name in its card's header.
+  useEffect(() => {
+    void useEngines.getState().loadModels(current.id)
+  }, [current.id])
 
   // The fake engine is for tests and demos: listed only when it is in use.
   const shown = engines.filter((e) => e.id !== 'fake' || override === 'fake' || current.id === 'fake')
@@ -120,6 +125,9 @@ function EngineCard({
   const e = useT().settings.engines
   const health = useEngines((s) => s.health[engine.id]?.result ?? null)
   const checking = useEngines((s) => !!s.health[engine.id]?.checking)
+  const list = useEngines((s) => s.models[engine.id])
+  // The default engine's model, in the header so it shows with the card closed (none saved: the list's default).
+  const shownModel = isDefault ? (defaultModel ?? list?.models.find((m) => m.default)?.id ?? null) : null
   const pill = health ? HEALTH_TEXT[health.status] : { label: e.notChecked, tone: 'text-faint bg-foreground/[0.04]' }
   const bodyId = `engine-${engine.id}`
 
@@ -133,9 +141,14 @@ function EngineCard({
         className="flex w-full items-center gap-3 px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-2 text-[0.92rem]">
-            {engine.display_name}
-            {isDefault && <span className="rounded-full bg-tint px-1.5 py-px text-[0.7rem] text-primary">{e.default}</span>}
+          <p className="flex min-w-0 items-center gap-2 text-[0.92rem]">
+            <span className="shrink-0">{engine.display_name}</span>
+            {isDefault && <span className="shrink-0 rounded-full bg-tint px-1.5 py-px text-[0.7rem] text-primary">{e.default}</span>}
+            {shownModel && (
+              <span className="truncate text-[0.8rem] text-muted-foreground" data-testid="engine-default-model">
+                {modelName(list, shownModel)}
+              </span>
+            )}
           </p>
           <p className="text-[0.8rem] text-muted-foreground">{engineKind(engine)}</p>
         </div>

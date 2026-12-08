@@ -1,10 +1,11 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ANALYSIS_POLL_MS } from '@/features/book/useAnalysis'
 import { useLocale } from '@/i18n'
 import type { GlossaryEntry, PipelineConfig } from '@/lib/api/types'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
-import { config, jsonResponse, project, summary } from '@/lib/testing/fixtures'
+import { analysisDone, analysisRun, config, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { MockEventSource } from '@/lib/testing/mockEventSource'
 
 const BASE = '/api/projects/three-fables'
@@ -44,7 +45,10 @@ beforeEach(() => {
   vi.stubGlobal('EventSource', MockEventSource)
   vi.spyOn(toast, 'error').mockImplementation(() => 1)
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 describe('Glossary and style sheet', () => {
   it('shows the style notes and the glossary, with the analysis entries marked', async () => {
@@ -159,20 +163,27 @@ describe('Glossary and style sheet', () => {
   })
 
   it('runs the analysis and shows the new entries and style notes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     let entries = GLOSSARY
     let stored = STORED
+    let run = analysisRun()
     const server = api({
       [`GET ${BASE}/glossary`]: () => ({ entries }),
       [`GET ${BASE}/pipeline`]: () => stored,
-      [`POST ${BASE}/analyze`]: () => {
-        entries = [...GLOSSARY, { term: 'Crow', translation: 'Corvo', note: '', kind: 'name', source: 'analyze' }]
-        stored = { ...STORED, stages: { ...STORED.stages, analyze: { ...STORED.stages.analyze, style_notes: 'Plain prose.' } } }
-        return { added: [entries[2]], proposed: 3, style_notes: 'Plain prose.', sampled_blocks: 4, sampled_tokens: 300, batches: 1 }
-      },
+      [`POST ${BASE}/analyze`]: () => jsonResponse(202, run),
+      [`GET ${BASE}/analysis`]: () => run,
     })
     const { sheet } = await openSheet()
     fireEvent.click(within(sheet).getByRole('button', { name: 'Analyze again' }))
     await waitFor(() => expect(server.calls(`POST ${BASE}/analyze`)).toHaveLength(1))
+    // It runs in the background: the sheet waits, locked.
+    await waitFor(() => expect(within(sheet).getByText('Analyzing the book…')).toBeInTheDocument())
+    expect(within(sheet).getByLabelText('Style notes')).toBeDisabled()
+
+    entries = [...GLOSSARY, { term: 'Crow', translation: 'Corvo', note: '', kind: 'name', source: 'analyze' }]
+    stored = { ...STORED, stages: { ...STORED.stages, analyze: { ...STORED.stages.analyze, style_notes: 'Plain prose.' } } }
+    run = analysisDone({ added: [entries[2]], proposed: 3, style_notes: 'Plain prose.' })
+    await act(() => vi.advanceTimersByTimeAsync(ANALYSIS_POLL_MS))
     expect(await within(sheet).findByDisplayValue('Crow')).toBeInTheDocument()
     expect(within(sheet).getAllByText(/From the analysis/)).toHaveLength(2)
     expect(within(sheet).getByLabelText('Style notes')).toHaveValue('Plain prose.')
@@ -183,9 +194,11 @@ describe('Glossary and style sheet', () => {
   })
 
   it('saves the changes first with "Save and analyze"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const server = api({
       [`PUT ${BASE}/glossary`]: async (r: Request) => (await r.json()) as unknown,
-      [`POST ${BASE}/analyze`]: { added: [], proposed: 2, style_notes: '', sampled_blocks: 4, sampled_tokens: 300, batches: 1 },
+      [`POST ${BASE}/analyze`]: jsonResponse(202, analysisRun()),
+      [`GET ${BASE}/analysis`]: analysisDone({ added: [], proposed: 2 }),
     })
     const { sheet } = await openSheet()
     // Toasts of earlier tests may still be on screen.
@@ -198,6 +211,7 @@ describe('Glossary and style sheet', () => {
     expect(server.fetch.mock.calls.findIndex(([r]) => r.url.endsWith('/glossary') && r.method === 'PUT')).toBeLessThan(
       server.fetch.mock.calls.findIndex(([r]) => r.url.endsWith('/analyze')),
     )
+    await act(() => vi.advanceTimersByTimeAsync(ANALYSIS_POLL_MS))
     expect(await screen.findByText('Analysis done: 0 new glossary entries')).toBeInTheDocument()
     expect(screen.getByText('2 proposed.')).toBeInTheDocument()
     expect(savedToasts()).toBeLessThanOrEqual(before)

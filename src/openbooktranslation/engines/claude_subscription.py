@@ -226,6 +226,10 @@ class ClaudeSubscriptionEngine:
         """Where the ``claude`` command is (``engines/locate.py``), or ``None``."""
         return find_cli(CLAUDE_CLI, self.cli_path, which=self._which)
 
+    def configured(self) -> bool:
+        """Whether ``claude`` is found (its sign-in is only known to :meth:`health`)."""
+        return self.locate() is not None
+
     async def health(self) -> EngineHealth:
         if self.locate() is None:
             return EngineHealth(

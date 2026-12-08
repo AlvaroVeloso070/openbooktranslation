@@ -53,7 +53,6 @@ export function TranslatePage() {
 function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Promise<ProjectOut | null> }) {
   const [inspector, setInspector] = useState(false)
   const [glossaryOpen, setGlossaryOpen] = useState(false)
-  const run = useTranslateRun(book, reload)
   const pipeline = usePipeline(book.slug)
   const glossary = useGlossary(book.slug)
   const tt = useT()
@@ -64,7 +63,8 @@ function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Pro
     const [config] = await Promise.all([api.pipeline(book.slug, { toast: false }).catch(() => null), glossary.reload(), reload()])
     if (config) pipeline.setConfig(config)
   }
-  const analysis = useAnalysis(book.slug, refresh)
+  const analysis = useAnalysis(book, refresh)
+  const run = useTranslateRun(book, reload, analysis.running)
 
   // A run that starts with the analysis changes the glossary and the style notes too.
   const analyzeStage = run.state.stages.analyze?.status
@@ -103,7 +103,7 @@ function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Pro
             entries={glossary.entries}
             config={pipeline.config}
             analysis={analysis}
-            jobRunning={run.busy}
+            jobRunning={run.jobRunning}
             onEdit={() => setGlossaryOpen(true)}
           />
           <ProgressPanel book={book} run={run} />
@@ -126,7 +126,14 @@ function TranslateScreen({ book, reload }: { book: ProjectOut; reload: () => Pro
           void reload()
         }}
       />
-      <GlossarySheet book={book} open={glossaryOpen} onOpenChange={setGlossaryOpen} analysis={analysis} jobRunning={run.busy} onSaved={() => void refresh()} />
+      <GlossarySheet
+        book={book}
+        open={glossaryOpen}
+        onOpenChange={setGlossaryOpen}
+        analysis={analysis}
+        jobRunning={run.jobRunning}
+        onSaved={() => void refresh()}
+      />
     </>
   )
 }
@@ -246,6 +253,18 @@ function Controls({ run, pct }: { run: TranslateRun; pct: number }) {
   const { controls, pending } = run
   const active = status === 'running' || status === 'paused'
   const spin = (action: string) => (pending === action ? <Loader2 className="animate-spin" /> : null)
+  // While the analysis runs, the button that is off says why.
+  const waits = (button: ReactNode) =>
+    run.analyzing ? (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span>{button}</span>
+        </TooltipTrigger>
+        <TooltipContent>{t.waitsForAnalysis}</TooltipContent>
+      </Tooltip>
+    ) : (
+      button
+    )
   return (
     <div className="ml-auto flex items-center gap-2">
       {active && (
@@ -263,13 +282,17 @@ function Controls({ run, pct }: { run: TranslateRun; pct: number }) {
           {spin('pause') ?? <Pause />} {t.pause}
         </Button>
       ) : status === 'paused' ? (
-        <Button className="min-w-28" disabled={!controls.resume} onClick={run.resume}>
-          {spin('resume') ?? <Play />} {t.resume}
-        </Button>
+        waits(
+          <Button className="min-w-28" disabled={!controls.resume} onClick={run.resume}>
+            {spin('resume') ?? <Play />} {t.resume}
+          </Button>,
+        )
       ) : run.remaining > 0 || run.overall.total === 0 ? (
-        <Button className="min-w-36" disabled={!controls.start} onClick={() => void run.start()}>
-          {spin('start') ?? <Play />} {pct > 0 ? t.continueTranslation : t.startTranslation}
-        </Button>
+        waits(
+          <Button className="min-w-36" disabled={!controls.start} onClick={() => void run.start()}>
+            {spin('start') ?? <Play />} {pct > 0 ? t.continueTranslation : t.startTranslation}
+          </Button>,
+        )
       ) : null}
     </div>
   )

@@ -753,6 +753,38 @@ async def test_fake_mode_simulates_ollama_and_its_model(fake_client: httpx.Async
     assert (await client.get("/api/engines/ollama/models/recommended")).json()["installed"] is True
 
 
+async def test_fake_mode_reports_configured_from_the_simulation(
+    fake_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    async def configured() -> dict[str, bool | None]:
+        engines = (await fake_client.get("/api/engines")).json()
+        return {engine["id"]: engine["configured"] for engine in engines}
+
+    assert await configured() == {
+        "claude-subscription": False,
+        "anthropic-api": False,
+        "codex-cli": False,
+        "gemini-cli": False,
+        "ollama": False,
+        "fake": True,
+    }
+    plan = (await fake_client.get("/api/engines/codex-cli/install-plan")).json()
+    await fake_client.post(
+        "/api/engines/codex-cli/install",
+        json={"recipe_id": plan["recipe"]["id"]},
+        headers=WITH_ORIGIN,
+    )
+    await fake_client.get("/api/engines/codex-cli/install/events")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-e2e-not-a-real-key-0000")
+
+    after = await configured()
+    # Installed counts as set up; the sign-in is the health check's to tell.
+    assert (after["codex-cli"], after["anthropic-api"]) == (True, True)
+    assert await health(fake_client, "codex-cli") == "auth_required"
+
+
 async def test_fake_mode_leaves_other_engines_alone(fake_client: httpx.AsyncClient) -> None:
     api = (await fake_client.get("/api/engines/anthropic-api/install-plan")).json()
 

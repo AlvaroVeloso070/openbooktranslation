@@ -30,6 +30,12 @@ describe('runControls', () => {
     }
   })
 
+  it('offers nothing while the analysis runs', () => {
+    for (const status of [null, 'completed', 'paused'] as const) {
+      expect(Object.values(state(status, { analyzing: true }))).toEqual([false, false, false, false])
+    }
+  })
+
   it('offers nothing for a job another process runs', () => {
     expect(state('running', { running: false })).toEqual({
       start: false,

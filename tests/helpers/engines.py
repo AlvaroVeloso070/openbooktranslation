@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -51,12 +52,23 @@ class JsonEngine(HookEngine):
     """A :class:`HookEngine` (``prefix`` translations) whose :meth:`complete_json` answers
     with ``respond(system, user, schema)``: a dict (validated like real output), a raw string
     (parsed), a model instance, or an exception to raise. Every call is logged in
-    ``json_log`` as ``(system, user payload decoded from JSON when possible, schema)``."""
+    ``json_log`` as ``(system, user payload decoded from JSON when possible, schema)``.
+
+    :meth:`hold_json` holds the JSON calls in flight until the test lets them go."""
 
     def __init__(self, respond: JsonResponder, hook: Hook | None = None, **kwargs: Any) -> None:
         super().__init__(hook, **kwargs)
         self.respond = respond
         self.json_log: list[tuple[str, Any, type[BaseModel]]] = []
+        self.json_gate: asyncio.Event | None = None
+        self.json_waiting = asyncio.Event()
+        """Set once a JSON call waits on the gate."""
+
+    def hold_json(self) -> asyncio.Event:
+        """Make the next JSON calls wait until the returned event is set."""
+        self.json_gate = asyncio.Event()
+        self.json_waiting = asyncio.Event()
+        return self.json_gate
 
     async def complete_json[M: BaseModel](
         self,
@@ -72,6 +84,9 @@ class JsonEngine(HookEngine):
         except ValueError:
             payload = user
         self.json_log.append((system, payload, schema))
+        if self.json_gate is not None:
+            self.json_waiting.set()
+            await self.json_gate.wait()
         answer = self.respond(system, user, schema)
         if isinstance(answer, BaseException):
             raise answer
