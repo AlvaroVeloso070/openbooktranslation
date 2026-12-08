@@ -125,3 +125,15 @@ export function formatRemaining(ms: number | null): string {
   if (rounded === 60) return t.about(`${hours + 1} h`)
   return t.about(rounded ? `${hours} h ${rounded} min` : `${hours} h`)
 }
+
+/** A time spent: "45 s", "12 min", "2 h 05 min", "1 d 3 h". */
+export function formatDuration(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  if (seconds < 60) return `${seconds} s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} h ${String(minutes % 60).padStart(2, '0')} min`
+  const days = Math.floor(hours / 24)
+  return hours % 24 ? `${days} d ${hours % 24} h` : `${days} d`
+}

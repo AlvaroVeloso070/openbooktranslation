@@ -136,6 +136,7 @@ async def project_details(project: Project) -> ProjectOut:
         analyzed_at=info.analyzed_at,
         findings=await repo.finding_summary(),
         metadata=await metadata_out(project),
+        durations=await repo.stage_durations(),
     )
 
 

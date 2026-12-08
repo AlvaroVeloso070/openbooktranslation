@@ -30,6 +30,7 @@ from openbooktranslation.storage.repository import (
     JobRecord,
     JobStatus,
     RevisionRecord,
+    StageDurations,
     StatusCounts,
     TranslationStatus,
     UsageSummary,
@@ -386,6 +387,10 @@ class ProjectOut(ProjectSummaryOut):
     """QA findings over the whole book."""
     metadata: BookMetadataOut
     """The title and authors in the target language (and the name of the exports)."""
+    durations: StageDurations
+    """How long the analysis, the translation and the review ran, over all the book's jobs,
+    pauses left out; with the stage running now and since when (its time is not in the sums).
+    Zero for books translated before this was recorded."""
 
 
 # ---------------------------------------------------------------- quality (E07)

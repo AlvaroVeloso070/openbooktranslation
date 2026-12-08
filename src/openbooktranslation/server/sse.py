@@ -4,8 +4,9 @@ engine setup tasks (an install, an Ollama model download: :func:`task_event_stre
 The stream is:
 
 1. a ``snapshot`` message (no ``id``): the job row, its progress counts, whether this server
-   runs it and, on a new connection, the job's recent ``chunk.completed`` and lifecycle events
-   (:func:`recent_rate_events`), so a late subscriber catches up at once, speed included;
+   runs it and, on a new connection, the job's recent ``chunk.completed``, ``review.progress``,
+   ``stage.*`` and lifecycle events (:func:`recent_events`), so a late subscriber catches up at
+   once: speed, the review's progress and the running stage included;
 2. when the request has a ``Last-Event-ID`` from this server run, the job's events after it,
    replayed from the bus's in-memory ring buffer;
 3. live events (``event:`` is the event type, ``id:`` is ``<run>-<seq>``, ``data:`` the event
@@ -36,12 +37,22 @@ from openbooktranslation.storage.repository import TERMINAL_JOB_STATUSES
 HEARTBEAT_INTERVAL = 15.0
 RETRY_MS = 3000
 RECENT_CHUNKS = 32
-"""How many ``chunk.completed`` events a new subscriber gets in its snapshot (the web UI
-measures the speed over the last 24)."""
-RATE_EVENTS: frozenset[EventType] = frozenset(
-    {"chunk.completed", "job.started", "job.paused", "job.resumed"}
+"""How many ``chunk.completed`` (and ``review.progress``) events a new subscriber gets in its
+snapshot (the web UI measures the speed over the last 24)."""
+SNAPSHOT_EVENTS: frozenset[EventType] = frozenset(
+    {
+        "chunk.completed",
+        "review.progress",
+        "job.started",
+        "job.paused",
+        "job.resumed",
+        "stage.started",
+        "stage.completed",
+        "stage.failed",
+    }
 )
-"""The events the speed is measured from: the chunks done, and the pauses to leave out."""
+"""The events a new subscriber gets in its snapshot: the chunks translated and reviewed with the
+pauses to leave out (the speeds), and the stages (what runs now)."""
 SleepFn = Callable[[float], Awaitable[None]]
 
 
@@ -72,17 +83,20 @@ def parse_last_event_id(value: str | None, run_id: str) -> int | None:
     return int(seq)
 
 
-def recent_rate_events(
+def recent_events(
     bus: EventBus, *, project: str, job_id: int, chunks: int = RECENT_CHUNKS
 ) -> list[Event]:
-    """The job's kept :data:`RATE_EVENTS`, oldest first, from its ``chunks``-th last
-    ``chunk.completed`` on (a pause before that one no longer matters)."""
+    """The job's kept :data:`SNAPSHOT_EVENTS`, oldest first, from its ``chunks``-th last
+    ``chunk.completed`` on (a pause before that one no longer matters), with only the last
+    ``chunks`` ``review.progress``."""
     kept, _complete = bus.since(0, project=project, job_id=job_id)
-    events = [event for event in kept if event.type in RATE_EVENTS]
+    events = [event for event in kept if event.type in SNAPSHOT_EVENTS]
     starts = [i for i, event in enumerate(events) if event.type == "chunk.completed"]
     if len(starts) > chunks:
         events = events[starts[-chunks] :]
-    return events
+    reviewed = [i for i, event in enumerate(events) if event.type == "review.progress"]
+    dropped = set(reviewed[:-chunks])
+    return [event for i, event in enumerate(events) if i not in dropped]
 
 
 async def job_snapshot(
@@ -124,7 +138,7 @@ async def job_event_stream(
     after = parse_last_event_id(last_event_id, run_id)
     # Taken right after subscribing, with no await between: the kept events and the ones queued
     # for this subscription do not overlap.
-    recent = recent_rate_events(bus, project=project.slug, job_id=job_id) if after is None else []
+    recent = recent_events(bus, project=project.slug, job_id=job_id) if after is None else []
     getter: asyncio.Future[Event] | None = None
     ticker: asyncio.Future[Any] | None = None
     stop = asyncio.ensure_future((stopping or asyncio.Event()).wait())

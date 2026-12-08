@@ -2289,6 +2289,7 @@ export interface components {
             analyzed_at: string | null;
             findings: components["schemas"]["FindingSummary"];
             metadata: components["schemas"]["BookMetadataOut"];
+            durations: components["schemas"]["StageDurations"];
         };
         /** ProjectSummaryOut */
         ProjectSummaryOut: {
@@ -2540,6 +2541,32 @@ export interface components {
              */
             restart_required: boolean;
         };
+        /**
+         * StageDurations
+         * @description How long the stages of a book's jobs ran, summed over all its jobs. Pauses are not
+         *     counted: a pause ends a stage's run and resuming starts another.
+         */
+        StageDurations: {
+            /**
+             * Analyze Ms
+             * @default 0
+             */
+            analyze_ms: number;
+            /**
+             * Translate Ms
+             * @default 0
+             */
+            translate_ms: number;
+            /**
+             * Review Ms
+             * @default 0
+             */
+            review_ms: number;
+            /** Current Stage */
+            current_stage?: ("analyze" | "translate" | "review") | null;
+            /** Current Started At */
+            current_started_at?: string | null;
+        };
         /** StagesConfig */
         StagesConfig: {
             /**
@@ -2789,7 +2816,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "job.started" | "job.progress" | "chunk.completed" | "chunk.failed" | "job.paused" | "job.resumed" | "job.completed" | "job.failed" | "job.cancelled" | "stage.started" | "stage.completed" | "stage.failed" | "chunk.revised";
+            type: "job.started" | "job.progress" | "chunk.completed" | "chunk.failed" | "job.paused" | "job.resumed" | "job.completed" | "job.failed" | "job.cancelled" | "stage.started" | "stage.completed" | "stage.failed" | "chunk.revised" | "review.progress";
             /** Project */
             project: string;
             /** Job Id */

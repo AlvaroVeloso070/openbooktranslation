@@ -248,11 +248,22 @@ class LLMReviewer:
         budget = max(1, self.config.stages.translate.chunk_tokens // 2)
         chunks = make_chunks(blocks, budget)
         logger.info("LLM review: %d block(s) in %d chunk(s)", len(blocks), len(chunks))
+        done = 0
+        self._progress(done, len(blocks), 0, outcome)
         for chunk in chunks:
             if self._should_stop():
                 outcome.stopped = True
                 return
             await self._review(chunk, outcome)
+            done += len(chunk.blocks)
+            self._progress(done, len(blocks), len(chunk.blocks), outcome)
+
+    def _progress(self, done: int, total: int, blocks: int, outcome: ReviewOutcome) -> None:
+        """``review.progress``: sent after every chunk, whatever came of it."""
+        self._emit(
+            "review.progress",
+            {"done": done, "total": total, "blocks": blocks, "corrected": len(outcome.revised)},
+        )
 
     async def _review(self, chunk: Chunk[BlockRecord], outcome: ReviewOutcome) -> None:
         blocks = list(chunk.blocks)

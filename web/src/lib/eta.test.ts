@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { useLocale } from '@/i18n'
-import { createEta, estimate, formatRemaining, pauseEta, rate, recordChunk, resumeEta, type EtaState } from './eta'
+import { createEta, estimate, formatDuration, formatRemaining, pauseEta, rate, recordChunk, resumeEta, type EtaState } from './eta'
 
 function feed(state: EtaState, samples: [number, number][]): EtaState {
   return samples.reduce((s, [at, tokens]) => recordChunk(s, { at, tokens }), state)
@@ -152,5 +152,16 @@ describe('formatRemaining in other languages', () => {
     useLocale.setState({ locale: 'es' })
     expect(formatRemaining(12 * 60_000)).toBe('Quedan unos 12 min')
     expect(formatRemaining(20_000)).toBe('Falta menos de un minuto')
+  })
+})
+
+describe('formatDuration', () => {
+  it('says seconds, minutes, hours and days', () => {
+    expect(formatDuration(-5)).toBe('0 s')
+    expect(formatDuration(45_400)).toBe('45 s')
+    expect(formatDuration(12 * 60_000 + 59_000)).toBe('12 min')
+    expect(formatDuration((2 * 60 + 5) * 60_000)).toBe('2 h 05 min')
+    expect(formatDuration(27 * 3_600_000)).toBe('1 d 3 h')
+    expect(formatDuration(48 * 3_600_000)).toBe('2 d')
   })
 })

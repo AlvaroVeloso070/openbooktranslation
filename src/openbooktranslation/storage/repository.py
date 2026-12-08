@@ -211,6 +211,25 @@ class JobRecord(BaseModel):
     finished_at: datetime | None
 
 
+TimedStage = Literal["analyze", "translate", "review"]
+"""The stages whose running time is recorded (``stage_times``)."""
+
+
+class StageDurations(BaseModel):
+    """How long the stages of a book's jobs ran, summed over all its jobs. Pauses are not
+    counted: a pause ends a stage's run and resuming starts another."""
+
+    model_config = ConfigDict(frozen=True)
+
+    analyze_ms: int = 0
+    """The analysis and the metadata suggestion before translating."""
+    translate_ms: int = 0
+    review_ms: int = 0
+    current_stage: TimedStage | None = None
+    """The stage running now, if any (its time so far is not in the sums)."""
+    current_started_at: datetime | None = None
+
+
 DismissedBy = Literal["user", "review"]
 
 
@@ -1188,6 +1207,76 @@ class Repository:
 
     async def get_job(self, job_id: int) -> JobRecord:
         return await self._read(lambda conn: self._get_job(conn, job_id))
+
+    # ------------------------------------------------------------ stage times
+
+    async def start_stage(self, job_id: int, stage: TimedStage) -> int:
+        """Record that ``stage`` of job ``job_id`` starts running now; returns the run's id."""
+        stamp = _ts(self.clock())
+
+        def insert(conn: sqlite3.Connection) -> int:
+            cursor = conn.execute(
+                "INSERT INTO stage_times (job_id, stage, started_at) VALUES (?, ?, ?)",
+                (job_id, stage, stamp),
+            )
+            return cursor.lastrowid or 0
+
+        return await self._write(insert)
+
+    async def end_stage(self, run_id: int) -> None:
+        """Record that the stage run ``run_id`` (from :meth:`start_stage`) ends now."""
+        stamp = _ts(self.clock())
+        await self._write(
+            lambda conn: conn.execute(
+                "UPDATE stage_times SET ended_at = ? WHERE id = ?", (stamp, run_id)
+            )
+        )
+
+    async def close_open_stages(self) -> int:
+        """End the stage runs a crash left open (crash recovery, before blocks are reset):
+        at the job's last recorded activity (a translation saved or started, a revision, an
+        engine call), or where the run started when there is none. Returns the count."""
+
+        def update(conn: sqlite3.Connection) -> int:
+            cursor = conn.execute(
+                "UPDATE stage_times SET ended_at = MAX(started_at,"
+                " COALESCE((SELECT MAX(updated_at) FROM translations t"
+                "  WHERE t.job_id = stage_times.job_id), started_at),"
+                " COALESCE((SELECT MAX(created_at) FROM revisions r"
+                "  WHERE r.job_id = stage_times.job_id), started_at),"
+                " COALESCE((SELECT MAX(created_at) FROM usage u"
+                "  WHERE u.job_id = stage_times.job_id), started_at))"
+                " WHERE ended_at IS NULL"
+            )
+            return cursor.rowcount
+
+        return await self._write(update)
+
+    async def stage_durations(self) -> StageDurations:
+        """How long each stage ran, over all the book's jobs (see :class:`StageDurations`)."""
+
+        def query(conn: sqlite3.Connection) -> StageDurations:
+            totals: dict[str, float] = {"analyze": 0.0, "translate": 0.0, "review": 0.0}
+            current: tuple[TimedStage, datetime] | None = None
+            rows = conn.execute(
+                "SELECT stage, started_at, ended_at FROM stage_times ORDER BY id"
+            ).fetchall()
+            for stage, started, ended in rows:
+                start = datetime.fromisoformat(started)
+                if ended is None:
+                    current = (stage, start)
+                    continue
+                seconds = (datetime.fromisoformat(ended) - start).total_seconds()
+                totals[stage] += max(0.0, seconds)
+            return StageDurations(
+                analyze_ms=round(totals["analyze"] * 1000),
+                translate_ms=round(totals["translate"] * 1000),
+                review_ms=round(totals["review"] * 1000),
+                current_stage=None if current is None else current[0],
+                current_started_at=None if current is None else current[1],
+            )
+
+        return await self._read(query)
 
     async def jobs(self) -> list[JobRecord]:
         """Every job, newest first."""

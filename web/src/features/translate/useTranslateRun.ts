@@ -28,6 +28,7 @@ import {
   ratesFromEvents,
   remainingBlocks,
   remainingTokens,
+  reviewView,
   type FailedGroup,
   type Rates,
 } from './runView'
@@ -163,6 +164,13 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
   const eta = estimate(rates.tokens, remainingTokens(book), 0)
   const blocksPerMs = rate(rates.blocks)
   const paragraphsPerMinute = blocksPerMs === null ? null : blocksPerMs * 60_000
+  const reviewState = reviewView(state.stages.review, state.review, state.revised, book.durations)
+  const reviewedPerMs = rate(rates.review)
+  const review = reviewState && {
+    ...reviewState,
+    eta: estimate(rates.review, reviewState.total - reviewState.done, 0),
+    perMinute: reviewedPerMs === null ? null : reviewedPerMs * 60_000,
+  }
 
   useEffect(() => {
     streamFailures.current = { job: jobId, count: state.failedChunks.length }
@@ -232,6 +240,8 @@ export function useTranslateRun(book: ProjectOut, reload: () => Promise<ProjectO
     remaining,
     eta,
     paragraphsPerMinute,
+    /** The review stage (its bar, time left and speed), or `null` before it starts. */
+    review,
     feed,
     failures,
     retrying,

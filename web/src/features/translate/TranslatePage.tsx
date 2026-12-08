@@ -24,7 +24,7 @@ import { getT, useT } from '@/i18n'
 import { api } from '@/lib/api/client'
 import type { PipelineConfig, ProjectOut } from '@/lib/api/types'
 import { originalAuthors, originalTitle, shownAuthors, shownTitle } from '@/lib/bookTitle'
-import { formatRemaining } from '@/lib/eta'
+import { formatDuration, formatRemaining } from '@/lib/eta'
 import { BOOK_FORMAT_LABEL, formatClock, formatCompact, formatDate, formatNumber, langName } from '@/lib/format'
 import { loadAutoResume, saveAutoResume } from '@/lib/run'
 import { useNow } from '@/lib/useNow'
@@ -36,7 +36,7 @@ import { AnalysisCard } from './AnalysisCard'
 import { ChapterList } from './ChapterList'
 import { EngineModelSelect } from './EngineModelSelect'
 import { AuthNotice, DoneNotice, FailedNotice, Notice, RateLimitNotice } from './Notices'
-import { costText, percentOf, percentText, phaseText, runPhase } from './runView'
+import { costText, percentOf, percentText, phaseText, runPhase, stageTimes } from './runView'
 import { usePipeline } from './usePipeline'
 import { useTranslateRun, type TranslateRun } from './useTranslateRun'
 
@@ -299,6 +299,13 @@ function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
   const paused = phase === 'paused' || phase === 'rate_limited' || phase === 'auth_required'
   const usage = book.usage
   const reconnecting = !state.closed && !state.connected && state.reconnects > 0
+  const { review } = run
+  // The review runs: its own line below has the time left and the speed.
+  const reviewing = review !== null && review.status !== 'done'
+  // A review from an earlier run shows only once the whole book is translated again.
+  const showReview = review !== null && (reviewing || run.remaining === 0)
+  const speed = reviewing ? review.perMinute : run.paragraphsPerMinute
+  const times = stageTimes(book.durations, now)
 
   useEffect(() => {
     // Engines (and their capabilities) for the cost line and the effort control.
@@ -365,14 +372,14 @@ function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
           />
           <div className="pb-1">
             <p className="text-[0.95rem] text-foreground/85" data-testid="run-status">
-              {phaseText(phase, book, overall.failed)}
+              {phaseText(phase, book, overall.failed, reviewing)}
             </p>
             <p className="text-[0.88rem] text-muted-foreground" data-testid="run-count">
               {t.paragraphCount(formatNumber(overall.done), formatNumber(overall.total))}
             </p>
           </div>
         </div>
-        {(running || paused) && (
+        {(running || paused) && !reviewing && (
           <div className="pb-1 text-right" data-testid="time-left">
             <p className="text-[0.95rem] text-foreground/85">{paused ? t.paused : formatRemaining(eta.remainingMs)}</p>
             <p className="text-[0.88rem] text-muted-foreground">
@@ -383,11 +390,13 @@ function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
       </div>
 
       <div role="progressbar" aria-label={t.bookTranslated} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct)} className="mt-5">
-        <Bar value={pct} active={running} className="h-1.5" />
+        <Bar value={pct} active={running && !reviewing} className="h-1.5" />
       </div>
 
+      {showReview && <ReviewProgress review={review} running={running} paused={paused} now={now} />}
+
       <dl className="mt-5 grid grid-cols-2 gap-4 text-[0.85rem] md:grid-cols-4">
-        <Stat term={t.stats.speed}>{running && run.paragraphsPerMinute !== null ? t.perMinute(formatNumber(run.paragraphsPerMinute)) : '—'}</Stat>
+        <Stat term={reviewing ? t.review.speed : t.stats.speed}>{running && speed !== null ? t.perMinute(formatNumber(speed)) : '—'}</Stat>
         <Stat term={t.stats.sent}>
           <AnimatedNumber value={usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens} format={(n) => formatCompact(Math.round(n))} />{' '}
           {t.tokens}
@@ -398,12 +407,79 @@ function ProgressPanel({ book, run }: { book: ProjectOut; run: TranslateRun }) {
         <Stat term={t.stats.cost}>{costText(usage, engine)}</Stat>
       </dl>
 
+      {times && (
+        <div role="group" className="mt-4" aria-label={t.times.title} data-testid="stage-times">
+          <dl className="flex flex-wrap gap-x-6 gap-y-1 text-[0.85rem]">
+            <TimeStat term={t.times.translation}>{formatDuration(times.translation)}</TimeStat>
+            {(times.review > 0 || review !== null) && <TimeStat term={t.times.review}>{formatDuration(times.review)}</TimeStat>}
+            <TimeStat term={t.times.total}>
+              {formatDuration(times.total)}
+              {times.preparation >= 1000 && <span className="text-muted-foreground"> ({t.times.withPreparation(formatDuration(times.preparation))})</span>}
+            </TimeStat>
+          </dl>
+        </div>
+      )}
+
       {(override || reconnecting) && (
         <p className="mt-4 text-[0.82rem] text-muted-foreground" role="status">
           {reconnecting ? t.reconnecting : t.demoMode}
         </p>
       )}
     </section>
+  )
+}
+
+/** The review's own bar under the translation's: the checks, then the LLM pass with its time left. */
+function ReviewProgress({ review, running, paused, now }: { review: NonNullable<TranslateRun['review']>; running: boolean; paused: boolean; now: number }) {
+  const t = useT().translate
+  const corrected = review.corrected ? ` · ${t.review.corrected(review.corrected)}` : ''
+  const line =
+    review.status === 'checking'
+      ? t.review.checking
+      : review.status === 'running'
+        ? t.review.count(formatNumber(review.done), formatNumber(review.total)) + corrected
+        : t.review.done + corrected
+  const { remainingMs } = review.eta
+  return (
+    <div className="mt-6" data-testid="review-progress">
+      <div className="flex items-end justify-between gap-6">
+        <div>
+          <p className="text-[0.95rem] text-foreground/85">
+            {t.review.title}
+            {review.pct !== null && <span className="tabular text-muted-foreground"> · {review.status === 'done' ? 100 : Math.floor(review.pct)}%</span>}
+          </p>
+          <p className="text-[0.88rem] text-muted-foreground">{line}</p>
+        </div>
+        {review.status === 'running' && (running || paused) && (
+          <div className="text-right" data-testid="review-time-left">
+            <p className="text-[0.95rem] text-foreground/85">{paused ? t.paused : formatRemaining(remainingMs)}</p>
+            <p className="text-[0.88rem] text-muted-foreground">
+              {paused ? t.timeLeftOnResume : remainingMs !== null ? t.doneAround(formatClock(now + remainingMs)) : t.measuring}
+            </p>
+          </div>
+        )}
+      </div>
+      <div
+        role="progressbar"
+        aria-label={t.review.bar}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={review.pct === null ? undefined : Math.floor(review.pct)}
+        aria-valuetext={review.pct === null ? t.review.checking : undefined}
+        className="mt-3"
+      >
+        <Bar value={review.pct ?? 100} active={running && review.status !== 'done'} tone={review.pct === null ? 'muted' : 'ok'} />
+      </div>
+    </div>
+  )
+}
+
+function TimeStat({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="flex gap-2">
+      <dt className="text-faint">{term}</dt>
+      <dd className="tabular text-foreground/85">{children}</dd>
+    </div>
   )
 }
 

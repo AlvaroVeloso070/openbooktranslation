@@ -42,7 +42,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -80,6 +81,7 @@ from openbooktranslation.storage.repository import (
     BlockRecord,
     JobRecord,
     JobStatus,
+    TimedStage,
     TranslationStatus,
 )
 
@@ -294,6 +296,9 @@ class JobManager:
         return True
 
     async def _recover(self, project: Project) -> RecoveryReport:
+        # Before the reset, which stamps the blocks it touches: the stage runs end at the
+        # job's last real activity.
+        await project.repo.close_open_stages()
         reset = await project.repo.reset_stale_in_progress()
         interrupted = await project.repo.interrupt_running_jobs()
         self._recovered.add(project.paths.root)
@@ -697,9 +702,11 @@ class JobManager:
                 should_stop=lambda: handle.stop is not None,
                 embedder=self._context_embedder(config),
             )
-            outcome = await runner.run()
+            async with self._timed(handle, "translate"):
+                outcome = await runner.run()
             if outcome == "completed" and config.stages.review.enabled:
-                outcome = await self._review(handle, config, engine, glossary)
+                async with self._timed(handle, "review"):
+                    outcome = await self._review(handle, config, engine, glossary)
         except RateLimited as exc:
             resume_after = (
                 None
@@ -732,6 +739,17 @@ class JobManager:
         self._publish(handle, "job.completed", **progress_data(counts))
         return record
 
+    @asynccontextmanager
+    async def _timed(self, handle: JobHandle, stage: TimedStage) -> AsyncGenerator[None]:
+        """Record how long ``stage`` runs (``stage_times``): a pause, a failure or a stop
+        ends the run too."""
+        repo = handle.project.repo
+        run_id = await repo.start_stage(handle.job_id, stage)
+        try:
+            yield
+        finally:
+            await repo.end_stage(run_id)
+
     async def _analyze_first(
         self, handle: JobHandle, config: PipelineConfig, engine: Engine
     ) -> PipelineConfig:
@@ -744,13 +762,14 @@ class JobManager:
             return config
         self._publish(handle, "stage.started", stage="analyze")
         try:
-            result = await run_analysis(
-                project,
-                engine,
-                config,
-                clock=self._clock,
-                embedder=self._analysis_embedder(config),
-            )
+            async with self._timed(handle, "analyze"):
+                result = await run_analysis(
+                    project,
+                    engine,
+                    config,
+                    clock=self._clock,
+                    embedder=self._analysis_embedder(config),
+                )
         except (RateLimited, AuthRequired):
             raise
         except EngineError as exc:
@@ -784,7 +803,8 @@ class JobManager:
             return
         self._publish(handle, "stage.started", stage="metadata")
         try:
-            outcome = await suggest_metadata(project, engine, config, mode="insert")
+            async with self._timed(handle, "analyze"):
+                outcome = await suggest_metadata(project, engine, config, mode="insert")
         except EngineError as exc:
             logger.warning("title suggestion for %s failed: %s", project.slug, exc)
             self._publish(

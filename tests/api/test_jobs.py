@@ -20,10 +20,10 @@ from openbooktranslation.engines.errors import RateLimited
 from openbooktranslation.pipeline.events import EventBus
 from openbooktranslation.pipeline.jobs import JobManager
 from openbooktranslation.server.sse import (
-    RATE_EVENTS,
+    SNAPSHOT_EVENTS,
     job_event_stream,
     parse_last_event_id,
-    recent_rate_events,
+    recent_events,
     sse_message,
 )
 from openbooktranslation.storage.project import Project
@@ -87,9 +87,17 @@ async def test_start_then_the_stream_has_snapshot_progress_and_completion(
     assert (job["engine"], job["scope"]) == ("fake", None)
     stream = asyncio.create_task(read_stream(api, events_url(project, job["id"])))
     await api.sleep.wait_for_calls(1)  # the stream is live
+    await asyncio.wait_for(gate.reached.wait(), 10)
+    running = (await api.client.get(f"/api/projects/{project.slug}")).json()["durations"]
     gate.opened.set()
     messages = await asyncio.wait_for(stream, 10)
+    durations = (await api.client.get(f"/api/projects/{project.slug}")).json()["durations"]
 
+    # The translation runs: its time so far is not in the sums yet.
+    assert (running["current_stage"], running["translate_ms"]) == ("translate", 0)
+    assert running["current_started_at"] is not None
+    assert durations["current_stage"] is None
+    assert durations["translate_ms"] >= 0
     snapshot = messages[0]
     assert snapshot["event"] == "snapshot"
     assert "id" not in snapshot
@@ -362,7 +370,7 @@ async def test_a_new_stream_gets_the_recent_chunks_in_its_snapshot(
     assert types[0] == "job.started"
     assert types[-1] == "job.paused"
     assert "chunk.completed" in types
-    assert set(types) <= RATE_EVENTS
+    assert set(types) <= SNAPSHOT_EVENTS
     assert {event["job_id"] for event in recent} == {job["id"]}
     seqs = [event["seq"] for event in recent]
     assert seqs == sorted(seqs)
@@ -370,7 +378,7 @@ async def test_a_new_stream_gets_the_recent_chunks_in_its_snapshot(
     assert [m["event"] for m in messages[1:]] == ["job.cancelled"]
 
 
-def test_recent_rate_events_keep_the_last_chunks_of_the_job() -> None:
+def test_recent_events_keep_the_last_chunks_of_the_job() -> None:
     bus = EventBus(history_size=100)
     bus.publish("job.started", project="book", job_id=1)
     bus.publish("chunk.completed", project="book", job_id=1, tokens=1)
@@ -384,7 +392,7 @@ def test_recent_rate_events_keep_the_last_chunks_of_the_job() -> None:
     bus.publish("job.paused", project="book", job_id=1)
 
     def kept(chunks: int) -> list[tuple[str, object]]:
-        events = recent_rate_events(bus, project="book", job_id=1, chunks=chunks)
+        events = recent_events(bus, project="book", job_id=1, chunks=chunks)
         return [(event.type, event.data.get("tokens")) for event in events]
 
     assert kept(10) == [
@@ -397,7 +405,40 @@ def test_recent_rate_events_keep_the_last_chunks_of_the_job() -> None:
         ("job.paused", None),
     ]
     assert kept(2) == [("chunk.completed", 2), ("chunk.completed", 3), ("job.paused", None)]
-    assert recent_rate_events(EventBus(), project="book", job_id=1) == []
+    assert recent_events(EventBus(), project="book", job_id=1) == []
+
+
+def test_recent_events_keep_the_stages_and_the_last_review_chunks() -> None:
+    bus = EventBus(history_size=100)
+    bus.publish("job.started", project="book", job_id=1)
+    bus.publish("chunk.completed", project="book", job_id=1, tokens=1)
+    bus.publish("job.progress", project="book", job_id=1, done=1)
+    bus.publish("stage.started", project="book", job_id=1, stage="review")
+    for done in (0, 2, 4):
+        bus.publish("review.progress", project="book", job_id=1, done=done, total=4)
+    bus.publish("chunk.revised", project="book", job_id=1, block_ids=["b1"])
+    bus.publish("stage.completed", project="book", job_id=1, stage="review")
+
+    def kept(chunks: int) -> list[tuple[str, object]]:
+        events = recent_events(bus, project="book", job_id=1, chunks=chunks)
+        return [(event.type, event.data.get("done")) for event in events]
+
+    assert kept(10) == [
+        ("job.started", None),
+        ("chunk.completed", None),
+        ("stage.started", None),
+        ("review.progress", 0),
+        ("review.progress", 2),
+        ("review.progress", 4),
+        ("stage.completed", None),
+    ]
+    assert kept(1) == [
+        ("job.started", None),
+        ("chunk.completed", None),
+        ("stage.started", None),
+        ("review.progress", 4),
+        ("stage.completed", None),
+    ]
 
 
 async def test_a_last_event_id_from_another_run_is_ignored(api: Api, tmp_path: Path) -> None:

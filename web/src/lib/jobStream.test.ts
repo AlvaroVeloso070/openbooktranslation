@@ -109,6 +109,35 @@ describe('JobStream', () => {
     expect(s.status).toBe('running')
   })
 
+  it('follows the review pass, and gets it back from a new connection’s snapshot', () => {
+    const s = stream()
+    const source = MockEventSource.last
+    source.emit('snapshot', snapshot())
+    expect(s.getState().review).toBeNull()
+    source.emit('review.progress', event('review.progress', { done: 0, total: 8, blocks: 0, corrected: 0 }), 'run-1')
+    source.emit('chunk.revised', event('chunk.revised', { block_ids: ['a'] }), 'run-2')
+    source.emit('review.progress', event('review.progress', { done: 4, total: 8, blocks: 4, corrected: 1 }), 'run-3')
+    expect(s.getState().review).toEqual({ done: 4, total: 8, corrected: 1 })
+    expect(s.getState().revised).toBe(1)
+
+    // A screen opened during the review: the snapshot carries the stage and the pass so far.
+    const reopened = stream()
+    MockEventSource.last.emit('snapshot', {
+      ...snapshot(),
+      recent_events: [
+        event('chunk.completed', { block_ids: ['a'], tokens: 10 }, 1),
+        event('stage.started', { stage: 'review', llm_pass: true }, 2),
+        event('review.progress', { done: 0, total: 8, blocks: 0, corrected: 0 }, 3),
+        event('review.progress', { done: 6, total: 8, blocks: 6, corrected: 2 }, 4),
+      ],
+    })
+    const state = reopened.getState()
+    expect(state.stages.review?.status).toBe('running')
+    expect(state.review).toEqual({ done: 6, total: 8, corrected: 2 })
+    expect(state.revised).toBe(2)
+    expect(state.progress).toEqual(progress)
+  })
+
   it('reconnects with ?last_event_id= after a dropped connection', () => {
     const s = stream()
     const first = MockEventSource.last

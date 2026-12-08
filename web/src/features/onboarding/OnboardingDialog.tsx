@@ -262,7 +262,9 @@ function MeaningStep({
             checked={choice === value}
             onPick={() => onPick(value)}
             testId={`meaning-${value}`}
-            aside={value === 'onnx' && <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[0.75rem] text-foreground">{words.recommended}</span>}
+            aside={
+              value === 'onnx' && <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[0.75rem] text-foreground">{words.recommended}</span>
+            }
           />
         ))}
       </fieldset>

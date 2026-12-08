@@ -8473,6 +8473,9 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/BookMetadataOut"
+          },
+          "durations": {
+            "$ref": "#/components/schemas/StageDurations"
           }
         },
         "type": "object",
@@ -8497,7 +8500,8 @@
           "usage",
           "analyzed_at",
           "findings",
-          "metadata"
+          "metadata",
+          "durations"
         ],
         "title": "ProjectOut"
       },
@@ -9170,6 +9174,56 @@
         "title": "SettingsOut",
         "description": "The app's resolved settings. The first group is editable with ``PUT /api/settings``."
       },
+      "StageDurations": {
+        "properties": {
+          "analyze_ms": {
+            "type": "integer",
+            "title": "Analyze Ms",
+            "default": 0
+          },
+          "translate_ms": {
+            "type": "integer",
+            "title": "Translate Ms",
+            "default": 0
+          },
+          "review_ms": {
+            "type": "integer",
+            "title": "Review Ms",
+            "default": 0
+          },
+          "current_stage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "analyze",
+                  "translate",
+                  "review"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Stage"
+          },
+          "current_started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Started At"
+          }
+        },
+        "type": "object",
+        "title": "StageDurations",
+        "description": "How long the stages of a book's jobs ran, summed over all its jobs. Pauses are not\ncounted: a pause ends a stage's run and resuming starts another."
+      },
       "StagesConfig": {
         "properties": {
           "analyze": {
@@ -9655,7 +9709,8 @@
               "stage.started",
               "stage.completed",
               "stage.failed",
-              "chunk.revised"
+              "chunk.revised",
+              "review.progress"
             ],
             "title": "Type",
             "type": "string"

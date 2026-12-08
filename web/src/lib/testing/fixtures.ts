@@ -98,6 +98,7 @@ export function project(overrides: Partial<ProjectOut> = {}): ProjectOut {
     },
     analyzed_at: null,
     findings: { total: 0, blocks: 0, by_check: {}, by_severity: {} },
+    durations: { analyze_ms: 0, translate_ms: 0, review_ms: 0, current_stage: null, current_started_at: null },
     metadata: {
       language: 'pt-BR',
       title: 'Three Fables',
