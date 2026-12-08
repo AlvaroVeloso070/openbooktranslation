@@ -6,6 +6,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { ImportSheet } from '@/features/library/ImportSheet'
 import { Onboarding } from '@/features/onboarding/Onboarding'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
+import { useCloseGuard } from '@/features/system/closeGuard'
 import { QuitDialog, StoppedScreen } from '@/features/system/QuitDialog'
 import { useUpdateNotice } from '@/features/system/updateNotice'
 import { useApplyLocale, useT } from '@/i18n'
@@ -107,6 +108,7 @@ export function AppShell() {
   const reduceMotion = useAppearance((s) => s.reduceMotion)
   const stopped = useUi((s) => s.stopped)
   useUpdateNotice()
+  useCloseGuard()
 
   useEffect(() => {
     void useLibrary.getState().load()

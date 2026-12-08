@@ -14,6 +14,7 @@ export type SettingsOut = S['SettingsOut']
 export type SettingsIn = S['SettingsIn']
 export type SettingSource = S['TextSetting']['source']
 export type LogLevel = SettingsOut['log_level']
+export type WindowMode = SettingsOut['window']
 export type CredentialStatus = S['CredentialStatus']
 export type EreaderConfig = S['EreaderConfig']
 /** A JSON object, as `pipeline_defaults` and the pipeline schema are typed. */
