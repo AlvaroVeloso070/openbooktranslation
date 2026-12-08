@@ -6,9 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
 ### Added
 
 - **The app opens in a window of its own:** clicking the app's icon now opens it in a window without tabs or an address bar, like an installed app, when Chrome, Chromium, Microsoft Edge or Brave is installed (Edge always is on Windows). Closing the window quits the app. While a book is being translated, the browser first asks whether to leave; if you leave, the translation stops and continues from where it stopped the next time you open the book. **Quit** closes the window too. Without one of those browsers the app opens in a browser tab, as before. **Settings → Advanced → Open the app in** switches back to a tab, and `obt launch --browser` opens one once ([ADR 0018](docs/adr/0018-app-window-via-chromium-app-mode.md)).
+- **Meaning checks with embeddings (optional):** an embedding model compares the meaning of the original and the translation across languages, without engine requests. The checks then also flag **sentences left out of the translation, or added to it** (shown as **Meaning** in Review), and the review pass corrects exactly those parts. With it, each request can also carry the most similar passages already translated elsewhere in the book (so recurring phrases and voices stay the same), and the analysis can read varied passages instead of only chapter openings. The model runs in your own Ollama (`bge-m3`) or inside the app (the `embed` add-on, about 155 MB, and a model of about 130 MB downloaded once); none of it needs PyTorch. Turn it on in **Settings → Quality → Meaning checks**, which also downloads the model with progress, or in the new **Also check the meaning?** step of the setup assistant. It is off by default, and when the model is missing or Ollama is not running the translation goes on without it. `obt embeddings list|pull` manage the in-app models ([ADR 0017](docs/adr/0017-optional-embeddings-without-pytorch.md)).
+- **Review progress and time spent:** the Translate screen used to show 100% and "Finishing up" for as long as the review ran. The review now has a progress bar of its own, with its time left and speed, and the screen says how long the translation, the review and the whole book took (time paused waiting for a usage limit is not counted).
+- **Default engine and model in Settings:** **Settings → Translation** now opens with **Default engine and model for new books**, the same select as a book's, instead of a hint that sent you to the Engines cards. Translation comes before Engines in the settings window, and the default engine's card shows its model.
 
 ### Changed
 
@@ -18,6 +23,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Time left and speed with parallel requests:** with several requests at once, the answers arrive in bursts (requests that started together finish within seconds of each other), and the time left was measured from the time between answers: at the start of a run it could say "less than a minute" for a job of an hour, and it stayed too optimistic for a while. Each part done now reports how long its request took and how many requests are running, and the speed is measured from that.
 - **The analysis keeps showing after you switch screens:** **Run analysis** used to stop saying the book was being analyzed once you went to Review, Preview or Export and came back, while the analysis was still running; clicking it again or **Start translation** then failed with a misleading "in use by another process". The analysis now runs in the background: the Translate screen shows it running whenever you come back, says once when it is done (or why it failed), and keeps the translation from starting until it ends. For the API, `POST /api/projects/{slug}/analyze` answers 202 at once; follow it with `GET /api/projects/{slug}/analysis` or the book's `analysis` field. Starting a translation or another analysis meanwhile is a 409 `job_running`.
+- **Review rail:** clicking a chapter in the rail now lands on that chapter; on a long book the list used to scroll past it while the chapters in between loaded. Chapters with nothing in the current filter or search are dimmed in the rail instead of doing nothing when clicked.
+- **Browsers no longer offer to translate the app:** the page mixes the interface language with book text in other languages, so Chrome kept offering to translate it.
+- **Settings:** a value still being typed is saved when you close the settings window (with Escape or a click outside), and settings that were loading while you saved no longer bring back the old values.
+- **Translate:** the paragraph count and status now line up with the big percentage, and a long status is cut short instead of wrapping.
+- **Linux:** the app's icon no longer shows as a generic one in GNOME when another app left a stale icon cache; installing the shortcuts rebuilds it.
+- **Engine select:** engines that are not set up no longer show in a book's engine select, with their models, for the few seconds until their check answers.
 
 ## [0.2.0] - 2026-12-07
 
@@ -125,7 +136,8 @@ The first release (MVP).
 - The app contacts nothing by itself unless you turn on the update check; then only `pypi.org`, once a day at most.
 - PDF exports are compiled in a temporary folder that holds only the book's checked images, with no Typst packages, so a book cannot make the PDF read other files or the network; book text never becomes Typst markup. SVG images lose their links to other files first.
 
-[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/AlvaroVeloso070/openbooktranslation/compare/v0.1.0...v0.1.1

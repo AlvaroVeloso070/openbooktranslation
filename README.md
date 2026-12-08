@@ -18,7 +18,7 @@ Everything else stays on your computer: there is no account to create, no server
 
 ## Status
 
-**Alpha, version 0.2.0.** It is used to translate real books from start to end, on Linux, macOS and Windows, but it is young: expect rough edges, and file formats and settings may still change before 1.0. See [CHANGELOG.md](CHANGELOG.md) for what each release brought.
+**Alpha, version 0.3.0.** It is used to translate real books from start to end, on Linux, macOS and Windows, but it is young: expect rough edges, and file formats and settings may still change before 1.0. See [CHANGELOG.md](CHANGELOG.md) for what each release brought.
 
 **Works well today**
 
