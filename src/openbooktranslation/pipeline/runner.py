@@ -1,8 +1,11 @@
 """Run the translate stage over a project's pending and failed blocks.
 
 The runner plans chunks once (from the blocks that are ``pending`` or ``failed`` when it
-starts), then feeds them to ``engine.concurrency`` workers. Between chunks it checks whether a
-stop (pause or cancel) was requested: in-flight chunks always finish, then it stops.
+starts), then feeds them to ``engine.concurrency`` workers. Workers translate different
+documents (chapters) at once, each one its chunks in order, so every chunk still gets the
+text just before it as context (:mod:`~openbooktranslation.pipeline.scheduler`). Between
+chunks it checks whether a stop (pause or cancel) was requested: in-flight chunks always
+finish, then it stops.
 
 :class:`RateLimited` and :class:`AuthRequired` stop the dispatch of new chunks; once the
 in-flight chunks are done, the first such error is raised for the job manager to pause the
@@ -18,10 +21,11 @@ from typing import Any, Literal
 
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import AuthRequired, RateLimited
-from openbooktranslation.pipeline.chunker import Chunk, make_chunks
+from openbooktranslation.pipeline.chunker import make_chunks
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.pipeline.scheduler import ChunkScheduler, Lane
 from openbooktranslation.pipeline.stages.translate import Emit, TranslateStage
 from openbooktranslation.storage.repository import BlockRecord, Repository, StatusCounts
 
@@ -104,18 +108,25 @@ class PipelineRunner:
         self.chunks_total = len(chunks)
         logger.info("translating %d block(s) in %d chunk(s)", len(pending), len(chunks))
         await self._progress()
-        queue: list[Chunk[BlockRecord]] = list(reversed(chunks))
+        scheduler = ChunkScheduler(chunks)
         workers = min(self.config.engine.concurrency, len(chunks))
         async with asyncio.TaskGroup() as group:
             for _ in range(workers):
-                group.create_task(self._worker(queue))
+                group.create_task(self._worker(scheduler))
+        if scheduler.splits:
+            logger.info("split a long chapter %d time(s) for idle workers", scheduler.splits)
         if self._halt is not None:
             raise self._halt
         return "completed" if self.chunks_done == self.chunks_total else "stopped"
 
-    async def _worker(self, queue: list[Chunk[BlockRecord]]) -> None:
-        while queue and self._halt is None and not self._should_stop():
-            chunk = queue.pop()
+    async def _worker(self, scheduler: ChunkScheduler[BlockRecord]) -> None:
+        lane: Lane[BlockRecord] | None = None
+        while self._halt is None and not self._should_stop():
+            if not lane:
+                lane = scheduler.lane()
+                if lane is None:
+                    return
+            chunk = lane.take()
             try:
                 await self._stage.run_chunk(chunk)
             except (RateLimited, AuthRequired) as exc:

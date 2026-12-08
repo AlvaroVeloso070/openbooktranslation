@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Parallel requests keep the context:** with *Parallel requests* above 1, the requests used to take neighbouring passages of the same chapter, so a passage could be sent before the one just before it was translated, and went without it as context (a dialogue across the cut, who is speaking, how characters address each other). Now each request works on a different chapter, in order, so every passage gets the text before it, as with one request at a time. When fewer chapters are left than requests, a long chapter is split in two, and only the passage where its second half starts misses that context.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

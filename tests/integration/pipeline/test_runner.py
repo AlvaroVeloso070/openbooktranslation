@@ -490,3 +490,81 @@ async def test_concurrency_one_is_sequential(
     # Sequential: chunks are sent in reading order.
     sent = engine.sent_ids()
     assert sent == sorted(sent)
+
+
+def previous_block_context(engine: HookEngine, order: list[str]) -> dict[str, bool]:
+    """For every request but a document's first: whether its context ends with the block just
+    before it (as it was sent)."""
+    sent = {block.id: block.text for req in engine.log for block in req.blocks}
+    result: dict[str, bool] = {}
+    for req in engine.log:
+        first = req.blocks[0].id
+        position = order.index(first)
+        if position == 0 or order[position - 1][:4] != first[:4]:
+            continue  # a document's first chunk has no context
+        result[first] = bool(req.context) and req.context[-1][0] == sent[order[position - 1]]
+    return result
+
+
+async def test_parallel_workers_translate_different_chapters(
+    epub_project: Project, make_manager: ManagerFactory
+) -> None:
+    configure(epub_project, chunk_tokens=60, concurrency=3)
+    in_flight: list[str] = []
+    overlaps: list[str] = []
+    all_busy = asyncio.Event()
+
+    async def hook(call: int, req: TranslationRequest) -> None:
+        document = req.blocks[0].id[:4]
+        if document in in_flight:
+            overlaps.append(document)
+        in_flight.append(document)
+        if engine.in_flight >= 3:
+            all_busy.set()
+        if call <= 2:  # hold the first calls until three are in flight
+            await asyncio.wait_for(all_busy.wait(), 10)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        in_flight.remove(document)
+
+    engine = HookEngine(hook)
+    record, _ = await run_job(make_manager, epub_project, engine)
+
+    assert record.status is JobStatus.COMPLETED
+    assert engine.peak == 3
+    assert overlaps == []  # never two chunks of one chapter at once
+    order = [b.id for b in (await epub_project.repo.book()).iter_blocks()]
+    with_context = previous_block_context(engine, order)
+    assert with_context  # several chunks per chapter
+    assert all(with_context.values())
+    assert (await epub_project.repo.progress()).overall == StatusCounts(done=25)
+
+
+async def test_a_single_long_chapter_is_split_between_idle_workers(
+    store: ProjectStore, tmp_path: Path, make_manager: ManagerFactory
+) -> None:
+    source = tmp_path / "in" / "long.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    paragraphs = "\n\n".join(f"Paragraph number {n}." for n in range(12))
+    source.write_text(f"# Only\n\n{paragraphs}\n", encoding="utf-8")
+    project = await store.create_project(source, "pt-BR")
+    configure(project, chunk_tokens=1, concurrency=2)  # 13 one-block chunks, one document
+    both_busy = asyncio.Event()
+
+    async def hook(call: int, req: TranslationRequest) -> None:
+        if engine.in_flight >= 2:
+            both_busy.set()
+        if call == 1:
+            await asyncio.wait_for(both_busy.wait(), 10)
+
+    engine = HookEngine(hook)
+    record, _ = await run_job(make_manager, project, engine)
+
+    assert record.status is JobStatus.COMPLETED
+    assert engine.peak == 2
+    order = [b.id for b in await project.repo.blocks(0)]
+    with_context = previous_block_context(engine, order)
+    # The second worker starts halfway through: only that chunk misses the text before it.
+    assert [block_id for block_id, ok in with_context.items() if not ok] == [order[7]]
+    assert (await project.repo.progress()).overall == StatusCounts(done=13)
+
