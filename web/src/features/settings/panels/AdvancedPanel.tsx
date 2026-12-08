@@ -1,20 +1,23 @@
 /**
  * Advanced: where the library lives and where the server listens (read-only: they are set when
- * the server starts, with where each value came from), how much the log records and the largest
- * book an import accepts.
+ * the server starts, with where each value came from), where `obt launch` opens the app (its own
+ * window or a browser tab, ADR 0018), how much the log records and the largest book an import
+ * accepts.
  */
 import { Copy } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { Segmented } from '@/components/Segmented'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { getT, useT } from '@/i18n'
 import { SOURCE_TEXT } from '../labels'
 import { Alert, Cmd, Group, Lead, NumberField, Row, SettingsGate } from '../parts'
 import { useSettingsPanel } from '../useSettingsPanel'
-import type { LogLevel, SettingSource } from '../settingsApi'
+import type { LogLevel, SettingSource, WindowMode } from '../settingsApi'
 
 const LOG_LEVELS = ['ERROR', 'WARNING', 'INFO', 'DEBUG'] as const satisfies readonly LogLevel[]
+const WINDOW_MODES = ['app', 'browser'] as const satisfies readonly WindowMode[]
 
 function Source({ source, flag, env }: { source: SettingSource; flag: string; env: string }) {
   const t = useT()
@@ -78,6 +81,14 @@ export function AdvancedPanel() {
               </Row>
             </Group>
             <Group>
+              <Row label={a.openIn} hint={a.openInHint} error={panel.error('window')}>
+                <Segmented
+                  aria-label={a.openIn}
+                  value={s.window}
+                  onValueChange={(v) => void panel.save({ window: v }, ['window'])}
+                  items={WINDOW_MODES.map((v) => ({ value: v, label: a.openIns[v] }))}
+                />
+              </Row>
               <Row
                 label={a.logDetail}
                 htmlFor="adv-log"

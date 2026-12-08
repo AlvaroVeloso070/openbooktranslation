@@ -99,6 +99,10 @@ export default defineMessages({
       maxUpload: 'Largest book to add',
       maxUploadHint: 'Bigger files are refused when you add them.',
       restart: { before: 'Restart the server (stop it and run', after: 'again) for the change to apply.' },
+      openIn: 'Open the app in',
+      openIns: { app: 'Its own window', browser: 'A browser tab' },
+      openInHint:
+        'Applies the next time you open the app from its icon. Its own window needs Chrome, Chromium, Edge or Brave; without one, a browser tab opens. Closing the window quits the app.',
     },
     engines: {
       lead: 'Engines are the AI services that do the translating. Use the ones you already pay for, or run models on this computer.',
@@ -430,6 +434,10 @@ export default defineMessages({
       maxUpload: 'Maior livro a adicionar',
       maxUploadHint: 'Arquivos maiores são recusados ao adicionar.',
       restart: { before: 'Reinicie o servidor (pare-o e execute', after: 'de novo) para a mudança valer.' },
+      openIn: 'Abrir o aplicativo em',
+      openIns: { app: 'Janela própria', browser: 'Aba do navegador' },
+      openInHint:
+        'Vale na próxima vez que você abrir o aplicativo pelo ícone. A janela própria precisa do Chrome, Chromium, Edge ou Brave; sem eles, abre uma aba do navegador. Fechar a janela encerra o aplicativo.',
     },
     engines: {
       lead: 'Mecanismos são os serviços de IA que fazem a tradução. Use os que você já paga ou rode modelos neste computador.',
@@ -762,6 +770,10 @@ export default defineMessages({
       maxUpload: 'Libro más grande que se puede añadir',
       maxUploadHint: 'Los archivos más grandes se rechazan al añadirlos.',
       restart: { before: 'Reinicia el servidor (detenlo y ejecuta', after: 'de nuevo) para que se aplique el cambio.' },
+      openIn: 'Abrir la aplicación en',
+      openIns: { app: 'Su propia ventana', browser: 'Una pestaña del navegador' },
+      openInHint:
+        'Se aplica la próxima vez que abras la aplicación desde su icono. Su propia ventana necesita Chrome, Chromium, Edge o Brave; sin ninguno, se abre una pestaña del navegador. Cerrar la ventana cierra la aplicación.',
     },
     engines: {
       lead: 'Los motores son los servicios de IA que traducen. Usa los que ya pagas o ejecuta modelos en este equipo.',

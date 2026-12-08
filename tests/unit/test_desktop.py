@@ -83,6 +83,8 @@ def test_desktop_entry_runs_the_absolute_launcher(home: Path) -> None:
     assert "Categories=Office;\n" in entry
     assert "Icon=openbooktranslation\n" in entry
     assert "Terminal=false\n" in entry
+    # the class the app window sets (appwindow.app_window_command): the dock groups it here
+    assert "StartupWMClass=openbooktranslation\n" in entry
     assert exec_words(entry) == [str(launcher.path), "launch"]
     assert launcher.path.is_absolute()
 

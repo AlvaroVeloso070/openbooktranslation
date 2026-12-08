@@ -8,6 +8,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useT } from '@/i18n'
+import { useServer } from '@/stores/server'
 import { useUi, type Stopped } from '@/stores/ui'
 import { quitNow } from './quit'
 
@@ -41,16 +42,19 @@ export function QuitDialog() {
   )
 }
 
-/** What the tab shows once the server has stopped (quit) or is being updated. */
+/** What the tab (or the app's own window) shows once the server has stopped (quit) or is being updated. */
 export function StoppedScreen({ stopped }: { stopped: Stopped }) {
   const update = stopped.reason === 'update'
   const t = useT().shell.quit
+  const appWindow = useServer((s) => s.health?.app_window === true)
   return (
     <main className="grid h-full place-items-center bg-background px-6" role="main">
       <div className="max-w-md text-center">
         <BookOpenCheck className="mx-auto size-10 text-primary" strokeWidth={1.4} />
         <h1 className="mt-4 font-book text-2xl">{update ? t.updating(stopped.version) : t.stopped}</h1>
-        <p className="mt-2 text-[0.92rem] leading-relaxed text-muted-foreground">{update ? t.updatingBody : t.stoppedBody}</p>
+        <p className="mt-2 text-[0.92rem] leading-relaxed text-muted-foreground">
+          {update ? (appWindow ? t.updatingBodyWindow : t.updatingBody) : appWindow ? t.stoppedBodyWindow : t.stoppedBody}
+        </p>
       </div>
     </main>
   )

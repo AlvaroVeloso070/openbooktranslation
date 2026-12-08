@@ -1824,6 +1824,11 @@ export interface components {
             version: string;
             /** Engine Override */
             engine_override?: string | null;
+            /**
+             * App Window
+             * @default false
+             */
+            app_window: boolean;
         };
         /**
          * HealthStatus
@@ -2557,6 +2562,8 @@ export interface components {
             updates?: components["schemas"]["UpdateSettingsIn"] | null;
             /** Onboarding Completed */
             onboarding_completed?: boolean | null;
+            /** Window */
+            window?: ("app" | "browser") | null;
         };
         /**
          * SettingsOut
@@ -2589,6 +2596,11 @@ export interface components {
             updates?: components["schemas"]["UpdateSettingsOut"];
             /** Onboarding Completed */
             onboarding_completed: boolean;
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "app" | "browser";
             /** Overridden */
             overridden: string[];
             data_dir: components["schemas"]["TextSetting"];

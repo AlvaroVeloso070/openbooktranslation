@@ -149,6 +149,8 @@ def desktop_entry(launcher: Launcher) -> str:
         "Categories=Office;\n"
         "Keywords=translate;translation;book;epub;ebook;\n"
         "StartupNotify=false\n"
+        # The app window (appwindow.py) sets this class, so the dock shows it under this icon.
+        f"StartupWMClass={APP_ID}\n"
     )
 
 

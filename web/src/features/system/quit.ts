@@ -1,5 +1,9 @@
-/** Quit (E14-1): stop the local server, asking first while a translation runs ({@link QuitDialog}). */
+/**
+ * Quit (E14-1): stop the local server, asking first while a translation runs ({@link QuitDialog}).
+ * In the app's own window (ADR 0018) the window then closes too.
+ */
 import { useLibrary, type LibraryState } from '@/stores/library'
+import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import { systemApi } from './systemApi'
 
@@ -15,6 +19,9 @@ export async function quitNow(): Promise<boolean> {
     return false // the client has shown the server's message
   }
   useUi.getState().set({ stopped: { reason: 'quit' }, quitConfirmOpen: false, settingsOpen: false, paletteOpen: false })
+  // A browser may refuse to close it (after the page navigated, say): the "stopped" screen then
+  // stays, and it says the window can be closed.
+  if (useServer.getState().health?.app_window) window.close()
   return true
 }
 

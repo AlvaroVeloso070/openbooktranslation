@@ -223,6 +223,20 @@ describe('Advanced', () => {
     await user.type(upload, '500{Enter}')
     await waitFor(async () => expect((await puts())[1]).toEqual({ max_upload_mb: 500 }))
   })
+
+  it('chooses where the app opens: its own window or a browser tab (ADR 0018)', async () => {
+    setup()
+    const { dialog, user } = await openAt('advanced')
+    const own = await within(dialog).findByRole('radio', { name: 'Its own window' })
+    const openIn = own.parentElement!
+    expect(openIn).toHaveAttribute('aria-label', 'Open the app in')
+    expect(own).toBeChecked()
+    expect(within(dialog).getByText(/Closing the window quits the app/)).toBeInTheDocument()
+
+    await user.click(within(openIn).getByRole('radio', { name: 'A browser tab' }))
+    await waitFor(async () => expect(await puts()).toEqual([{ window: 'browser' }]))
+    await waitFor(() => expect(within(openIn).getByRole('radio', { name: 'A browser tab' })).toBeChecked())
+  })
 })
 
 describe('Engines', () => {

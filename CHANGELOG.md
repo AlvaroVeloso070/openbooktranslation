@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **The app opens in a window of its own:** clicking the app's icon now opens it in a window without tabs or an address bar, like an installed app, when Chrome, Chromium, Microsoft Edge or Brave is installed (Edge always is on Windows). Closing the window quits the app. While a book is being translated, the browser first asks whether to leave; if you leave, the translation stops and continues from where it stopped the next time you open the book. **Quit** closes the window too. Without one of those browsers the app opens in a browser tab, as before. **Settings → Advanced → Open the app in** switches back to a tab, and `obt launch --browser` opens one once ([ADR 0018](docs/adr/0018-app-window-via-chromium-app-mode.md)).
+
 ### Changed
 
 - **Parallel requests keep the context:** with *Parallel requests* above 1, the requests used to take neighbouring passages of the same chapter, so a passage could be sent before the one just before it was translated, and went without it as context (a dialogue across the cut, who is speaking, how characters address each other). Now each request works on a different chapter, in order, so every passage gets the text before it, as with one request at a time. When fewer chapters are left than requests, a long chapter is split in two, and only the passage where its second half starts misses that context.

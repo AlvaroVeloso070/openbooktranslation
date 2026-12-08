@@ -6,6 +6,7 @@ import { useLocale } from '@/i18n'
 import { jsonResponse, job, summary } from '@/lib/testing/fixtures'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { settingsOut, settingsRoutes } from '@/lib/testing/settings'
+import { useLibrary } from '@/stores/library'
 import { useUi } from '@/stores/ui'
 import type { UpdateOut } from './systemApi'
 import { AVAILABLE_KEY, NOTICE_KEY } from './updateNotice'
@@ -187,6 +188,66 @@ describe('Quit', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Quit' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument()
+  })
+})
+
+describe('In the app window (ADR 0018)', () => {
+  const appWindow = { 'GET /api/health': { status: 'ok', version: '1.4.0', engine_override: null, app_window: true } }
+
+  /** Dispatch `beforeunload` as the browser does when the window is about to close. */
+  const closing = () => {
+    const event = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('asks before the window closes while a book is being translated', async () => {
+    setup({}, appWindow)
+    state.books = [summary({ latest_job: job({ status: 'running' }) })]
+    renderApp('/')
+    await screen.findByRole('list', { name: 'Books' })
+    await waitFor(() => expect(closing()).toBe(true))
+
+    act(() => useLibrary.setState({ books: [summary({ latest_job: job({ status: 'completed' }) })] }))
+    expect(closing()).toBe(false)
+  })
+
+  it('does not ask in a browser tab, where closing leaves the server running', async () => {
+    setup()
+    state.books = [summary({ latest_job: job({ status: 'running' }) })]
+    renderApp('/')
+    await screen.findByRole('list', { name: 'Books' })
+    await waitFor(() => expect(server.calls('GET /api/health')).toHaveLength(1))
+    expect(closing()).toBe(false)
+  })
+
+  it('closes the window after Quit, and stops asking', async () => {
+    setup({}, appWindow)
+    state.books = [summary({ latest_job: job({ status: 'running' }) })]
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    const { user } = renderApp('/')
+    await screen.findByRole('list', { name: 'Books' })
+    await waitFor(() => expect(closing()).toBe(true))
+
+    act(() => useUi.getState().set({ quitConfirmOpen: true }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Quit' }))
+
+    expect(await screen.findByText(/You can close this window/)).toBeInTheDocument()
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(closing()).toBe(false) // the server has stopped: nothing left to protect
+  })
+
+  it('does not close a browser tab after Quit', async () => {
+    setup()
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {})
+    const { user } = renderApp('/')
+    await screen.findByText('No books here yet')
+    await waitFor(() => expect(server.calls('GET /api/health')).toHaveLength(1))
+    await user.click(screen.getByRole('button', { name: 'More' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Quit' }))
+
+    expect(await screen.findByText(/You can close this tab/)).toBeInTheDocument()
+    expect(close).not.toHaveBeenCalled()
   })
 })
 

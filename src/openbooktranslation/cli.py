@@ -1291,13 +1291,20 @@ def serve(
 # ---------------------------------------------------------------- launch (E14)
 
 
-def _launch(ctx: typer.Context, no_browser: bool, after_update: bool, gui: bool) -> None:
+def _launch(
+    ctx: typer.Context, no_browser: bool, after_update: bool, gui: bool, browser: bool = False
+) -> None:
     from openbooktranslation.launcher import LaunchOptions
     from openbooktranslation.launcher import launch as run_launcher
 
     settings = _state(ctx).settings()
     configure_logging(settings.log_level, settings.data_dir)
-    options = LaunchOptions(open_browser=not no_browser, after_update=after_update, gui=gui)
+    options = LaunchOptions(
+        open_browser=not no_browser,
+        after_update=after_update,
+        gui=gui,
+        window="browser" if browser else settings.window,
+    )
     try:
         code = run_launcher(settings, options, announce=typer.echo)
     except KeyboardInterrupt:
@@ -1314,6 +1321,13 @@ AfterUpdate = Annotated[
     bool,
     typer.Option("--after-update", hidden=True, help="Started by the update helper."),
 ]
+InBrowser = Annotated[
+    bool,
+    typer.Option(
+        "--browser",
+        help="Open a tab of the default browser instead of the app's own window.",
+    ),
+]
 Windowless = Annotated[
     bool,
     typer.Option("--windowless", hidden=True, help="Started by obt-app, in a hidden console."),
@@ -1326,14 +1340,17 @@ def launch(
     no_browser: NoBrowser = False,
     after_update: AfterUpdate = False,
     windowless: Windowless = False,
+    browser: InBrowser = False,
 ) -> None:
     """Open the app: start it on a free local port, or reuse it if it already runs.
 
-    What the desktop shortcuts run. Rate-limited jobs resume by themselves; Quit in the app's
-    menu stops it. With automatic updates on (Settings → About), a newer version is installed
+    What the desktop shortcuts run. The app opens in a window of its own when Chrome, Chromium,
+    Edge or Brave is installed (setting `window: app`, the default), else in the browser.
+    Closing that window, or Quit in the app's menu, stops it. Rate-limited jobs resume by
+    themselves. With automatic updates on (Settings → About), a newer version is installed
     first, at most once a day.
     """
-    _launch(ctx, no_browser, after_update, gui=windowless)
+    _launch(ctx, no_browser, after_update, gui=windowless, browser=browser)
 
 
 CREATE_NO_WINDOW = 0x08000000

@@ -39,7 +39,11 @@ QUIT_DELAY_SECONDS = 0.2
 @router.get("/health")
 async def health(state: StateDep) -> HealthOut:
     """Liveness and app version."""
-    return HealthOut(version=__version__, engine_override=state.options.engine_override)
+    return HealthOut(
+        version=__version__,
+        engine_override=state.options.engine_override,
+        app_window=state.options.app_window,
+    )
 
 
 def _schedule_quit(state: AppState) -> None:
