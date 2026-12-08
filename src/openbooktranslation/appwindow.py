@@ -104,7 +104,10 @@ def _read_head(path: Path) -> bytes:
 def is_sandboxed(path: Path, read: Callable[[Path], bytes] = _read_head) -> bool:
     """Whether ``path`` is (or is a wrapper script for) a snap or a Flatpak."""
     resolved = os.path.realpath(path)
-    if resolved.startswith("/snap/") or "/flatpak/" in resolved:
+    # Compare as a POSIX path: on Windows (where tests run too) realpath adds a drive and
+    # backslashes, so "/snap/bin/chromium" becomes "D:\snap\bin\chromium".
+    posix = os.path.splitdrive(resolved)[1].replace(os.sep, "/")
+    if posix.startswith("/snap/") or "/flatpak/" in posix:
         return True
     head = read(Path(resolved))
     return any(marker in head for marker in _SANDBOX_MARKERS)
