@@ -3,6 +3,8 @@ and the platforms CI covers (Linux, Windows and macOS)."""
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,17 @@ def release() -> dict[Any, Any]:
     return load("release.yml")
 
 
+def matrix_include(expression: str, event: str) -> list[dict[str, str]]:
+    """Evaluate ``${{ fromJSON(github.event_name == 'X' && 'A' || 'B') }}`` for ``event``."""
+    match = re.fullmatch(
+        r"\$\{\{ fromJSON\(github\.event_name == '(\w+)' && '([^']*)' \|\| '([^']*)'\) \}\}",
+        expression,
+    )
+    assert match, expression
+    when, chosen, otherwise = match.groups()
+    return json.loads(chosen if event == when else otherwise)
+
+
 def steps_text(job: dict[str, Any]) -> str:
     return "\n".join(str(step.get("run", "")) + str(step.get("uses", "")) for step in job["steps"])
 
@@ -40,7 +53,20 @@ def test_release_runs_the_full_ci_first(release: dict[Any, Any]) -> None:
     ci = load("ci.yml")
     assert "workflow_call" in ci[True]
     # CI on tags only runs through the release workflow.
-    assert ci[True]["push"] == {"branches": ["**"]}
+    assert ci[True]["push"] == {"branches": ["main"]}
+
+
+def test_ci_runs_once_per_commit() -> None:
+    # Pull requests and main (and by hand); a push to a pull request's branch would run it twice.
+    triggers = load("ci.yml")[True]
+    assert set(triggers) == {"push", "pull_request", "workflow_dispatch", "workflow_call"}
+    assert triggers["push"] == {"branches": ["main"]}
+    assert load("installer-lint.yml")[True]["push"]["branches"] == ["main"]
+
+
+def test_every_ci_job_has_a_timeout() -> None:
+    for name, job in load("ci.yml")["jobs"].items():
+        assert isinstance(job.get("timeout-minutes"), int), name
 
 
 def test_release_builds_the_ui_before_the_package_and_checks_the_version(
@@ -99,10 +125,12 @@ def test_ci_runs_lint_types_and_tests_on_linux_windows_and_macos() -> None:
     # every supported Python on Linux, the oldest one on Windows and macOS
     assert matrix["os"] == ["ubuntu-latest"]
     assert matrix["python-version"] == ["3.12", "3.13"]
-    assert matrix["include"] == [
-        {"os": "windows-latest", "python-version": "3.12"},
-        {"os": "macos-latest", "python-version": "3.12"},
-    ]
+    windows = {"os": "windows-latest", "python-version": "3.12"}
+    macos = {"os": "macos-latest", "python-version": "3.12"}
+    # macOS everywhere but in pull requests (main, by hand, releases)
+    assert matrix_include(matrix["include"], "pull_request") == [windows]
+    for event in ("push", "workflow_dispatch"):
+        assert matrix_include(matrix["include"], event) == [windows, macos]
     text = steps_text(python)
     for command in ("ruff check", "ruff format --check", "pyright", "pytest"):
         assert f"uv run {command}" in text
