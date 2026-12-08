@@ -156,6 +156,7 @@ def test_the_command_opens_an_app_window_with_its_own_profile(tmp_path: Path) ->
     assert "--class=openbooktranslation" in command
     assert "--no-first-run" in command
     assert "--no-default-browser-check" in command
+    assert "--disable-features=Translate" in command
     assert "--window-size=1280,860" in command
 
 
