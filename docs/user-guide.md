@@ -157,7 +157,7 @@ Uses the Claude plan you already pay for, through the official Claude Agent SDK 
 Things to know:
 
 - **Usage limits.** Translation counts against your plan's usage limits, like any other use of Claude. A whole book is a large job: on smaller plans, expect it to span several usage windows. When the limit is reached, the translation **pauses** and tells you when it can continue; see [Usage limits](#usage-limits-and-rate-limits).
-- **Parallel requests.** Keep *Parallel requests* at 1 or 2 with a subscription. More requests at once only reach the limit sooner.
+- **Parallel requests.** Keep *Parallel requests* at 1 or 2 with a subscription. More requests at once only reach the limit sooner. Parallel requests work on different chapters at once, and each chapter is still translated in order, so every passage gets the text just before it as context. Only when fewer chapters are left than requests is a long chapter split in two, and only the passage where the second half starts goes without that context.
 - **Terms.** Anthropic's terms allow you to sign in to the unmodified Claude Code binary with your own subscription. OpenBookTranslation only runs that binary, under your account; it never offers its own Claude login or handles your tokens. These terms have changed before; see [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance). If they change again, the API key engine below is the alternative.
 
 ### Anthropic API key

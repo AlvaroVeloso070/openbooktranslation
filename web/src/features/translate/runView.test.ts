@@ -84,6 +84,14 @@ describe('rates', () => {
     expect(perMinute(rate(rates.tokens))).toBeCloseTo(100)
   })
 
+  it("uses the runner's timing of each chunk", () => {
+    // Two workers, each chunk of 2 paragraphs taking one minute: 4 paragraphs a minute.
+    const timed = (minute: number) => ev('chunk.completed', minute, { tokens: 100, block_ids: ['0:1', '0:2'], elapsed_ms: 60_000, workers: 2 })
+    const rates = ratesFromEvents([ev('job.started', 0), timed(1), timed(1), timed(2)])
+    expect(perMinute(rate(rates.blocks))).toBeCloseTo(4)
+    expect(perMinute(rate(rates.tokens))).toBeCloseTo(200)
+  })
+
   it('leaves a pause out of the speed', () => {
     const rates = ratesFromEvents([chunk(1), chunk(2), ev('job.paused', 2), ev('job.resumed', 12), chunk(13)])
     expect(perMinute(rate(rates.blocks))).toBeCloseTo(2)
