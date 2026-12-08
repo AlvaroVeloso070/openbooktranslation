@@ -181,6 +181,14 @@ Pipeline: **ingest → normalize → (analyze) → chunk → translate → (revi
 
 Translate books you have the right to translate: public-domain works, your own texts, or books for personal use where your local law allows it. Do not use this tool to distribute copyrighted translations. DRM-protected files are not supported.
 
+## Support the project
+
+OpenBookTranslation is free and built in the open. If it brought you a book you could not read before, a coffee helps keep it going.
+
+[![Buy me a coffee](https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=veloso.dev&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff)](https://buymeacoffee.com/veloso.dev)
+
+Other ways to help: star the project, [report a problem](https://github.com/AlvaroVeloso070/openbooktranslation/issues), or translate a public-domain classic and share how it went.
+
 ## License
 
 [Apache License 2.0](LICENSE).

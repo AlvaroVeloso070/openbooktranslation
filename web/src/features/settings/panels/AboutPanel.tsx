@@ -1,4 +1,4 @@
-import { BookOpenCheck, Loader2, RefreshCw } from 'lucide-react'
+import { BookOpenCheck, Coffee, Loader2, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -154,6 +154,7 @@ function Updates() {
 
 const WEBSITE = 'https://openbooktranslation.app'
 const SOURCE = 'https://github.com/AlvaroVeloso070/openbooktranslation'
+const SUPPORT = 'https://buymeacoffee.com/veloso.dev'
 
 export function AboutPanel() {
   const a = useT().settings.about
@@ -184,6 +185,17 @@ export function AboutPanel() {
           {a.sourceCode}
         </a>
       </div>
+      <p className="mt-6 max-w-sm text-[0.85rem] leading-relaxed text-muted-foreground">{a.supportNote}</p>
+      {/* A plain link styled as Buy Me a Coffee's button: the app loads nothing from third parties. */}
+      <a
+        href={SUPPORT}
+        target="_blank"
+        rel="noreferrer"
+        className="mt-3 inline-flex h-10 items-center gap-2 rounded-lg border border-black bg-[#FFDD00] px-4 text-[0.95rem] font-semibold text-black shadow-sm transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      >
+        <Coffee className="size-4" strokeWidth={2} aria-hidden="true" />
+        {a.support}
+      </a>
     </div>
   )
 }

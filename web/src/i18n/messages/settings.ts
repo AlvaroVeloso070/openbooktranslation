@@ -80,6 +80,8 @@ export default defineMessages({
         'Translates whole books with the AI services you already use. Runs on your computer, sends no telemetry, and is free software under the Apache 2.0 license.',
       sourceCode: 'Source code and documentation',
       website: 'Website',
+      support: 'Buy me a coffee',
+      supportNote: 'OpenBookTranslation is free. If it brought you a book you could not read before, a coffee helps keep it going.',
     },
     advanced: {
       logLevels: { ERROR: 'Errors', WARNING: 'Warnings', INFO: 'Normal', DEBUG: 'Everything' },
@@ -421,6 +423,8 @@ export default defineMessages({
         'Traduz livros inteiros com os serviços de IA que você já usa. Roda no seu computador, não envia telemetria e é software livre sob a licença Apache 2.0.',
       sourceCode: 'Código-fonte e documentação',
       website: 'Site',
+      support: 'Me pague um café',
+      supportNote: 'O OpenBookTranslation é gratuito. Se ele te trouxe um livro que você não conseguia ler, um café ajuda a mantê-lo vivo.',
     },
     advanced: {
       logLevels: { ERROR: 'Erros', WARNING: 'Avisos', INFO: 'Normal', DEBUG: 'Tudo' },
@@ -763,6 +767,8 @@ export default defineMessages({
         'Traduce libros enteros con los servicios de IA que ya usas. Se ejecuta en tu equipo, no envía telemetría y es software libre con licencia Apache 2.0.',
       sourceCode: 'Código fuente y documentación',
       website: 'Sitio web',
+      support: 'Invítame a un café',
+      supportNote: 'OpenBookTranslation es gratuito. Si te trajo un libro que antes no podías leer, un café ayuda a mantenerlo vivo.',
     },
     advanced: {
       logLevels: { ERROR: 'Errores', WARNING: 'Advertencias', INFO: 'Normal', DEBUG: 'Todo' },

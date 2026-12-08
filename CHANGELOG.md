@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Website:** OpenBookTranslation now has a website, [openbooktranslation.app](https://openbooktranslation.app), in English, Portuguese and Spanish. **Settings → About** links to it next to the source code, and it is the project's homepage on PyPI and GitHub.
+- **Support the project:** **Settings → About** and the README have a **Buy me a coffee** button for anyone who wants to support the creator. It is a plain link; the app loads nothing from Buy Me a Coffee.
 
 ### Changed
 
