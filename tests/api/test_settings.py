@@ -47,6 +47,7 @@ async def test_get_reports_values_and_sources(api: Api) -> None:
         "engines": {},
         "updates": {"auto": None, "last_check": None},
         "onboarding_completed": False,
+        "window": "app",
         "overridden": [],
         "data_dir": {"value": str(api.settings.data_dir), "source": "default"},
         "host": {"value": "127.0.0.1", "source": "default"},
@@ -298,6 +299,25 @@ async def test_onboarding_completed_is_saved_and_reset(api: Api) -> None:
     reset = await put(api, {"onboarding_completed": None, "default_engine": None})
     assert reset.json()["onboarding_completed"] is False
     assert "onboarding_completed" not in settings_file(api)
+
+
+async def test_window_is_saved_and_reset(api: Api) -> None:
+    response = await put(api, {"window": "browser"})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["window"] == "browser"
+    assert settings_file(api) == {"window": "browser"}
+    assert load_settings(api.settings.data_dir).window == "browser"
+    reset = await put(api, {"window": None})
+    assert reset.json()["window"] == "app"
+    assert "window" not in settings_file(api)
+
+
+async def test_an_unknown_window_mode_is_refused(api: Api) -> None:
+    response = await put(api, {"window": "fullscreen"})
+
+    assert response.status_code == 422
+    assert not (api.settings.data_dir / "settings.yaml").exists()
 
 
 async def test_an_upgraded_install_with_projects_is_not_onboarded_again(

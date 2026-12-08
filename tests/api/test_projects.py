@@ -52,6 +52,13 @@ async def test_uploading_an_epub_creates_a_project(api: Api, tmp_path: Path) -> 
     assert len(body["documents"]) == 6
     assert body["latest_job"] is None
     assert body["usage"]["calls"] == 0
+    assert body["durations"] == {
+        "analyze_ms": 0,
+        "translate_ms": 0,
+        "review_ms": 0,
+        "current_stage": None,
+        "current_started_at": None,
+    }
     # The project exists on disk; the uploaded temp file is gone.
     project = await api.store.open_project(body["slug"])
     assert project.paths.source.name == "source.epub"

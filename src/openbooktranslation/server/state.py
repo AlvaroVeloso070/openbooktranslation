@@ -47,6 +47,9 @@ class ServerOptions:
     """A newer version the launcher's update check found (ADR 0011)."""
     after_update: UpdateOutcome | None = None
     """How the update before this start went (``obt launch --after-update``)."""
+    app_window: bool = False
+    """The UI opens in the app's own window (``obt launch``, ADR 0018), whose closing stops
+    the server."""
 
 
 @dataclass
@@ -66,6 +69,8 @@ class AppState:
     """Engine tool installs (E15), one at a time."""
     pulls: PullManager | None = None
     """Ollama model downloads (E15); set up by ``create_app``."""
+    embedding_downloads: PullManager | None = None
+    """In-process embedding model downloads (E17); set up by ``create_app``."""
     fake_setup: FakeSetup | None = None
     """The simulated engine setup; only under ``--engine-override fake``."""
     quit: Callable[[], None] | None = None

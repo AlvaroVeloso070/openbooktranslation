@@ -28,6 +28,8 @@ from rich.progress import (
 )
 
 from openbooktranslation import __version__
+from openbooktranslation.embeddings import onnx as onnx_embeddings
+from openbooktranslation.embeddings.errors import EmbeddingModelError
 from openbooktranslation.engines import credentials
 from openbooktranslation.engines.base import EngineHealth, HealthStatus
 from openbooktranslation.engines.credentials import (
@@ -130,6 +132,15 @@ key_app = typer.Typer(
 )
 engines_app.add_typer(key_app, name="key")
 app.add_typer(engines_app, name="engines")
+embeddings_app = typer.Typer(
+    help=(
+        "Embedding models for the meaning check, similar passages and diverse sampling "
+        "(embeddings.provider: onnx)."
+    ),
+    no_args_is_help=True,
+    add_completion=False,
+)
+app.add_typer(embeddings_app, name="embeddings")
 
 
 @dataclass(frozen=True)
@@ -421,6 +432,52 @@ def _setup_engine(engine_id: str) -> EngineInfo:
             return info
     known = ", ".join(info.id for info in list_engines())
     _fail(f"unknown engine {engine_id!r}; known engines: {known}", EXIT_USAGE)
+
+
+@embeddings_app.command("list")
+def embeddings_list() -> None:
+    """List the in-process embedding models, and whether each is downloaded."""
+    root = onnx_embeddings.models_dir()
+    extra = onnx_embeddings.embed_extra_available()
+    for name, spec in sorted(onnx_embeddings.ONNX_MODELS.items()):
+        state = "downloaded" if onnx_embeddings.is_downloaded(spec, root) else "not downloaded"
+        default = " (default)" if name == onnx_embeddings.DEFAULT_ONNX_MODEL else ""
+        size = spec.size / 1_000_000
+        typer.echo(f"{name}{default}: {spec.license}, {size:.0f} MB, {state}")
+    typer.echo(f"Models folder: {root}")
+    if not extra:
+        typer.echo("The embed extra is not installed: pip install 'openbooktranslation[embed]'.")
+
+
+@embeddings_app.command("pull")
+def embeddings_pull(
+    model: Annotated[
+        str, typer.Argument(help="A model from `obt embeddings list`.")
+    ] = onnx_embeddings.DEFAULT_ONNX_MODEL,
+) -> None:
+    """Download an in-process embedding model (checked against its SHA-256)."""
+    try:
+        spec = onnx_embeddings.get_spec(model)
+    except EmbeddingModelError as exc:
+        _fail(str(exc), EXIT_USAGE)
+    root = onnx_embeddings.models_dir()
+    if onnx_embeddings.is_downloaded(spec, root):
+        typer.echo(f"{model} is already downloaded ({root / spec.name}).")
+        return
+    typer.echo(f"Downloading {model} from huggingface.co/{spec.repo} ({spec.size / 1e6:.0f} MB)…")
+    shown = [-1]
+
+    def progress(done: int, total: int) -> None:
+        percent = done * 100 // max(total, 1)
+        if percent // 10 > shown[0]:
+            shown[0] = percent // 10
+            typer.echo(f"  {percent}%")
+
+    try:
+        asyncio.run(onnx_embeddings.download_model(spec, root, progress=progress))
+    except EmbeddingModelError as exc:
+        _fail(str(exc))
+    typer.echo(f"Done: {root / spec.name}")
 
 
 SetupEngine = Annotated[str, typer.Argument(help="The engine, e.g. claude-subscription.")]
@@ -1234,13 +1291,20 @@ def serve(
 # ---------------------------------------------------------------- launch (E14)
 
 
-def _launch(ctx: typer.Context, no_browser: bool, after_update: bool, gui: bool) -> None:
+def _launch(
+    ctx: typer.Context, no_browser: bool, after_update: bool, gui: bool, browser: bool = False
+) -> None:
     from openbooktranslation.launcher import LaunchOptions
     from openbooktranslation.launcher import launch as run_launcher
 
     settings = _state(ctx).settings()
     configure_logging(settings.log_level, settings.data_dir)
-    options = LaunchOptions(open_browser=not no_browser, after_update=after_update, gui=gui)
+    options = LaunchOptions(
+        open_browser=not no_browser,
+        after_update=after_update,
+        gui=gui,
+        window="browser" if browser else settings.window,
+    )
     try:
         code = run_launcher(settings, options, announce=typer.echo)
     except KeyboardInterrupt:
@@ -1257,6 +1321,13 @@ AfterUpdate = Annotated[
     bool,
     typer.Option("--after-update", hidden=True, help="Started by the update helper."),
 ]
+InBrowser = Annotated[
+    bool,
+    typer.Option(
+        "--browser",
+        help="Open a tab of the default browser instead of the app's own window.",
+    ),
+]
 Windowless = Annotated[
     bool,
     typer.Option("--windowless", hidden=True, help="Started by obt-app, in a hidden console."),
@@ -1269,14 +1340,17 @@ def launch(
     no_browser: NoBrowser = False,
     after_update: AfterUpdate = False,
     windowless: Windowless = False,
+    browser: InBrowser = False,
 ) -> None:
     """Open the app: start it on a free local port, or reuse it if it already runs.
 
-    What the desktop shortcuts run. Rate-limited jobs resume by themselves; Quit in the app's
-    menu stops it. With automatic updates on (Settings → About), a newer version is installed
+    What the desktop shortcuts run. The app opens in a window of its own when Chrome, Chromium,
+    Edge or Brave is installed (setting `window: app`, the default), else in the browser.
+    Closing that window, or Quit in the app's menu, stops it. Rate-limited jobs resume by
+    themselves. With automatic updates on (Settings → About), a newer version is installed
     first, at most once a day.
     """
-    _launch(ctx, no_browser, after_update, gui=windowless)
+    _launch(ctx, no_browser, after_update, gui=windowless, browser=browser)
 
 
 CREATE_NO_WINDOW = 0x08000000

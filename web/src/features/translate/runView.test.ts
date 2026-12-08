@@ -17,7 +17,9 @@ import {
   ratesFromEvents,
   remainingBlocks,
   remainingTokens,
+  reviewView,
   runPhase,
+  stageTimes,
 } from './runView'
 
 const engine = (overrides: Partial<EngineOut> = {}): EngineOut => ({
@@ -82,6 +84,14 @@ describe('rates', () => {
     // The first chunk opens the window: two chunks of 2 paragraphs (100 tokens) in two minutes.
     expect(perMinute(rate(rates.blocks))).toBeCloseTo(2)
     expect(perMinute(rate(rates.tokens))).toBeCloseTo(100)
+  })
+
+  it("uses the runner's timing of each chunk", () => {
+    // Two workers, each chunk of 2 paragraphs taking one minute: 4 paragraphs a minute.
+    const timed = (minute: number) => ev('chunk.completed', minute, { tokens: 100, block_ids: ['0:1', '0:2'], elapsed_ms: 60_000, workers: 2 })
+    const rates = ratesFromEvents([ev('job.started', 0), timed(1), timed(1), timed(2)])
+    expect(perMinute(rate(rates.blocks))).toBeCloseTo(4)
+    expect(perMinute(rate(rates.tokens))).toBeCloseTo(200)
   })
 
   it('leaves a pause out of the speed', () => {
@@ -180,5 +190,71 @@ describe('failures', () => {
     expect(costText(usage, engine({ subscription_based: true }))).toBe('Included in your plan')
     expect(costText(usage, engine({ id: 'ollama' }))).toBe('Free')
     expect(costText(usage, engine())).toBe('Not reported')
+  })
+})
+
+describe('review', () => {
+  const at = (minute: number) => `2026-12-04T10:0${minute}:00Z`
+  const progress = (done: number, blocks: number, minute: number): JobEvent => ({
+    seq: minute + 1,
+    type: 'review.progress',
+    project: 'b',
+    job_id: 1,
+    at: at(minute),
+    data: { done, total: 20, blocks, corrected: 0 },
+  })
+  const none = { analyze_ms: 0, translate_ms: 0, review_ms: 0, current_stage: null, current_started_at: null }
+
+  it('measures the reviewed paragraphs a minute, from the first event on, and leaves pauses out', () => {
+    const rates = ratesFromEvents([progress(0, 0, 0), progress(5, 5, 1), progress(10, 5, 2)])
+    expect(rate(rates.review)! * 60_000).toBeCloseTo(5)
+    // The translation's rates are untouched.
+    expect(rates.tokens.window).toHaveLength(0)
+    const paused = applyRateEvent(rates, { ...progress(0, 0, 3), type: 'job.paused', data: {} })
+    expect(paused.review.pausedAt).toBe(Date.parse(at(3)))
+    const resumed = applyRateEvent(paused, { ...progress(0, 0, 9), type: 'job.resumed', data: {} })
+    expect(resumed.review.window[0].at).toBe(Date.parse(at(6)))
+  })
+
+  it('shows the checks, then the pass, then the end', () => {
+    expect(reviewView(undefined, null, 0, none)).toBeNull()
+    expect(reviewView({ status: 'running', data: {} }, null, 0, none)).toEqual({ status: 'checking', done: 0, total: 0, corrected: null, pct: null })
+    expect(reviewView({ status: 'running', data: {} }, { done: 5, total: 20, corrected: 1 }, 2, none)).toEqual({
+      status: 'running',
+      done: 5,
+      total: 20,
+      corrected: 2,
+      pct: 25,
+    })
+    expect(reviewView({ status: 'running', data: {} }, { done: 0, total: 0, corrected: 0 }, 0, none)?.pct).toBe(100)
+    expect(reviewView({ status: 'completed', data: { revised: 3 } }, { done: 20, total: 20, corrected: 3 }, 3, none)).toMatchObject({
+      status: 'done',
+      corrected: 3,
+      pct: 100,
+    })
+    expect(reviewView({ status: 'completed', data: {} }, null, 4, none)?.corrected).toBe(4)
+  })
+
+  it('falls back on what the book recorded when the stream says nothing', () => {
+    expect(reviewView(undefined, null, 0, { ...none, current_stage: 'review', current_started_at: at(0) })?.status).toBe('checking')
+    expect(reviewView(undefined, null, 0, { ...none, review_ms: 5000 })).toEqual({ status: 'done', done: 0, total: 0, corrected: null, pct: 100 })
+  })
+
+  it('adds the running stage’s time up to now', () => {
+    expect(stageTimes(none, 0)).toBeNull()
+    const durations = { analyze_ms: 1000, translate_ms: 60_000, review_ms: 0, current_stage: 'review' as const, current_started_at: at(0) }
+    expect(stageTimes(durations, Date.parse(at(2)))).toEqual({ preparation: 1000, translation: 60_000, review: 120_000, total: 181_000 })
+    expect(stageTimes({ ...none, current_stage: 'translate', current_started_at: at(1) }, Date.parse(at(0)))).toEqual({
+      preparation: 0,
+      translation: 0,
+      review: 0,
+      total: 0,
+    })
+  })
+
+  it('says the translation is done while the review runs', () => {
+    const done = project({ documents: project().documents.map((d) => ({ ...d, progress: { ...d.progress, pending: 0, in_progress: 0 } })) })
+    expect(phaseText('running', done, 0, true)).toBe('Translated · reviewing')
+    expect(phaseText('running', done, 0)).toBe('Finishing up')
   })
 })

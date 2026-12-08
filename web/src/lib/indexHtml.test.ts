@@ -24,6 +24,11 @@ describe('index.html', () => {
     delete root.dataset.scale
   })
 
+  it('tells browsers not to offer translating the page', () => {
+    expect(html).toMatch(/<html[^>]*\btranslate="no"/)
+    expect(html).toContain('<meta name="google" content="notranslate" />')
+  })
+
   it('has exactly one inline script, without build-time placeholders', () => {
     expect(inline).toHaveLength(1)
     expect(inline[0]).not.toMatch(/%\w+%|import\.meta/)

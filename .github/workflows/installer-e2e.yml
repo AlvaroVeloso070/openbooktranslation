@@ -12,7 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  # The installer scripts are linted on every push (installer-lint.yml); a release lints them too.
+  # The installer scripts are linted on pull requests and on main (installer-lint.yml); a release
+  # lints them too.
   lint:
     uses: ./.github/workflows/installer-lint.yml
 

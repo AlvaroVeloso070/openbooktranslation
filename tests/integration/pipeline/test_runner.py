@@ -490,3 +490,141 @@ async def test_concurrency_one_is_sequential(
     # Sequential: chunks are sent in reading order.
     sent = engine.sent_ids()
     assert sent == sorted(sent)
+
+
+def previous_block_context(engine: HookEngine, order: list[str]) -> dict[str, bool]:
+    """For every request but a document's first: whether its context ends with the block just
+    before it (as it was sent)."""
+    sent = {block.id: block.text for req in engine.log for block in req.blocks}
+    result: dict[str, bool] = {}
+    for req in engine.log:
+        first = req.blocks[0].id
+        position = order.index(first)
+        if position == 0 or order[position - 1][:4] != first[:4]:
+            continue  # a document's first chunk has no context
+        result[first] = bool(req.context) and req.context[-1][0] == sent[order[position - 1]]
+    return result
+
+
+async def test_parallel_workers_translate_different_chapters(
+    epub_project: Project, make_manager: ManagerFactory
+) -> None:
+    configure(epub_project, chunk_tokens=60, concurrency=3)
+    in_flight: list[str] = []
+    overlaps: list[str] = []
+    all_busy = asyncio.Event()
+
+    async def hook(call: int, req: TranslationRequest) -> None:
+        document = req.blocks[0].id[:4]
+        if document in in_flight:
+            overlaps.append(document)
+        in_flight.append(document)
+        if engine.in_flight >= 3:
+            all_busy.set()
+        if call <= 2:  # hold the first calls until three are in flight
+            await asyncio.wait_for(all_busy.wait(), 10)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        in_flight.remove(document)
+
+    engine = HookEngine(hook)
+    record, _ = await run_job(make_manager, epub_project, engine)
+
+    assert record.status is JobStatus.COMPLETED
+    assert engine.peak == 3
+    assert overlaps == []  # never two chunks of one chapter at once
+    order = [b.id for b in (await epub_project.repo.book()).iter_blocks()]
+    with_context = previous_block_context(engine, order)
+    assert with_context  # several chunks per chapter
+    assert all(with_context.values())
+    assert (await epub_project.repo.progress()).overall == StatusCounts(done=25)
+
+
+async def test_a_single_long_chapter_is_split_between_idle_workers(
+    store: ProjectStore, tmp_path: Path, make_manager: ManagerFactory
+) -> None:
+    source = tmp_path / "in" / "long.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    paragraphs = "\n\n".join(f"Paragraph number {n}." for n in range(12))
+    source.write_text(f"# Only\n\n{paragraphs}\n", encoding="utf-8")
+    project = await store.create_project(source, "pt-BR")
+    configure(project, chunk_tokens=1, concurrency=2)  # 13 one-block chunks, one document
+    order = [b.id for b in await project.repo.blocks(0)]
+    both_busy = asyncio.Event()
+    sent = {block_id: asyncio.Event() for block_id in order}
+
+    async def hook(call: int, req: TranslationRequest) -> None:
+        position = order.index(req.blocks[0].id)
+        sent[req.blocks[0].id].set()
+        if engine.in_flight >= 2:
+            both_busy.set()
+        if call == 1:
+            await asyncio.wait_for(both_busy.wait(), 10)
+        # Keep the two halves in step (1..6 against 7..12): unchecked, one worker could finish
+        # its half while the other still had four chunks left, and that rest would rightly be
+        # split again (the race made this test flaky in CI).
+        partner = position + 6 if 1 < position < 7 else position - 7 if position > 7 else None
+        if partner is not None:
+            await asyncio.wait_for(sent[order[partner]].wait(), 10)
+
+    engine = HookEngine(hook)
+    record, _ = await run_job(make_manager, project, engine)
+
+    assert record.status is JobStatus.COMPLETED
+    assert engine.peak == 2
+    with_context = previous_block_context(engine, order)
+    # The second worker starts halfway through: only that chunk misses the text before it.
+    assert [block_id for block_id, ok in with_context.items() if not ok] == [order[7]]
+    assert (await project.repo.progress()).overall == StatusCounts(done=13)
+
+
+async def run_runner(project: Project, engine: HookEngine, clock: list[float]) -> list[dict]:
+    """Run the translate stage alone with a fake clock; the ``chunk.completed`` data."""
+    job = await project.repo.create_job({})
+    events: list[tuple[str, dict]] = []
+    runner = PipelineRunner(
+        repo=project.repo,
+        engine=engine,
+        config=project.load_pipeline(),
+        glossary=[],
+        job_id=job.id,
+        emit=lambda type, data: events.append((type, data)),
+        clock=lambda: clock[0],
+    )
+    assert await runner.run() == "completed"
+    return [data for type, data in events if type == "chunk.completed"]
+
+
+async def test_chunks_report_their_workers_time_for_the_speed(md_project: Project) -> None:
+    configure(md_project, chunk_tokens=1)  # 7 one-block chunks, one worker
+    clock = [100.0]
+
+    async def hook(call: int, req: TranslationRequest) -> None:
+        clock[0] += 5  # every call takes 5 s
+        if call == 2:
+            raise EngineUnavailable("down")  # its time goes to the next chunk done
+
+    completed = await run_runner(md_project, HookEngine(hook), clock)
+
+    assert [data["elapsed_ms"] for data in completed] == [5000, 10_000, 5000, 5000, 5000, 5000]
+    assert {data["workers"] for data in completed} == {1}
+
+
+async def test_parallel_chunks_report_how_many_workers_run(md_project: Project) -> None:
+    configure(md_project, concurrency=2)  # one chunk per document, two workers
+    clock = [0.0]
+    both = asyncio.Event()
+
+    async def hook(call: int, req: TranslationRequest) -> None:
+        if engine.in_flight == 2:
+            both.set()
+        await asyncio.wait_for(both.wait(), 10)
+        clock[0] += 30
+
+    engine = HookEngine(hook)
+    completed = await run_runner(md_project, engine, clock)
+
+    # Both workers were busy for the first answer; the speed is 2 * tokens / elapsed.
+    assert completed[0]["workers"] == 2
+    assert completed[0]["elapsed_ms"] in {30_000, 60_000}
+    assert all(data["workers"] in {1, 2} for data in completed)

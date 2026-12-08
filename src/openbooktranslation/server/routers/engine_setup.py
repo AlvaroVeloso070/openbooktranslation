@@ -134,7 +134,7 @@ def _sse(stream: AsyncIterator[str]) -> StreamingResponse:
     return StreamingResponse(stream, media_type="text/event-stream", headers=SSE_HEADERS)
 
 
-def _events_doc(description: str, *models: str) -> dict[int | str, dict[str, Any]]:
+def events_doc(description: str, *models: str) -> dict[int | str, dict[str, Any]]:
     return {
         200: {
             "description": description,
@@ -147,7 +147,7 @@ def _events_doc(description: str, *models: str) -> dict[int | str, dict[str, Any
     }
 
 
-def _stream(state: AppState, log: TaskLog[Any], task_id: str, last_event_id: str | None) -> Any:
+def stream_task(state: AppState, log: TaskLog[Any], task_id: str, last_event_id: str | None) -> Any:
     return _sse(
         task_event_stream(
             log,
@@ -239,7 +239,7 @@ async def get_install(engine_id: str, state: StateDep) -> InstallOut:
 @router.get(
     "/engines/{engine_id}/install/events",
     response_class=StreamingResponse,
-    responses=_events_doc(
+    responses=events_doc(
         "Server-sent events of the engine's latest install: `line` events (InstallLineEvent) "
         "with the installer's output, then one `finished` (InstallFinishedEvent). `id` is "
         "`<install id>-<seq>`; `Last-Event-ID` resumes. `: heartbeat` comments every 15 s.",
@@ -258,7 +258,7 @@ async def install_events(
     run = state.installs.latest(engine_id)
     if run is None:
         raise ApiError(404, "install_not_found", f"no install of {engine_id} in this session")
-    return _stream(state, run.log, run.id, last_event_id or last_event_id_query)
+    return stream_task(state, run.log, run.id, last_event_id or last_event_id_query)
 
 
 @router.delete("/engines/{engine_id}/install", dependencies=[AppOriginDep])
@@ -399,7 +399,7 @@ def _pulls(state: AppState) -> PullManager:
     return state.pulls
 
 
-def _pull_out(pull: ModelPull) -> ModelPullOut:
+def pull_out(pull: ModelPull) -> ModelPullOut:
     return ModelPullOut(
         id=pull.id,
         name=pull.name,
@@ -440,7 +440,7 @@ async def pull_model(body: ModelPullIn, state: StateDep) -> ModelPullOut:
     busy = pulls.current
     if busy is not None:
         raise ApiError(409, "pull_running", f"{busy.name} is already downloading")
-    return _pull_out(pulls.start(body.name))
+    return pull_out(pulls.start(body.name))
 
 
 @router.get("/engines/ollama/models/pull")
@@ -449,13 +449,13 @@ async def get_model_pull(state: StateDep) -> ModelPullOut:
     pull = _pulls(state).latest
     if pull is None:
         raise ApiError(404, "pull_not_found", "no model download in this session")
-    return _pull_out(pull)
+    return pull_out(pull)
 
 
 @router.get(
     "/engines/ollama/models/pull/events",
     response_class=StreamingResponse,
-    responses=_events_doc(
+    responses=events_doc(
         "Server-sent events of the latest model download: `progress` events "
         "(PullProgressEvent), then one `finished` (PullFinishedEvent). `id` is "
         "`<download id>-<seq>`; `Last-Event-ID` resumes. `: heartbeat` comments every 15 s.",
@@ -472,7 +472,7 @@ async def model_pull_events(
     pull = _pulls(state).latest
     if pull is None:
         raise ApiError(404, "pull_not_found", "no model download in this session")
-    return _stream(state, pull.log, pull.id, last_event_id or last_event_id_query)
+    return stream_task(state, pull.log, pull.id, last_event_id or last_event_id_query)
 
 
 @router.delete("/engines/ollama/models/pull", dependencies=[AppOriginDep])
@@ -481,7 +481,7 @@ async def cancel_model_pull(state: StateDep) -> ModelPullOut:
     pull = await _pulls(state).cancel()
     if pull is None:
         raise ApiError(409, "pull_not_running", "no model download is running")
-    return _pull_out(pull)
+    return pull_out(pull)
 
 
 def default_puller(state: AppState) -> Callable[[], Puller]:

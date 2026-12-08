@@ -124,6 +124,13 @@ class AnthropicApiEngine:
 
     # ---------------------------------------------------------------- protocol
 
+    def configured(self) -> bool:
+        """Whether an API key is available: ``ANTHROPIC_API_KEY`` is set or a key is saved in
+        the keychain (ADR 0010). Only presence is checked; nothing is sent. A setup that only
+        the SDK resolves (an ``ant auth login`` profile) counts as not configured until
+        :meth:`health` says otherwise."""
+        return credentials.has_api_key(self.id)
+
     async def health(self) -> EngineHealth:
         """Check credentials and the default model with a models lookup (no tokens used)."""
         try:

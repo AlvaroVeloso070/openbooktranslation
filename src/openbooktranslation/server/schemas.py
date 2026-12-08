@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Annotated, Any, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, StringConstraints
 
+from openbooktranslation.appwindow import WindowMode
 from openbooktranslation.engines.base import MAX_NOTE_CHARS, EngineCapabilities, HealthStatus
 from openbooktranslation.engines.install.plan import InstallPlan
 from openbooktranslation.engines.install.recipes import InstallRecipe
@@ -30,10 +31,15 @@ from openbooktranslation.storage.repository import (
     JobRecord,
     JobStatus,
     RevisionRecord,
+    StageDurations,
     StatusCounts,
     TranslationStatus,
     UsageSummary,
 )
+
+if TYPE_CHECKING:
+    from openbooktranslation.pipeline.jobs import AnalysisRun
+    from openbooktranslation.pipeline.stages.analyze import AnalysisOutcome
 
 
 class _In(BaseModel):
@@ -48,6 +54,9 @@ class HealthOut(BaseModel):
     version: str
     engine_override: str | None = None
     """``fake`` when the server runs with ``--engine-override fake`` (tests, demos)."""
+    app_window: bool = False
+    """Whether the UI is shown in the app's own window (``obt launch``, ADR 0018): closing the
+    last window stops the server, so the UI asks first while a translation runs."""
 
 
 class EngineOut(BaseModel):
@@ -59,6 +68,14 @@ class EngineOut(BaseModel):
     cli_name: str | None = None
     """The vendor command the engine runs (``claude``, ``codex``, ``gemini``); only these
     engines take a ``cli_path`` setting."""
+    configured: bool | None = None
+    """Whether the engine looks set up, found without a health check: no request to the
+    vendor, no plan request, no credential file read. ``claude-subscription``, ``codex-cli``,
+    ``gemini-cli``: the command is found (setting, ``PATH``, standard folders);
+    ``anthropic-api``: ``ANTHROPIC_API_KEY`` is set or a key is saved in the OS keychain;
+    ``ollama``: the ``ollama`` command is found (``null`` for an ``OLLAMA_HOST`` on another
+    computer without it); ``fake``: only under ``--engine-override fake``. ``null``: unknown
+    (the health check tells). A health check may still find a configured engine signed out."""
 
 
 class EngineHealthOut(BaseModel):
@@ -207,6 +224,9 @@ class SettingsOut(BaseModel):
     """Whether the first-run assistant is done: finished, dismissed, or not needed because
     the install was already in use (it has projects or a ``default_engine``). ``false``: the
     web UI opens the assistant."""
+    window: WindowMode
+    """Where ``obt launch`` opens the app: ``app`` (its own window, when a Chromium-based
+    browser is installed) or ``browser`` (a tab). Takes effect at the next start."""
     overridden: list[str]
     """Editable settings whose value comes from a flag or an environment variable, so an edit
     is saved but has no effect until it is removed there."""
@@ -241,6 +261,8 @@ class SettingsIn(BaseModel):
     onboarding_completed: bool | None = None
     """``true`` once the first-run assistant was finished or dismissed; ``null`` removes it
     from ``settings.yaml`` (it then depends on whether the install is in use)."""
+    window: WindowMode | None = None
+    """``app`` or ``browser``; ``null`` resets it to ``app``."""
 
 
 # ---------------------------------------------------------------- projects
@@ -367,6 +389,59 @@ class BookMetadataOut(BaseModel):
     (``"<file_stem>.epub"``, ``"<file_stem>.bilingual.epub"``)."""
 
 
+class AnalyzeOut(BaseModel):
+    added: list[GlossaryEntry]
+    """Entries added to ``glossary.yaml`` (``source: analyze``)."""
+    proposed: int
+    """Terms the engine proposed (terms already in the glossary are not added again)."""
+    style_notes: str
+    """Saved as ``stages.analyze.style_notes`` when not empty."""
+    sampled_blocks: int
+    sampled_tokens: int
+    batches: int
+    """Engine requests the sample was split into (``stages.analyze.batch_tokens``)."""
+
+    @classmethod
+    def of(cls, outcome: AnalysisOutcome) -> AnalyzeOut:
+        return cls(
+            added=list(outcome.added),
+            proposed=outcome.proposed,
+            style_notes=outcome.style_notes,
+            sampled_blocks=outcome.sampled_blocks,
+            sampled_tokens=outcome.sampled_tokens,
+            batches=outcome.batches,
+        )
+
+
+class AnalysisRunOut(BaseModel):
+    """The analysis ``POST .../analyze`` started in the background (the book's latest since
+    the server started)."""
+
+    status: Literal["running", "completed", "failed"]
+    started_at: datetime
+    finished_at: datetime | None
+    result: AnalyzeOut | None
+    """What it did, once ``completed``."""
+    error: str | None
+    """Why it ``failed``."""
+    kind: str | None
+    """The error's class: ``RateLimited``, ``AuthRequired``, ``EngineUnavailable``, ..."""
+    hint: str | None
+    """How to fix the error, when the engine says (a sign-in)."""
+
+    @classmethod
+    def of(cls, run: AnalysisRun) -> AnalysisRunOut:
+        return cls(
+            status=run.status,
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+            result=None if run.outcome is None else AnalyzeOut.of(run.outcome),
+            error=run.error,
+            kind=run.kind,
+            hint=run.hint,
+        )
+
+
 class ProjectOut(ProjectSummaryOut):
     book_language: str | None
     engine: EngineRef
@@ -382,10 +457,17 @@ class ProjectOut(ProjectSummaryOut):
     analyzed_at: datetime | None
     """When the analyze stage last ran (``None``: never; a job then runs it first when
     ``stages.analyze.enabled``)."""
+    analysis: AnalysisRunOut | None
+    """The analysis started with ``POST .../analyze`` (``status: running`` while it runs), or
+    ``None`` when none was started since the server started."""
     findings: FindingSummary
     """QA findings over the whole book."""
     metadata: BookMetadataOut
     """The title and authors in the target language (and the name of the exports)."""
+    durations: StageDurations
+    """How long the analysis, the translation and the review ran, over all the book's jobs,
+    pauses left out; with the stage running now and since when (its time is not in the sums).
+    Zero for books translated before this was recorded."""
 
 
 # ---------------------------------------------------------------- quality (E07)
@@ -453,19 +535,6 @@ class FindingPage(BaseModel):
     limit: int
     summary: FindingSummary
     """Counts of the document (or the whole book), whatever the check and severity filters."""
-
-
-class AnalyzeOut(BaseModel):
-    added: list[GlossaryEntry]
-    """Entries added to ``glossary.yaml`` (``source: analyze``)."""
-    proposed: int
-    """Terms the engine proposed (terms already in the glossary are not added again)."""
-    style_notes: str
-    """Saved as ``stages.analyze.style_notes`` when not empty."""
-    sampled_blocks: int
-    sampled_tokens: int
-    batches: int
-    """Engine requests the sample was split into (``stages.analyze.batch_tokens``)."""
 
 
 class QAOut(BaseModel):
@@ -821,6 +890,39 @@ class ModelPullOut(BaseModel):
     message: str | None = None
     started_at: datetime
     finished_at: datetime | None = None
+
+
+class EmbeddingModelOut(BaseModel):
+    """A model the in-process embedding provider can run (E17)."""
+
+    name: str
+    license: str
+    size: int
+    """Bytes to download (the ONNX graph and the tokenizer)."""
+    downloaded: bool
+    default: bool
+    """The model used when ``embeddings.model`` is not set."""
+
+
+class EmbeddingsOut(BaseModel):
+    """What the embedding providers can do on this machine (E17, ADR 0017)."""
+
+    extra_installed: bool
+    """Whether the ``embed`` extra (ONNX Runtime) is installed: ``onnx`` needs it."""
+    models_dir: str
+    """Where in-process models are kept (``OBT_MODELS_DIR``, else the user cache)."""
+    onnx_models: list[EmbeddingModelOut]
+    ollama_default: str
+    """The Ollama model used when ``embeddings.model`` is not set."""
+    ollama_suggested: list[str]
+    """Multilingual embedding models Ollama serves, the default first."""
+    ollama_models: list[str] | None
+    """The models the user's Ollama has; ``None`` when it does not answer."""
+
+
+class EmbeddingDownloadIn(_In):
+    name: str = Field(min_length=1, max_length=200)
+    """A model of ``onnx_models``."""
 
 
 class RecommendedModelOut(BaseModel):

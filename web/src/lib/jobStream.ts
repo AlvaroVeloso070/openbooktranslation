@@ -31,6 +31,7 @@ export const EVENT_TYPES: readonly EventType[] = [
   'stage.completed',
   'stage.failed',
   'chunk.revised',
+  'review.progress',
 ]
 
 const TERMINAL: Partial<Record<EventType, JobStatus>> = {
@@ -63,6 +64,13 @@ export interface StageState {
   data: Record<string, unknown>
 }
 
+/** The LLM review pass so far (`review.progress`): paragraphs sent of the pass's total, and corrected. */
+export interface ReviewProgress {
+  done: number
+  total: number
+  corrected: number
+}
+
 /** A control request sent to the server whose outcome is still awaited on the stream. */
 export type ControlAction = 'pause' | 'resume' | 'cancel'
 
@@ -80,6 +88,8 @@ export interface JobStreamState {
   stages: Partial<Record<StageName, StageState>>
   /** Blocks the LLM review corrected so far. */
   revised: number
+  /** The LLM review pass, once it has started on this stream (or in the snapshot's recent events). */
+  review: ReviewProgress | null
   pending: ControlAction | null
   reconnects: number
 }
@@ -94,6 +104,7 @@ export const INITIAL_STATE: JobStreamState = Object.freeze({
   failedChunks: [],
   stages: {},
   revised: 0,
+  review: null,
   pending: null,
   reconnects: 0,
 })
@@ -239,6 +250,10 @@ export class JobStream {
           }
         : this.#state.pause,
     })
+    // A new connection gets the job's recent stages and review progress: what runs now.
+    for (const event of snapshot.recent_events ?? []) {
+      if (event.type.startsWith('stage.') || event.type === 'review.progress') this.apply(event)
+    }
     this.#options.onSnapshot?.(snapshot)
     if (TERMINAL_STATUSES.has(snapshot.job.status)) this.#finish()
   }
@@ -302,6 +317,14 @@ export class JobStream {
       case 'chunk.revised':
         patch.revised = this.#state.revised + (Array.isArray(data.block_ids) ? data.block_ids.length : 0)
         break
+      case 'review.progress': {
+        const num = (value: unknown) => (typeof value === 'number' ? value : 0)
+        const review = { done: num(data.done), total: num(data.total), corrected: num(data.corrected) }
+        patch.review = review
+        // The pass's own count: right after a reload too, when the corrections came before it.
+        patch.revised = Math.max(this.#state.revised, review.corrected)
+        break
+      }
       default: {
         const terminal = TERMINAL[event.type]
         if (terminal) {

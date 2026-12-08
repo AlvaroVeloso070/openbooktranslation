@@ -7,13 +7,16 @@ Every check is a pure function ``check(item, context) -> list[Finding]``:
 - :mod:`.untranslated`: the translation is identical to the source, or is detected (with
   ``lingua``) to be in the source language;
 - :mod:`.glossary`: a glossary term occurs in the source but its rendering is missing;
-- :mod:`.artifacts`: leftover JSON, code fences or markup in the translation.
+- :mod:`.artifacts`: leftover JSON, code fences or markup in the translation;
+- :mod:`.meaning` (async, needs an embedder; E17): sentences omitted or added.
 
-:func:`run_checks` runs them all. Storing findings is the review stage's job.
+:func:`run_checks` runs the synchronous ones; :func:`~.meaning.check_meaning` runs over a
+batch. Storing findings is the review stage's job.
 """
 
 from openbooktranslation.qa.base import (
     CHECK_NAMES,
+    EMBEDDING_CHECKS,
     CheckName,
     Finding,
     QAContext,
@@ -26,6 +29,7 @@ from openbooktranslation.qa.runner import CHECKS, run_checks
 __all__ = [
     "CHECKS",
     "CHECK_NAMES",
+    "EMBEDDING_CHECKS",
     "CheckName",
     "Finding",
     "QAContext",

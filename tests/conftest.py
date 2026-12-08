@@ -8,6 +8,9 @@
 - ``pdf`` tests (real docling conversions) are skipped unless ``OBT_PDF_TESTS=1`` and the ``pdf``
   extra is installed; when enabled, they may use the network (docling downloads its models on
   first use) and ignore deprecation warnings raised inside docling's own code.
+- ``embed`` tests (real in-process embedding models, E17) are skipped unless
+  ``OBT_EMBED_TESTS=1`` and the ``embed`` extra is installed; when enabled, they may use the
+  network (the model is downloaded once into the user's models folder).
 - Each test gets an isolated data directory, and the user's environment cannot leak in.
 - Hypothesis profiles: ``dev`` (default) and ``ci`` (derandomized, for reproducible CI runs),
   selected with ``HYPOTHESIS_PROFILE``.
@@ -58,7 +61,15 @@ pytest_plugins = ["pytester"]
 
 LIVE_ENV = "OBT_LIVE_TESTS"
 PDF_ENV = "OBT_PDF_TESTS"
-OBT_ENV_VARS = ("OBT_DATA_DIR", "OBT_LOG_LEVEL", "OBT_HOST", "OBT_PORT", "OBT_PDF_READER")
+EMBED_ENV = "OBT_EMBED_TESTS"
+OBT_ENV_VARS = (
+    "OBT_DATA_DIR",
+    "OBT_LOG_LEVEL",
+    "OBT_HOST",
+    "OBT_PORT",
+    "OBT_PDF_READER",
+    "OBT_MODELS_DIR",
+)
 
 hypothesis_settings.register_profile("dev", deadline=None)
 hypothesis_settings.register_profile("ci", deadline=None, derandomize=True, print_blob=True)
@@ -71,6 +82,10 @@ def live_tests_enabled() -> bool:
 
 def pdf_tests_enabled() -> bool:
     return os.environ.get(PDF_ENV) == "1" and importlib.util.find_spec("docling") is not None
+
+
+def embed_tests_enabled() -> bool:
+    return os.environ.get(EMBED_ENV) == "1" and importlib.util.find_spec("onnxruntime") is not None
 
 
 def epubcheck_available() -> bool:
@@ -101,8 +116,14 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     skip_pdf = pytest.mark.skip(reason=f"pdf test: install the pdf extra and set {PDF_ENV}=1")
     run_live = live_tests_enabled()
     run_epubcheck = epubcheck_available()
+    skip_embed = pytest.mark.skip(
+        reason=f"embed test: install the embed extra and set {EMBED_ENV}=1"
+    )
     run_pdf = pdf_tests_enabled()
+    run_embed = embed_tests_enabled()
     for item in items:
+        if item.get_closest_marker("embed") is not None:
+            item.add_marker(pytest.mark.enable_socket if run_embed else skip_embed)
         if item.get_closest_marker("live") is not None:
             if run_live:
                 item.add_marker(pytest.mark.enable_socket)

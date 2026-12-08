@@ -3,6 +3,7 @@ import type { components } from './schema'
 
 type S = components['schemas']
 
+export type AnalysisRunOut = S['AnalysisRunOut']
 export type AnalyzeOut = S['AnalyzeOut']
 export type BlockOut = S['BlockOut']
 export type BlockPage = S['BlockPage']
@@ -40,6 +41,7 @@ export type QAOut = S['QAOut']
 export type RevisionOut = S['RevisionOut']
 export type ProjectOut = S['ProjectOut']
 export type ProjectSummaryOut = S['ProjectSummaryOut']
+export type StageDurations = S['StageDurations']
 export type StatusCounts = S['StatusCounts']
 export type TranslationStatus = S['TranslationStatus']
 export type UsageSummary = S['UsageSummary']

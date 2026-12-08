@@ -1,6 +1,6 @@
 /** Building blocks of the settings panels, in the style of macOS System Settings. */
 import { AlertCircle, Loader2, RotateCcw } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useT } from '@/i18n'
@@ -114,7 +114,9 @@ export function SettingsGate({ panel, children }: { panel: SettingsPanel; childr
 
 /**
  * A number input that saves on Enter or when it loses focus, after checking the value against
- * the pipeline schema's bounds (`field`, else `fallback`).
+ * the pipeline schema's bounds (`field`, else `fallback`). A valid value still being typed is
+ * also saved when the field goes away without losing focus first (the window closed with Escape
+ * or a click outside), so a change is never dropped silently.
  */
 export function NumberField({
   id,
@@ -141,6 +143,18 @@ export function NumberField({
   const [draft, setDraft] = useState(String(value))
   const [editing, setEditing] = useState(false)
   const shown = editing ? draft : String(value)
+  // What the unmount needs, as it was at the last render.
+  const latest = useRef({ draft, editing, value, field, fallback, onCommit })
+  useEffect(() => {
+    latest.current = { draft, editing, value, field, fallback, onCommit }
+  })
+  useEffect(
+    () => () => {
+      const { draft, editing, value, field, fallback, onCommit } = latest.current
+      if (editing && draft !== String(value) && !numberProblem(draft, field, fallback)) onCommit(Number(draft))
+    },
+    [],
+  )
   const commit = () => {
     setEditing(false)
     if (draft === String(value)) return onProblem(null)

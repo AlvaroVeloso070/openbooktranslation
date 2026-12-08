@@ -7,12 +7,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
+from openbooktranslation.embeddings.factory import create_embedder
 from openbooktranslation.pipeline.stages.review import qa_context, run_qa
 from openbooktranslation.qa import CheckName, Severity
 from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError, ErrorResponse
 from openbooktranslation.server.schemas import (
-    AnalyzeOut,
+    AnalysisRunOut,
     BlockOut,
     FindingOut,
     FindingPage,
@@ -54,42 +54,46 @@ async def recheck(project: Project, block_ids: Sequence[str]) -> None:
     if not config.stages.review.enabled:
         return
     info = await project.repo.project_info()
-    context = qa_context(config, info, project.load_glossary())
+    # A request must not wait for a model download: without the model, the meaning check is
+    # skipped here (the next QA run of a job does it).
+    embedder = create_embedder(config, download=False)
+    context = qa_context(config, info, project.load_glossary(), embedder=embedder)
     await run_qa(project.repo, context, block_ids=block_ids)
 
 
-@router.post(
-    "/projects/{slug}/analyze",
-    responses={
-        429: {"model": ErrorResponse, "description": "The engine is rate limited"},
-        502: {"model": ErrorResponse, "description": "The engine's analysis failed"},
-        503: {"model": ErrorResponse, "description": "The engine needs a sign-in"},
-    },
+@router.post("/projects/{slug}/analyze", status_code=202)
+async def analyze_project(project: ProjectDep, state: StateDep) -> AnalysisRunOut:
+    """Start the analyze stage in the background and answer at once (``status: running``).
+
+    The analysis sends the headings and the opening of each chapter to the engine (one request
+    or a few batches). New terms are added to the glossary (``source: analyze``) and the style
+    notes are saved in ``pipeline.yaml``. Follow it with ``GET .../analysis`` (or the
+    project's ``analysis`` field) until its ``status`` is ``completed`` (with ``result``) or
+    ``failed`` (with ``error``, ``kind`` and ``hint``: engine errors, rate limits and sign-in
+    included, end up there). The bus also gets ``stage.started``/``stage.completed``/
+    ``stage.failed`` with ``stage: analyze``. 409 ``job_running`` while a job or another
+    analysis runs."""
+    return AnalysisRunOut.of(await state.manager.start_analysis(project))
+
+
+@router.get(
+    "/projects/{slug}/analysis",
+    responses={404: {"model": ErrorResponse, "description": "No analysis was started"}},
 )
-async def analyze_project(project: ProjectDep, state: StateDep) -> AnalyzeOut:
-    """Run the analyze stage now: one engine request over the headings and the opening of
-    each chapter. New terms are added to the glossary (``source: analyze``) and the style
-    notes are saved in ``pipeline.yaml``. 409 while a job runs."""
-    try:
-        outcome = await state.manager.analyze(project)
-    except (RateLimited, AuthRequired):
-        raise
-    except EngineError as exc:
-        raise ApiError(502, "analysis_failed", str(exc)) from exc
-    return AnalyzeOut(
-        added=list(outcome.added),
-        proposed=outcome.proposed,
-        style_notes=outcome.style_notes,
-        sampled_blocks=outcome.sampled_blocks,
-        sampled_tokens=outcome.sampled_tokens,
-        batches=outcome.batches,
-    )
+async def get_analysis(project: ProjectDep, state: StateDep) -> AnalysisRunOut:
+    """The analysis ``POST .../analyze`` started last, running or ended. 404
+    ``analysis_not_found`` when none was started since the server started."""
+    run = state.manager.analysis(project)
+    if run is None:
+        raise ApiError(404, "analysis_not_found", f"no analysis of {project.slug} was started")
+    return AnalysisRunOut.of(run)
 
 
 @router.post("/projects/{slug}/qa")
 async def run_project_qa(project: ProjectDep, state: StateDep) -> QAOut:
-    """Run the deterministic QA checks over every translated block now (no engine calls).
-    409 while a job runs."""
+    """Run the QA checks over every translated block now, without engine calls: the
+    deterministic checks, plus the ``meaning`` check when the book has an embedding provider
+    (E17; an in-process model that is missing is downloaded first). 409 while a job runs."""
     summary = await state.manager.run_qa(project)
     return QAOut(
         checked=summary.checked,

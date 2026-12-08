@@ -86,6 +86,7 @@ export default defineMessages({
       done: (n: number) => `Analysis done: ${n} new glossary ${n === 1 ? 'entry' : 'entries'}`,
       styleNotesUpdated: 'The style notes were updated too. Check both before translating.',
       proposed: (n: number) => `${n} proposed.`,
+      failed: 'The analysis failed',
     },
     glossarySheet: {
       description: (title: string) => `These apply to “${title}” only.`,
@@ -202,6 +203,7 @@ export default defineMessages({
       done: (n) => (n === 1 ? 'Análise concluída: 1 nova entrada no glossário' : `Análise concluída: ${n} novas entradas no glossário`),
       styleNotesUpdated: 'As notas de estilo também foram atualizadas. Confira as duas antes de traduzir.',
       proposed: (n) => (n === 1 ? '1 proposta.' : `${n} propostas.`),
+      failed: 'A análise falhou',
     },
     glossarySheet: {
       description: (title) => `Valem apenas para “${title}”.`,
@@ -320,6 +322,7 @@ export default defineMessages({
       done: (n) => (n === 1 ? 'Análisis terminado: 1 entrada nueva en el glosario' : `Análisis terminado: ${n} entradas nuevas en el glosario`),
       styleNotesUpdated: 'Las notas de estilo también se actualizaron. Revisa ambas antes de traducir.',
       proposed: (n) => (n === 1 ? '1 propuesta.' : `${n} propuestas.`),
+      failed: 'El análisis falló',
     },
     glossarySheet: {
       description: (title) => `Se aplican solo a “${title}”.`,

@@ -25,7 +25,13 @@ A job translates every block in its scope that is ``pending`` or ``failed``; ``d
   is reported as ``stage.failed`` and the job translates without it). With
   ``stages.review.enabled``, a job whose translation completes runs the QA checks over its
   scope, then the LLM review pass when ``llm_pass`` is on. :meth:`JobManager.analyze` and
-  :meth:`JobManager.run_qa` run those on demand, under the project lock.
+  :meth:`JobManager.run_qa` run those on demand, under the project lock, and wait for them.
+- **Analysis in the background**: :meth:`JobManager.start_analysis` (``POST .../analyze``)
+  runs the analysis in a task of its own and returns at once. The task holds the project lock
+  until it ends, publishes ``stage.started``/``stage.completed``/``stage.failed``
+  (``stage="analyze"``, no ``job_id``) and keeps the outcome in an :class:`AnalysisRun` (the
+  project's latest, in memory). While it runs, a job, another analysis and the other on-demand
+  stages are refused with :class:`AnalysisRunning` (a :class:`JobAlreadyRunning`).
 - **Title and authors** (E16): after the analysis, a job asks the engine for the book's title
   and authors in the target language when none are stored for it yet (``stage="metadata"``
   events). It never fails or pauses the job: any engine error, rate limits included, is
@@ -42,7 +48,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -50,6 +57,8 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 
+from openbooktranslation.embeddings.base import Embedder
+from openbooktranslation.embeddings.factory import create_embedder
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
 from openbooktranslation.engines.registry import UnknownEngineError, create_engine
@@ -78,6 +87,7 @@ from openbooktranslation.storage.repository import (
     BlockRecord,
     JobRecord,
     JobStatus,
+    TimedStage,
     TranslationStatus,
 )
 
@@ -85,6 +95,8 @@ logger = logging.getLogger(__name__)
 
 PauseReason = Literal["user", "rate_limited", "auth_required"]
 EngineFactory = Callable[[PipelineConfig], Engine]
+EmbedderFactory = Callable[[PipelineConfig], Embedder | None]
+"""Builds the embedder of a configuration, ``None`` when embeddings are off (E17)."""
 SleepFn = Callable[[float], Awaitable[None]]
 Clock = Callable[[], datetime]
 
@@ -100,10 +112,22 @@ class JobError(Exception):
 class JobAlreadyRunning(JobError):
     """The project already has a running job."""
 
+    job_id: int | None
+    """The running job; ``None`` for an analysis (:class:`AnalysisRunning`)."""
+
     def __init__(self, slug: str, job_id: int) -> None:
         super().__init__(f"project {slug} already has a running job ({job_id})")
         self.slug = slug
         self.job_id = job_id
+
+
+class AnalysisRunning(JobAlreadyRunning):
+    """The project's analysis runs in the background (:meth:`JobManager.start_analysis`)."""
+
+    def __init__(self, slug: str) -> None:
+        JobError.__init__(self, f"the analysis of {slug} is running; wait for it to end")
+        self.slug = slug
+        self.job_id = None
 
 
 class JobNotRunning(JobError):
@@ -155,6 +179,39 @@ class RetranslateOutcome:
     failed: list[str]
     error: str | None = None
     """The engine error that failed the blocks, if any."""
+
+
+AnalysisStatus = Literal["running", "completed", "failed"]
+
+
+@dataclass
+class AnalysisRun:
+    """An analysis :meth:`JobManager.start_analysis` runs or ran (the project's latest)."""
+
+    project: Project
+    started_at: datetime
+    finished_at: datetime | None = None
+    outcome: AnalysisOutcome | None = None
+    """What the analysis did, once it completed."""
+    error: str | None = None
+    """Why it failed."""
+    kind: str | None = None
+    """The error's class (``RateLimited``, ``AuthRequired``, ``EngineUnavailable``, ...)."""
+    hint: str | None = None
+    """How to fix it, when the engine says (a sign-in)."""
+    task: asyncio.Task[None] | None = field(default=None, repr=False)
+    lock: ProjectLock | None = field(default=None, repr=False)
+    """Held from the start of the analysis until its task ends."""
+
+    @property
+    def running(self) -> bool:
+        return self.task is not None and not self.task.done()
+
+    @property
+    def status(self) -> AnalysisStatus:
+        if self.finished_at is None:
+            return "running"
+        return "failed" if self.error is not None else "completed"
 
 
 @dataclass(frozen=True)
@@ -224,17 +281,32 @@ class JobManager:
         bus: EventBus | None = None,
         *,
         engine_factory: EngineFactory = default_engine_factory,
+        embedder_factory: EmbedderFactory = create_embedder,
         clock: Clock = _utcnow,
         sleep: SleepFn = asyncio.sleep,
         auto_resume: bool = False,
     ) -> None:
         self.bus = bus or EventBus()
         self._engine_factory = engine_factory
+        self._embedder_factory = embedder_factory
         self._clock = clock
         self._sleep = sleep
         self.auto_resume = auto_resume
         self._handles: dict[Path, JobHandle] = {}
+        self._analyses: dict[Path, AnalysisRun] = {}
         self._recovered: set[Path] = set()
+
+    def _analysis_embedder(self, config: PipelineConfig) -> Embedder | None:
+        """The embedder for diverse sampling, only when it is asked for (E17)."""
+        if config.stages.analyze.sampling != "diverse":
+            return None
+        return self._embedder_factory(config)
+
+    def _context_embedder(self, config: PipelineConfig) -> Embedder | None:
+        """The embedder for similar passages, only when they are asked for (E17)."""
+        if config.stages.translate.context.similar_blocks <= 0:
+            return None
+        return self._embedder_factory(config)
 
     # ------------------------------------------------------------ queries
 
@@ -245,9 +317,25 @@ class JobManager:
         handle = self.handle(project)
         return handle is not None and handle.running
 
+    def analysis(self, project: Project) -> AnalysisRun | None:
+        """The project's latest analysis started with :meth:`start_analysis` (since this
+        manager was created), running or ended."""
+        return self._analyses.get(project.paths.root)
+
+    def is_analyzing(self, project: Project) -> bool:
+        """Whether this manager runs the project's analysis in the background now."""
+        run = self.analysis(project)
+        return run is not None and run.running
+
+    def is_busy(self, project: Project) -> bool:
+        """Whether a job or an analysis of the project runs now."""
+        return self.is_running(project) or self.is_analyzing(project)
+
     def any_running(self) -> bool:
-        """Whether a job of any project is running now."""
-        return any(handle.running for handle in self._handles.values())
+        """Whether a job or an analysis of any project is running now."""
+        return any(handle.running for handle in self._handles.values()) or any(
+            run.running for run in self._analyses.values()
+        )
 
     # ------------------------------------------------------------ recovery
 
@@ -267,7 +355,7 @@ class JobManager:
         Returns ``False``, without waiting, when another process holds the project's lock (its
         running job is live, not a crash leftover); read-only callers can go on.
         """
-        if project.paths.root in self._recovered or self.is_running(project):
+        if project.paths.root in self._recovered or self.is_busy(project):
             return True
         try:
             await self.recover(project)
@@ -276,6 +364,9 @@ class JobManager:
         return True
 
     async def _recover(self, project: Project) -> RecoveryReport:
+        # Before the reset, which stamps the blocks it touches: the stage runs end at the
+        # job's last real activity.
+        await project.repo.close_open_stages()
         reset = await project.repo.reset_stale_in_progress()
         interrupted = await project.repo.interrupt_running_jobs()
         self._recovered.add(project.paths.root)
@@ -396,17 +487,112 @@ class JobManager:
         return await project.repo.latest_job()
 
     async def analyze(self, project: Project) -> AnalysisOutcome:
-        """Run the analyze stage now (``obt analyze``, ``POST .../analyze``) and wait for it.
+        """Run the analyze stage now (``obt analyze``) and wait for it.
 
-        Raises :class:`JobAlreadyRunning` while a job runs, :class:`ProjectLockedError` when
-        another process holds the project, and the engine's errors.
+        Raises :class:`JobAlreadyRunning` while a job (or an analysis) runs,
+        :class:`ProjectLockedError` when another process holds the project, and the engine's
+        errors. The server runs it in the background instead (:meth:`start_analysis`).
         """
         self._check_not_running(project)
         with self._lock(project):
             await self._ensure_recovered(project)
             config = project.load_pipeline()
             engine = self._engine_factory(config)
-            return await run_analysis(project, engine, config, clock=self._clock)
+            return await run_analysis(
+                project,
+                engine,
+                config,
+                clock=self._clock,
+                embedder=self._analysis_embedder(config),
+            )
+
+    async def start_analysis(self, project: Project) -> AnalysisRun:
+        """Start the analyze stage in the background (``POST .../analyze``); returns the
+        running :class:`AnalysisRun` at once.
+
+        The task holds the project lock until it ends and publishes ``stage.started``, then
+        ``stage.completed`` (``added``, ``proposed``) or ``stage.failed`` (``error``, ``kind``),
+        with ``stage="analyze"`` and no ``job_id``. An error while it runs (any engine error,
+        rate limits and sign-in included) ends up in the run, not raised. Raises
+        :class:`JobAlreadyRunning` while a job runs, :class:`AnalysisRunning` while an analysis
+        runs, :class:`ProjectLockedError` when another process holds the project and
+        :class:`UnknownEngineError` for an engine that does not exist.
+        """
+        self._check_not_running(project)
+        lock = self._lock(project)
+        try:
+            await self._ensure_recovered(project)
+            config = project.load_pipeline()
+            engine = self._engine_factory(config)
+        except BaseException:
+            lock.release()
+            raise
+        run = AnalysisRun(project=project, started_at=self._clock(), lock=lock)
+        self._analyses[project.paths.root] = run
+        self.bus.publish("stage.started", project=project.slug, stage="analyze")
+        run.task = asyncio.create_task(self._run_analysis(run, config, engine))
+        return run
+
+    async def wait_analysis(self, project: Project) -> AnalysisRun | None:
+        """Wait until the project's background analysis ends; returns it (``None`` when this
+        manager never started one)."""
+        run = self.analysis(project)
+        if run is not None and run.task is not None:
+            await asyncio.shield(run.task)
+        return run
+
+    async def _run_analysis(self, run: AnalysisRun, config: PipelineConfig, engine: Engine) -> None:
+        project = run.project
+        try:
+            outcome = await run_analysis(
+                project,
+                engine,
+                config,
+                clock=self._clock,
+                embedder=self._analysis_embedder(config),
+            )
+        except asyncio.CancelledError:
+            # Server shutdown: nobody is left to tell.
+            self._analysis_failed(run, "the analysis was stopped", "Cancelled", publish=False)
+            raise
+        except EngineError as exc:
+            logger.warning("analysis of %s failed: %s", project.slug, exc)
+            hint = exc.hint if isinstance(exc, AuthRequired) else None
+            self._analysis_failed(run, exc.message, type(exc).__name__, hint=hint)
+        except Exception as exc:
+            logger.exception("analysis of %s failed", project.slug)
+            reason = f"{type(exc).__name__}: {exc}"[:_MAX_REASON_CHARS]
+            self._analysis_failed(run, reason, type(exc).__name__)
+        else:
+            run.outcome = outcome
+            run.finished_at = self._clock()
+            self.bus.publish(
+                "stage.completed",
+                project=project.slug,
+                stage="analyze",
+                added=len(outcome.added),
+                proposed=outcome.proposed,
+            )
+        finally:
+            lock, run.lock = run.lock, None
+            if lock is not None:
+                lock.release()
+
+    def _analysis_failed(
+        self,
+        run: AnalysisRun,
+        error: str,
+        kind: str,
+        *,
+        hint: str | None = None,
+        publish: bool = True,
+    ) -> None:
+        run.error, run.kind, run.hint = error, kind, hint
+        run.finished_at = self._clock()
+        if publish:
+            self.bus.publish(
+                "stage.failed", project=run.project.slug, stage="analyze", error=error, kind=kind
+            )
 
     async def suggest_metadata(
         self, project: Project, *, replace_edit: bool = False
@@ -470,7 +656,9 @@ class JobManager:
             config = project.load_pipeline()
             glossary = project.load_glossary()
             info = await project.repo.project_info()
-            return await run_qa(project.repo, qa_context(config, info, glossary))
+            embedder = self._embedder_factory(config)
+            context = qa_context(config, info, glossary, embedder=embedder)
+            return await run_qa(project.repo, context)
 
     async def retranslate(
         self,
@@ -575,6 +763,7 @@ class JobManager:
                 job_id=handle.job_id,
                 emit=emit,
                 notes=notes,
+                embedder=self._context_embedder(config),
             )
             try:
                 outcome = await stage.run_chunk(Chunk(tuple(blocks)))
@@ -609,6 +798,10 @@ class JobManager:
                 if task is not None and not task.done():
                     task.cancel()
                     tasks.append(task)
+        for run in self._analyses.values():
+            if run.task is not None and not run.task.done():
+                run.task.cancel()
+                tasks.append(run.task)
         await asyncio.gather(*tasks, return_exceptions=True)
         self._handles.clear()
 
@@ -622,6 +815,8 @@ class JobManager:
         handle = self.handle(project)
         if handle is not None and handle.running:
             raise JobAlreadyRunning(project.slug, handle.job_id)
+        if self.is_analyzing(project):
+            raise AnalysisRunning(project.slug)
 
     def _running_handle(self, project: Project) -> JobHandle:
         handle = self.handle(project)
@@ -668,10 +863,13 @@ class JobManager:
                 emit=emit,
                 scope=handle.scope,
                 should_stop=lambda: handle.stop is not None,
+                embedder=self._context_embedder(config),
             )
-            outcome = await runner.run()
+            async with self._timed(handle, "translate"):
+                outcome = await runner.run()
             if outcome == "completed" and config.stages.review.enabled:
-                outcome = await self._review(handle, config, engine, glossary)
+                async with self._timed(handle, "review"):
+                    outcome = await self._review(handle, config, engine, glossary)
         except RateLimited as exc:
             resume_after = (
                 None
@@ -704,6 +902,17 @@ class JobManager:
         self._publish(handle, "job.completed", **progress_data(counts))
         return record
 
+    @asynccontextmanager
+    async def _timed(self, handle: JobHandle, stage: TimedStage) -> AsyncGenerator[None]:
+        """Record how long ``stage`` runs (``stage_times``): a pause, a failure or a stop
+        ends the run too."""
+        repo = handle.project.repo
+        run_id = await repo.start_stage(handle.job_id, stage)
+        try:
+            yield
+        finally:
+            await repo.end_stage(run_id)
+
     async def _analyze_first(
         self, handle: JobHandle, config: PipelineConfig, engine: Engine
     ) -> PipelineConfig:
@@ -716,7 +925,14 @@ class JobManager:
             return config
         self._publish(handle, "stage.started", stage="analyze")
         try:
-            result = await run_analysis(project, engine, config, clock=self._clock)
+            async with self._timed(handle, "analyze"):
+                result = await run_analysis(
+                    project,
+                    engine,
+                    config,
+                    clock=self._clock,
+                    embedder=self._analysis_embedder(config),
+                )
         except (RateLimited, AuthRequired):
             raise
         except EngineError as exc:
@@ -750,7 +966,8 @@ class JobManager:
             return
         self._publish(handle, "stage.started", stage="metadata")
         try:
-            outcome = await suggest_metadata(project, engine, config, mode="insert")
+            async with self._timed(handle, "analyze"):
+                outcome = await suggest_metadata(project, engine, config, mode="insert")
         except EngineError as exc:
             logger.warning("title suggestion for %s failed: %s", project.slug, exc)
             self._publish(
@@ -786,7 +1003,12 @@ class JobManager:
             engine=engine,
             config=config,
             glossary=glossary,
-            context=qa_context(config, await repo.project_info(), glossary),
+            context=qa_context(
+                config,
+                await repo.project_info(),
+                glossary,
+                embedder=self._embedder_factory(config),
+            ),
             job_id=handle.job_id,
             emit=lambda type, data: self._publish(handle, type, **data),
             should_stop=lambda: handle.stop is not None,

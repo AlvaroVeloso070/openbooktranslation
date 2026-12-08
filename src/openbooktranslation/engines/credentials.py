@@ -265,6 +265,13 @@ def environment_has_key(engine_id: str, env: Mapping[str, str] | None = None) ->
     return variable is not None and variable in environ
 
 
+def has_api_key(engine_id: str, env: Mapping[str, str] | None = None) -> bool:
+    """Whether a key is available to the engine: its variable is set (only its presence is
+    checked) or a key is saved in the keychain. The key itself is not kept or returned. An
+    ``ant auth login`` profile is not looked for (the SDK's own business)."""
+    return environment_has_key(engine_id, env) or load_api_key(engine_id) is not None
+
+
 def resolve_api_key(engine_id: str) -> str | None:
     """The key to pass to the SDK as ``api_key=``: the keychain's, unless the environment
     variable is set (then ``None``: the SDK reads it itself), or ``None`` without one."""

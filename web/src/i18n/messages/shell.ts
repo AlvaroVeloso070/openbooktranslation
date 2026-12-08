@@ -65,6 +65,8 @@ export default defineMessages({
       updating: (version: string | null) => `Updating${version ? ` to ${version}` : ''}…`,
       updatingBody: 'The app closed to install the new version and opens again in a new tab when it is done. You can close this tab.',
       stoppedBody: 'You can close this tab. To open the app again, click OpenBookTranslation in your app menu, or run obt launch.',
+      updatingBodyWindow: 'The app closed to install the new version and opens again in a new window when it is done. You can close this window.',
+      stoppedBodyWindow: 'You can close this window. To open the app again, click OpenBookTranslation in your app menu, or run obt launch.',
     },
     update: {
       updatedTo: (version: string) => `Updated to ${version}`,
@@ -144,6 +146,9 @@ export default defineMessages({
       updating: (version) => `Atualizando${version ? ` para ${version}` : ''}…`,
       updatingBody: 'O aplicativo fechou para instalar a nova versão e abre de novo em uma nova aba quando terminar. Você pode fechar esta aba.',
       stoppedBody: 'Você pode fechar esta aba. Para abrir o aplicativo de novo, clique em OpenBookTranslation no menu de aplicativos ou execute obt launch.',
+      updatingBodyWindow: 'O aplicativo fechou para instalar a nova versão e abre de novo em uma nova janela quando terminar. Você pode fechar esta janela.',
+      stoppedBodyWindow:
+        'Você pode fechar esta janela. Para abrir o aplicativo de novo, clique em OpenBookTranslation no menu de aplicativos ou execute obt launch.',
     },
     update: {
       updatedTo: (version) => `Atualizado para ${version}`,
@@ -225,6 +230,10 @@ export default defineMessages({
         'La aplicación se cerró para instalar la nueva versión y se abrirá de nuevo en una pestaña nueva cuando termine. Puedes cerrar esta pestaña.',
       stoppedBody:
         'Puedes cerrar esta pestaña. Para abrir la aplicación de nuevo, haz clic en OpenBookTranslation en el menú de aplicaciones o ejecuta obt launch.',
+      updatingBodyWindow:
+        'La aplicación se cerró para instalar la nueva versión y se abrirá de nuevo en una ventana nueva cuando termine. Puedes cerrar esta ventana.',
+      stoppedBodyWindow:
+        'Puedes cerrar esta ventana. Para abrir la aplicación de nuevo, haz clic en OpenBookTranslation en el menú de aplicaciones o ejecuta obt launch.',
     },
     update: {
       updatedTo: (version) => `Actualizado a ${version}`,

@@ -23,6 +23,7 @@ The implementation is split into epics. Each one is sized for one or a few focus
 | [E14](E14-installer-and-updates.md) | One-line installer, desktop launcher and opt-in self-update | E10 (released), E15-1 | | In progress |
 | [E15](E15-guided-engine-setup.md) | Guided engine setup (install, sign-in) and first-run assistant | E09, E13 | | In progress (all stories done; waiting for the clean-machine demonstration) |
 | [E16](E16-pdf-export-and-translated-titles.md) | PDF export (Typst), and the translated title and authors in the exports and their file names | E04, E05, E07, E08, E11, E13 | | In progress (all stories done; the manual checks remain) |
+| [E17](E17-multilingual-embeddings.md) | Multilingual embeddings (Ollama or ONNX, no PyTorch): meaning QA check, similar passages, diverse sampling | E04, E07, E09 | | In progress |
 
 Status values: `Not started`, `In progress`, `Done`. Update this table when an epic changes status.
 

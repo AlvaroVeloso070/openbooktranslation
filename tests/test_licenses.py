@@ -316,3 +316,32 @@ def test_pdf_extra_dependencies_are_permissive() -> None:
             offenders[name] = license_string
 
     assert offenders == {}, "review these licenses in an ADR before accepting them"
+
+
+# ---------------------------------------------------------------- the embed extra (ADR 0017)
+
+requires_embed_extra = pytest.mark.skipif(
+    importlib.util.find_spec("onnxruntime") is None, reason="the embed extra is not installed"
+)
+
+
+def test_the_core_does_not_need_the_embed_extra() -> None:
+    assert not {"onnxruntime", "tokenizers", "numpy"} & runtime_closure()
+
+
+@requires_embed_extra
+def test_embed_extra_dependencies_are_permissive() -> None:
+    added = extra_closure(PROJECT, "embed")
+    assert {"onnxruntime", "tokenizers", "numpy"} <= added
+    licenses = licenses_of(added)
+    assert set(licenses) == added
+
+    offenders: dict[str, str] = {}
+    for name, license_string in licenses.items():
+        parts = [p.strip() for part in license_parts(license_string) for p in part.split(" AND ")]
+        if is_copyleft(license_string) or not all(
+            part in ALLOWED or part in PDF_EXTRA_ALLOWED for part in parts if part
+        ):
+            offenders[name] = license_string
+
+    assert offenders == {}, "review these licenses in an ADR before accepting them"

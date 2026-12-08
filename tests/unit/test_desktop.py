@@ -8,6 +8,7 @@ import os
 import plistlib
 import shlex
 import subprocess
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -82,6 +83,8 @@ def test_desktop_entry_runs_the_absolute_launcher(home: Path) -> None:
     assert "Categories=Office;\n" in entry
     assert "Icon=openbooktranslation\n" in entry
     assert "Terminal=false\n" in entry
+    # the class the app window sets (appwindow.app_window_command): the dock groups it here
+    assert "StartupWMClass=openbooktranslation\n" in entry
     assert exec_words(entry) == [str(launcher.path), "launch"]
     assert launcher.path.is_absolute()
 
@@ -166,6 +169,78 @@ def test_linux_install_and_remove_are_idempotent(home: Path) -> None:
     assert sorted(removed) == sorted(first)
     assert desktop.remove_shortcuts(home=home, env=env, os_name="linux") == []
     assert not (home / "data" / "applications" / "openbooktranslation.desktop").exists()
+
+
+def stale_icon_cache(data: Path) -> Path:
+    """The user's ``hicolor`` folder with an ``icon-theme.cache`` another app left there, both
+    dated a week ago (GTK then trusts the cache, which does not list our icon)."""
+    theme = data / "icons" / "hicolor"
+    theme.mkdir(parents=True)
+    cache = theme / desktop.ICON_CACHE
+    cache.write_bytes(b"old cache")
+    week_ago = time.time() - 7 * 24 * 3600
+    os.utime(cache, (week_ago, week_ago))
+    os.utime(theme, (week_ago, week_ago))
+    return theme
+
+
+def test_linux_install_rebuilds_an_icon_cache_left_by_another_app(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"XDG_DATA_HOME": str(home / "data")}
+    theme = stale_icon_cache(home / "data")
+    tools = {"gtk4-update-icon-cache": "/usr/bin/gtk4-update-icon-cache"}
+    monkeypatch.setattr(desktop.shutil, "which", tools.get)
+    run = FakeRun()
+
+    desktop.install_shortcuts(
+        launcher_in(home), version="1", home=home, env=env, os_name="linux", run=run
+    )
+
+    assert run.calls == [
+        [
+            "/usr/bin/gtk4-update-icon-cache",
+            "--force",
+            "--quiet",
+            "--ignore-theme-index",
+            str(theme),
+        ]
+    ]
+    # Without the tool too, the folder is newer than the cache: GTK no longer trusts it.
+    assert theme.stat().st_mtime > (theme / desktop.ICON_CACHE).stat().st_mtime
+
+
+def test_linux_without_the_gtk_tools_the_stale_cache_is_only_outdated(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {"XDG_DATA_HOME": str(home / "data")}
+    theme = stale_icon_cache(home / "data")
+    monkeypatch.setattr(desktop.shutil, "which", lambda _name: None)
+    run = FakeRun()
+
+    desktop.install_shortcuts(
+        launcher_in(home), version="1", home=home, env=env, os_name="linux", run=run
+    )
+    assert run.calls == []
+    assert theme.stat().st_mtime > (theme / desktop.ICON_CACHE).stat().st_mtime
+
+    week_ago = time.time() - 7 * 24 * 3600
+    os.utime(theme, (week_ago, week_ago))
+    desktop.remove_shortcuts(home=home, env=env, os_name="linux", run=run)
+    assert theme.stat().st_mtime > week_ago + 3600  # removing refreshes it as well
+
+
+def test_linux_without_an_icon_cache_nothing_is_run(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(desktop.shutil, "which", lambda name: f"/usr/bin/{name}")
+    run = FakeRun()
+
+    desktop.install_shortcuts(
+        launcher_in(home), version="1", home=home, env={}, os_name="linux", run=run
+    )
+
+    assert not any("update-icon-cache" in call[0] for call in run.calls)
 
 
 def test_a_relative_xdg_data_home_is_ignored(home: Path) -> None:

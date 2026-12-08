@@ -83,10 +83,13 @@ The first time the app opens, a short **setup assistant** gets one engine ready.
 2. **Which AI do you already use?** Pick a card: *Claude Pro or Max* (your Claude subscription), *ChatGPT* (the Codex CLI), *A Google account* (the Gemini CLI), *Free and offline* (Ollama) or *An Anthropic API key*. Each card shows whether that engine already works on this computer; one that is **Ready** is selected for you.
 3. **Install** (only when its tool is missing): the exact command, who publishes it and the page that documents it. Nothing runs until you click **Install**; then you see the installer's output as it runs, with **Cancel install**. Installers that need your password open in a terminal window instead, where you answer them yourself.
 4. **Sign in** (only when it is not ready yet): **Open sign-in window** opens the vendor's own sign-in in a terminal window (for Claude, type `/login` there). The assistant says "Waiting for you to sign in…" and checks every 5 seconds, for up to 10 minutes, until the engine is ready; **Check again** checks at once. For an API key, this step is the key field; for Ollama, it downloads a first model.
-5. **Updates**: whether the app may check for new versions by itself (see [Updates](#updates)).
-6. **Done**: the engine becomes the one new books use (unless you switch that off), and **Add a book** opens the file picker.
+5. **Also check the meaning?** (only when you picked an engine): where the embedding model of the [meaning checks](#meaning-checks-with-embeddings-optional) runs. Choose *In the app* (recommended, about 130 MB, selected for you when its add-on is installed), *In Ollama*, or *Not now*. The model can be downloaded right there. Choosing one also turns on the free checks for new books.
+6. **Updates**: whether the app may check for new versions by itself (see [Updates](#updates)).
+7. **Done**: the engine becomes the one new books use (unless you switch that off), and **Add a book** opens the file picker.
 
-From a terminal, `obt launch` does the same as the icon (`--no-browser` skips opening the browser). `obt shortcuts install` recreates the menu and desktop icons (`--no-desktop` skips the desktop one) and `obt shortcuts remove` deletes them.
+The app opens in a window of its own when Chrome, Chromium, Microsoft Edge or Brave is installed (Edge always is on Windows). Without one, it opens in a tab of your browser. Closing the window quits the app. While a book is being translated, the browser first asks whether to leave; if you leave, the translation stops and continues from where it stopped the next time you open the book. To always use a browser tab instead, choose **Settings → Advanced → Open the app in → A browser tab**. In a tab, closing it leaves the app running until **Quit**.
+
+From a terminal, `obt launch` does the same as the icon (`--browser` opens a tab instead of the window, `--no-browser` opens neither). `obt shortcuts install` recreates the menu and desktop icons (`--no-desktop` skips the desktop one) and `obt shortcuts remove` deletes them.
 
 ### In a terminal
 
@@ -156,7 +159,7 @@ Uses the Claude plan you already pay for, through the official Claude Agent SDK 
 Things to know:
 
 - **Usage limits.** Translation counts against your plan's usage limits, like any other use of Claude. A whole book is a large job: on smaller plans, expect it to span several usage windows. When the limit is reached, the translation **pauses** and tells you when it can continue; see [Usage limits](#usage-limits-and-rate-limits).
-- **Parallel requests.** Keep *Parallel requests* at 1 or 2 with a subscription. More requests at once only reach the limit sooner.
+- **Parallel requests.** Keep *Parallel requests* at 1 or 2 with a subscription. More requests at once only reach the limit sooner. Parallel requests work on different chapters at once, and each chapter is still translated in order, so every passage gets the text just before it as context. Only when fewer chapters are left than requests is a long chapter split in two, and only the passage where the second half starts goes without that context.
 - **Terms.** Anthropic's terms allow you to sign in to the unmodified Claude Code binary with your own subscription. OpenBookTranslation only runs that binary, under your account; it never offers its own Claude login or handles your tokens. These terms have changed before; see [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance). If they change again, the API key engine below is the alternative.
 
 ### Anthropic API key
@@ -267,7 +270,7 @@ A Word book (`.docx`) is translated in place: you get a `.docx` back, with the s
 
 The book's first screen. At the top, the **engine and model** select (grouped by engine; see [Choose an engine](#4-choose-an-engine)) and the **effort**; changes are saved at once and apply to the next run, or when you resume a paused one. Opening the select checks which engines are ready and lists only those that are set up (the book's own engine stays listed, with what is wrong); **Set up another engine…** at the bottom opens Settings → Engines. The fake engine (for tests and demos) appears only in demo mode. An Ollama that is installed but not running is listed with **Start Ollama**, which opens it and then lists its models.
 
-Click **Start translation**. The screen shows live progress for the book and for each chapter, the time left and when it should be done, the speed, the tokens sent and received, and the cost (or "Included in your plan" for a subscription). With the quality stages on, a **Quality** panel shows the analysis and the review as they run, and how many findings the checks left, with a link to Review. The **Activity** list shows each finished part.
+Click **Start translation**. The screen shows live progress for the book and for each chapter, the time left and when it should be done, the speed, the tokens sent and received, and the cost (or "Included in your plan" for a subscription). When the translation is done and the review runs, a second bar follows it: the checks first, then the paragraphs the engine has reviewed and corrected, with their own time left and speed. Under the bars, **Time spent** says how long the translation and the review took and the total (the analysis included); pauses, such as waiting for a usage limit, are not counted. Books translated before this version show no times. With the quality stages on, a **Quality** panel shows the analysis and the review as they run, and how many findings the checks left, with a link to Review. The **Activity** list shows each finished part.
 
 - **Pause** lets the requests in flight finish, then stops. **Resume** continues where it stopped.
 - **Stop** stops the run the same way. Everything already translated is kept; **Continue translation** goes on with what is left.
@@ -308,11 +311,30 @@ The `quality` preset (**Careful**) turns these on; each one is a switch in the *
 
 To detect untranslated text by language, install the app with the `qa` extra (about 300 MB, for the language models): `uvx --from 'openbooktranslation[qa]' openbooktranslation serve`, or `uv tool install 'openbooktranslation[qa]'`.
 
+#### Meaning checks with embeddings (optional)
+
+An embedding model compares the meaning of the original and the translation across languages, without engine requests. With it, the checks also flag **sentences left out of the translation, or added to it** (shown as **Meaning** in Review), so that the correction pass looks at exactly those parts. It can also send the engine the most similar passages already translated elsewhere in the book (consistent recurring phrases and voices), and let the analysis read varied passages instead of only chapter openings. None of this needs PyTorch. For every new book, turn it on in **Settings → Quality → Meaning checks**: choose **In the app** or **In Ollama**, and download the model from there, with progress. Or set it in a book's `pipeline.yaml` (or, for every new book, in `pipeline_defaults` in `settings.yaml`):
+
+```yaml
+embeddings:
+  provider: ollama        # your Ollama: run `ollama pull bge-m3` once (about 1.2 GB)
+  # provider: onnx        # in the app: install `openbooktranslation[embed]`, then
+  #                       # `obt embeddings pull` (about 130 MB, downloaded once)
+stages:
+  translate:
+    context:
+      similar_blocks: 2   # similar passages sent with each request (0: off)
+  analyze:
+    sampling: diverse     # the analysis reads varied passages too
+```
+
+The meaning check runs whenever a provider is set and the checks are on; `stages.review.meaning.min_similarity` makes it stricter or looser (each model has its own default). If the model is missing or Ollama is not running, these features are skipped and the translation goes on as usual.
+
 ### Review
 
 ![The Review screen](images/review.png)
 
-Read the translation next to the original, chapter by chapter. The rail on the left lists the chapters with how many paragraphs need a look; the sidebar's **Review** count is the same for the whole book. Filter by **Needs attention** (findings and failed paragraphs), **Corrected** (by the engine's review), **Edited** (by you) or **Failed**, or search the text. Click a paragraph, or move with **J**/**K** (**N** jumps to the next one that needs attention).
+Read the translation next to the original, chapter by chapter. The rail on the left lists the chapters with how many paragraphs need a look; click one to go to it (a chapter dimmed there has nothing in the current filter or search). The sidebar's **Review** count is the same for the whole book. Filter by **Needs attention** (findings and failed paragraphs), **Corrected** (by the engine's review), **Edited** (by you) or **Failed**, or search the text. Click a paragraph, or move with **J**/**K** (**N** jumps to the next one that needs attention).
 
 - **Edit** a translation in place (**Enter**). Formatting such as italics, links and footnote markers appears as small chips; keep them around the right words. A chip that went missing is offered to click back in, and the editor checks them before saving. **Undo** in the toast puts the earlier text back.
 - **Retranslate** (**Alt+R**) sends one paragraph to the engine again. Its menu takes a note for the engine ("keep the pun", "this is a name") and, for this time only, another model. A paragraph you edited asks before it is replaced.
@@ -430,7 +452,7 @@ obt engines install codex-cli
 obt engines login codex-cli --open
 
 # The app itself
-obt launch                    # start it in the background (or reuse the running one) and open it
+obt launch                    # start it in the background (or reuse the running one) and open its window (--browser: a tab)
 obt shortcuts install         # recreate the menu and desktop icons (--no-desktop: menu only)
 obt shortcuts remove
 obt uninstall                 # remove the icons and the program, keep your data (--purge: delete it too)

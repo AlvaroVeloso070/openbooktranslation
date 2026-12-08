@@ -4,11 +4,20 @@ from __future__ import annotations
 
 from openbooktranslation.model import InlineSpan
 from openbooktranslation.pipeline.glossary import GlossaryEntry
-from openbooktranslation.qa import CHECK_NAMES, CHECKS, QAContext, QAInput, plain_text, run_checks
+from openbooktranslation.qa import (
+    CHECK_NAMES,
+    CHECKS,
+    EMBEDDING_CHECKS,
+    QAContext,
+    QAInput,
+    plain_text,
+    run_checks,
+)
 
 
 def test_every_check_is_registered_in_order() -> None:
-    assert tuple(CHECKS) == CHECK_NAMES
+    # The embedding checks (E17) run over a batch, outside ``run_checks``.
+    assert tuple(CHECKS) + EMBEDDING_CHECKS == CHECK_NAMES
 
 
 def test_run_checks_reports_findings_block_by_block() -> None:

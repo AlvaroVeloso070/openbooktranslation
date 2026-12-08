@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any, cast
 
 import pytest
@@ -10,6 +11,7 @@ from pydantic import BaseModel
 
 from openbooktranslation.engines.base import TranslationRequest
 from openbooktranslation.engines.errors import (
+    AuthRequired,
     ContentRefused,
     EngineUnavailable,
     InvalidOutput,
@@ -19,7 +21,7 @@ from openbooktranslation.engines.errors import (
 from openbooktranslation.engines.fake import FakeEngine, ScriptItem
 from openbooktranslation.pipeline.config import PipelineConfig, save_config
 from openbooktranslation.pipeline.glossary import GlossaryEntry
-from openbooktranslation.pipeline.jobs import JobAlreadyRunning
+from openbooktranslation.pipeline.jobs import AnalysisRunning, JobAlreadyRunning
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult, run_analysis
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.review import (
@@ -372,10 +374,90 @@ async def test_manager_refuses_to_analyze_while_a_job_runs(
         with pytest.raises(JobAlreadyRunning):
             await manager.analyze(md_project)
         with pytest.raises(JobAlreadyRunning):
+            await manager.start_analysis(md_project)
+        with pytest.raises(JobAlreadyRunning):
             await manager.run_qa(md_project)
     finally:
         gate.set()
         await manager.wait(md_project)
+    assert manager.analysis(md_project) is None
+
+
+async def test_manager_runs_the_analysis_in_the_background(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    import asyncio
+
+    engine = JsonEngine(lambda *a: ANALYSIS)
+    gate = engine.hold_json()
+    manager = make_manager(engine)
+
+    with manager.bus.subscribe() as sub:
+        run = await manager.start_analysis(md_project)
+        await asyncio.wait_for(engine.json_waiting.wait(), 10)
+
+        assert (run.status, run.running, run.started_at) == ("running", True, FIXED_NOW)
+        assert manager.analysis(md_project) is run
+        assert manager.is_analyzing(md_project)
+        assert manager.is_busy(md_project)
+        assert not manager.is_running(md_project)
+        assert manager.any_running()
+        # A job, another analysis and the other on-demand stages wait for it.
+        for attempt in (
+            manager.start(md_project),
+            manager.resume(md_project),
+            manager.start_analysis(md_project),
+            manager.analyze(md_project),
+            manager.run_qa(md_project),
+            manager.suggest_metadata(md_project),
+            manager.retranslate(md_project, ["0000-00001"]),
+        ):
+            with pytest.raises(AnalysisRunning) as raised:
+                await attempt
+            assert raised.value.job_id is None
+
+        gate.set()
+        assert await manager.wait_analysis(md_project) is run
+        events = drain(sub)
+
+    assert (run.status, run.running, run.finished_at) == ("completed", False, FIXED_NOW)
+    assert run.outcome is not None
+    assert len(run.outcome.added) == 3
+    assert not manager.any_running()
+    assert (await md_project.repo.project_info()).analyzed_at == FIXED_NOW
+    assert [(e.type, e.job_id, e.data) for e in events] == [
+        ("stage.started", None, {"stage": "analyze"}),
+        ("stage.completed", None, {"stage": "analyze", "added": 3, "proposed": 3}),
+    ]
+    # The lock is free again.
+    await manager.start(md_project)
+    await manager.wait(md_project)
+
+
+async def test_a_background_analysis_records_its_engine_error(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    manager = make_manager(JsonEngine(lambda *a: AuthRequired("signed out", hint="sign in")))
+
+    await manager.start_analysis(md_project)
+    run = await manager.wait_analysis(md_project)
+
+    assert run is not None
+    assert (run.status, run.error, run.kind, run.hint) == (
+        "failed",
+        "signed out",
+        "AuthRequired",
+        "sign in",
+    )
+    assert run.outcome is None
+    assert (await md_project.repo.project_info()).analyzed_at is None
+
+
+async def test_wait_analysis_without_one(md_project: Project, make_manager: ManagerFactory) -> None:
+    manager = make_manager(JsonEngine(lambda *a: ANALYSIS))
+
+    assert await manager.wait_analysis(md_project) is None
+    assert not manager.is_analyzing(md_project)
 
 
 async def test_a_job_analyzes_first_once_and_uses_the_style_notes(
@@ -507,7 +589,11 @@ def scripted(*items: object) -> FakeEngine:
 
 
 def reviewer(
-    project: Project, engine: FakeEngine, job_id: int | None = None, **kwargs: Any
+    project: Project,
+    engine: FakeEngine,
+    job_id: int | None = None,
+    emit: Callable[[str, dict[str, Any]], None] = lambda type, data: None,
+    **kwargs: Any,
 ) -> LLMReviewer:
     return LLMReviewer(
         repo=project.repo,
@@ -515,7 +601,7 @@ def reviewer(
         config=project.load_pipeline(),
         glossary=project.load_glossary(),
         job_id=job_id,
-        emit=lambda type, data: None,
+        emit=emit,
         **kwargs,
     )
 
@@ -759,11 +845,19 @@ async def test_engine_errors_skip_the_chunk(md_project: Project) -> None:
         ],
     )
     outcome = ReviewOutcome()
+    emitted: list[tuple[str, dict[str, Any]]] = []
 
-    await reviewer(md_project, engine).run(None, outcome)
+    await reviewer(md_project, engine, emit=lambda t, d: emitted.append((t, d))).run(None, outcome)
 
     assert outcome.failed_chunks == 1
     assert outcome.revised == [DELTA]
+    # The progress counts the failed chunk too: done, total, blocks of the chunk, corrected.
+    progress = [
+        (d["done"], d["total"], d["blocks"], d["corrected"])
+        for t, d in emitted
+        if t == "review.progress"
+    ]
+    assert progress == [(0, 2, 0, 0), (1, 2, 1, 0), (2, 2, 1, 1)]
 
 
 async def test_edited_blocks_are_never_sent_or_changed(md_project: Project) -> None:
@@ -895,6 +989,11 @@ async def test_a_job_runs_qa_and_the_llm_pass_after_translating(
     assert types[-1] == "job.completed"
     revised = [e for e in events if e.type == "chunk.revised"]
     assert sorted(i for e in revised for i in e.data["block_ids"]) == [BETA, DELTA]
+    progress = [i for i, e in enumerate(events) if e.type == "review.progress"]
+    assert review_start < progress[0] < progress[-1] < types.index("stage.completed", review_start)
+    counts = [(events[i].data["done"], events[i].data["total"]) for i in progress]
+    assert counts == [(0, 2), (1, 2), (2, 2)]
+    assert events[progress[-1]].data["corrected"] == 2
     completed = next(
         e for e in events if e.type == "stage.completed" and e.data["stage"] == "review"
     )
@@ -987,15 +1086,21 @@ async def test_a_rate_limit_in_the_review_pauses_and_resume_skips_revised_blocks
     engine = JsonEngine(answers)
     manager = make_manager(engine)
 
-    await manager.start(md_project)
-    paused = await manager.wait(md_project)
-    assert paused is not None
-    assert paused.status is JobStatus.PAUSED
-    assert paused.reason == "rate_limited"
-    assert list(await md_project.repo.revisions_for([BETA, DELTA])) == [BETA]
+    with manager.bus.subscribe() as sub:
+        await manager.start(md_project)
+        paused = await manager.wait(md_project)
+        assert paused is not None
+        assert paused.status is JobStatus.PAUSED
+        assert paused.reason == "rate_limited"
+        assert list(await md_project.repo.revisions_for([BETA, DELTA])) == [BETA]
 
-    await manager.resume(md_project)
-    done = await manager.wait(md_project)
+        await manager.resume(md_project)
+        done = await manager.wait(md_project)
+        events = drain(sub)
+
+    # The resumed pass counts only what is left: Delta.
+    progress = [(e.data["done"], e.data["total"]) for e in events if e.type == "review.progress"]
+    assert progress == [(0, 2), (1, 2), (0, 1), (1, 1)]
 
     assert done is not None
 

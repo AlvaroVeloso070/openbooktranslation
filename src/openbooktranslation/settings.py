@@ -32,6 +32,9 @@ These come from ``settings.yaml`` only (the settings window of the web UI edits 
   already in use, so upgrading users are not interrupted: one with at least one project
   (``<data_dir>/projects/<slug>/project.sqlite``) or with ``default_engine`` set in the file
   (:func:`already_in_use`). Otherwise it is ``false`` and the assistant opens on the next start.
+- ``window``: where ``obt launch`` opens the app (ADR 0018): ``app`` (the default) in a window of
+  its own when a Chromium-based browser is installed, ``browser`` in a tab of the default
+  browser. ``obt serve`` always uses the default browser.
 
 ``settings.yaml`` never holds a credential: :func:`save_settings_file` refuses any key or value
 that looks like one (the Anthropic API key lives in the OS keychain, ADR 0010).
@@ -57,6 +60,7 @@ from pydantic import (
     field_validator,
 )
 
+from openbooktranslation.appwindow import DEFAULT_WINDOW_MODE, WindowMode
 from openbooktranslation.engines.registry import UnknownEngineError, get_engine_info
 from openbooktranslation.pipeline.config import (
     PipelineDefaultsError,
@@ -95,6 +99,7 @@ EDITABLE_FIELDS = (
     "engines",
     "updates",
     "onboarding_completed",
+    "window",
 )
 """Settings the web UI may change (``PUT /api/settings``); none of them needs a restart."""
 RESTART_FIELDS: frozenset[str] = frozenset()
@@ -266,6 +271,8 @@ class FileSettings(BaseModel):
     onboarding_completed: bool | None = None
     """Whether the first-run assistant was finished or dismissed (``None``: not written; see
     :func:`already_in_use`)."""
+    window: WindowMode | None = None
+    """Where ``obt launch`` opens the app (ADR 0018)."""
 
     _engine = field_validator("default_engine")(_check_engine)
     _engines = field_validator("engines")(_check_engines)
@@ -294,6 +301,8 @@ class Settings(BaseModel):
     onboarding_completed: bool = False
     """Whether the web UI's first-run assistant is done (finished, dismissed, or not needed
     because the install was already in use)."""
+    window: WindowMode = DEFAULT_WINDOW_MODE
+    """Where ``obt launch`` opens the app: its own window, or a browser tab (ADR 0018)."""
     sources: dict[str, SettingSource] = Field(default_factory=dict[str, SettingSource])
     """Where each value came from; fields missing here have their built-in default."""
 

@@ -51,6 +51,8 @@ uv run pytest -m live                # opt-in real-engine smoke tests (needs OBT
 uv run pytest -m epubcheck           # opt-in EPUB validation (needs Java + epubcheck)
 uv sync --extra pdf                  # optional PDF support (docling, CPU PyTorch; ~1 GB)
 OBT_PDF_TESTS=1 uv run pytest -m pdf # opt-in real docling conversions (needs the pdf extra)
+OBT_EMBED_TESTS=1 uv run pytest -m embed  # opt-in real embedding models (E17; embed extra is in the dev group)
+uv run python scripts/embedding_spike.py --ollama bge-m3 --onnx paraphrase-multilingual-minilm-l12-v2  # E17-0 model spike
 uv run ruff check . && uv run ruff format --check .
 uv run pyright
 uv run pre-commit install            # once per clone: ruff + hygiene hooks on commit

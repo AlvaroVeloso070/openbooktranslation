@@ -6,7 +6,20 @@ import type { ProjectOut } from '@/lib/api/types'
 import { chapterIssues, type IssueIndex } from '@/lib/reviewFilter'
 import { cn } from '@/lib/utils'
 
-export function ChapterRail({ book, issues, active, onPick }: { book: ProjectOut; issues: IssueIndex | null; active: number; onPick: (idx: number) => void }) {
+export function ChapterRail({
+  book,
+  issues,
+  active,
+  shown,
+  onPick,
+}: {
+  book: ProjectOut
+  issues: IssueIndex | null
+  active: number
+  /** The chapters the list shows; the others (left empty by a filter or a search) are dimmed. */
+  shown: ReadonlySet<number>
+  onPick: (idx: number) => void
+}) {
   const t = useT().review
   const translated = book.progress.done + book.progress.edited
   const total = book.progress.total
@@ -31,18 +44,23 @@ export function ChapterRail({ book, issues, active, onPick }: { book: ProjectOut
             const fallback = d.title ?? t.chapter(d.idx + 1)
             const [num, ...rest] = fallback.split('. ')
             const title = rest.length ? rest.join('. ') : fallback
+            const off = !shown.has(d.idx)
+            const current = active === d.idx && !off
             return (
               <button
                 key={d.idx}
                 type="button"
-                onClick={() => onPick(d.idx)}
-                aria-current={active === d.idx ? 'location' : undefined}
+                // Not `disabled`: the chapter stays in the tab order, for its counts.
+                onClick={() => !off && onPick(d.idx)}
+                aria-disabled={off || undefined}
+                title={off ? t.rail.notShown : undefined}
+                aria-current={current ? 'location' : undefined}
                 className={cn(
                   'relative flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-[0.88rem] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  active === d.idx ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  off ? 'cursor-default text-faint opacity-60' : current ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {active === d.idx && (
+                {current && (
                   <motion.span
                     layoutId="review-chapter"
                     className="absolute inset-0 rounded-md bg-foreground/[0.06]"
@@ -50,7 +68,10 @@ export function ChapterRail({ book, issues, active, onPick }: { book: ProjectOut
                   />
                 )}
                 {rest.length > 0 && <span className="relative w-7 shrink-0 font-book text-faint">{num}</span>}
-                <span className="relative min-w-0 flex-1 leading-snug">{title}</span>
+                <span className="relative min-w-0 flex-1 leading-snug">
+                  {title}
+                  {off && <span className="sr-only">. {t.rail.notShown}</span>}
+                </span>
                 <span className="relative mt-px shrink-0">
                   {count > 0 ? (
                     <span className="inline-flex items-center gap-1 text-[0.78rem] text-warn tabular">

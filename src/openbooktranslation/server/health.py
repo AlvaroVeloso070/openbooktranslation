@@ -3,19 +3,25 @@
 ``claude-subscription``'s ``health()`` spends one tiny turn of the user's plan, so the server
 never polls: a check runs only when ``GET /api/engines/{id}/health`` is called, its result is
 cached for :data:`DEFAULT_TTL` seconds, and concurrent requests share one check.
+
+:meth:`HealthCache.configured` is the cheap answer that ``GET /api/engines`` gives for every
+engine: whether it looks set up, without a health check (``SetupAware`` in ``engines/base.py``).
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from openbooktranslation.engines.base import EngineHealth, HealthStatus
+from openbooktranslation.engines.base import EngineHealth, HealthStatus, engine_configured
 from openbooktranslation.engines.registry import EngineRegistry
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_TTL = 30.0
 DEFAULT_TIMEOUT = 120.0
@@ -41,13 +47,16 @@ class HealthCache:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         engine_options: Callable[[str], Mapping[str, Any]] | None = None,
         override: Callable[[str], EngineHealth | None] | None = None,
+        configured_override: Callable[[str], bool | None] | None = None,
     ) -> None:
         """``engine_options(engine_id)``: options for building the engine (its ``cli_path``
         setting), asked at every check. ``override(engine_id)``: a health to report instead of
-        probing the engine (the simulated setup of ``--engine-override fake``), or ``None``."""
+        probing the engine (the simulated setup of ``--engine-override fake``), or ``None``;
+        ``configured_override(engine_id)`` likewise for :meth:`configured`."""
         self.registry = registry
         self.engine_options = engine_options
         self.override = override
+        self.configured_override = configured_override
         self.ttl = ttl
         self.timeout = timeout
         self._monotonic = monotonic
@@ -87,6 +96,28 @@ class HealthCache:
             )
             self._results[engine_id] = (self._monotonic(), result)
             return result
+
+    def configured(self, engine_id: str) -> bool | None:
+        """Whether the engine looks set up, without a health check: its tool is found, its
+        API key is available, ... (``None``: it cannot tell). Blocking but quick (file checks,
+        the OS keychain): call it from a worker thread. Never cached, so an install, a new
+        ``cli_path`` or a saved key shows at once.
+
+        Raises :class:`~openbooktranslation.engines.registry.UnknownEngineError`.
+        """
+        self.registry.get(engine_id)
+        if self.configured_override is not None:
+            simulated = self.configured_override(engine_id)
+            if simulated is not None:
+                return simulated
+        try:
+            options: Mapping[str, Any] = (
+                {} if self.engine_options is None else self.engine_options(engine_id)
+            )
+            return engine_configured(self.registry.create(engine_id, **options))
+        except Exception as exc:
+            logger.debug("could not tell whether %s is set up: %s", engine_id, type(exc).__name__)
+            return None
 
     def invalidate(self, engine_id: str) -> None:
         """Forget the cached result (the engine's credentials or tool location changed, or its

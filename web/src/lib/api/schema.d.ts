@@ -97,7 +97,8 @@ export interface paths {
         };
         /**
          * List Engines
-         * @description Every engine with its capabilities and setup hint (no health check).
+         * @description Every engine with its capabilities, setup hint and whether it looks set up
+         *     (``configured``). No health check: nothing is sent to any vendor.
          */
         get: operations["list_engines"];
         put?: never;
@@ -467,6 +468,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/embeddings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Embeddings Status
+         * @description What the embedding providers can do here: the extra, the in-process models, Ollama's.
+         */
+        get: operations["embeddings_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/embeddings/models/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Embedding Download
+         * @description The latest in-process model download in this server run (404 ``pull_not_found``).
+         */
+        get: operations["get_embedding_download"];
+        put?: never;
+        /**
+         * Download Embedding Model
+         * @description Download an in-process model (follow ``/download/events``). 404 ``unknown_model``;
+         *     409 ``pull_running`` while another download runs.
+         */
+        post: operations["download_embedding_model"];
+        /**
+         * Cancel Embedding Download
+         * @description Stop the running in-process model download (409 ``pull_not_running``).
+         */
+        delete: operations["cancel_embedding_download"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/embeddings/models/download/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Embedding Download Events
+         * @description The progress of the latest in-process model download (``text/event-stream``).
+         */
+        get: operations["embedding_download_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -512,14 +582,15 @@ export interface paths {
         };
         /**
          * Get Project
-         * @description Project details: metadata, progress per document, latest job, token usage.
+         * @description Project details: metadata, progress per document, latest job, token usage, and the
+         *     analysis started with ``POST .../analyze`` (``analysis``).
          */
         get: operations["get_project"];
         put?: never;
         post?: never;
         /**
          * Delete Project
-         * @description Delete a project and all its files. 409 while a job runs on it.
+         * @description Delete a project and all its files. 409 while a job or an analysis runs on it.
          */
         delete: operations["delete_project"];
         options?: never;
@@ -959,11 +1030,39 @@ export interface paths {
         put?: never;
         /**
          * Analyze Project
-         * @description Run the analyze stage now: one engine request over the headings and the opening of
-         *     each chapter. New terms are added to the glossary (``source: analyze``) and the style
-         *     notes are saved in ``pipeline.yaml``. 409 while a job runs.
+         * @description Start the analyze stage in the background and answer at once (``status: running``).
+         *
+         *     The analysis sends the headings and the opening of each chapter to the engine (one request
+         *     or a few batches). New terms are added to the glossary (``source: analyze``) and the style
+         *     notes are saved in ``pipeline.yaml``. Follow it with ``GET .../analysis`` (or the
+         *     project's ``analysis`` field) until its ``status`` is ``completed`` (with ``result``) or
+         *     ``failed`` (with ``error``, ``kind`` and ``hint``: engine errors, rate limits and sign-in
+         *     included, end up there). The bus also gets ``stage.started``/``stage.completed``/
+         *     ``stage.failed`` with ``stage: analyze``. 409 ``job_running`` while a job or another
+         *     analysis runs.
          */
         post: operations["analyze_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis
+         * @description The analysis ``POST .../analyze`` started last, running or ended. 404
+         *     ``analysis_not_found`` when none was started since the server started.
+         */
+        get: operations["get_analysis"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -981,8 +1080,9 @@ export interface paths {
         put?: never;
         /**
          * Run Project Qa
-         * @description Run the deterministic QA checks over every translated block now (no engine calls).
-         *     409 while a job runs.
+         * @description Run the QA checks over every translated block now, without engine calls: the
+         *     deterministic checks, plus the ``meaning`` check when the book has an embedding provider
+         *     (E17; an in-process model that is missing is downloaded first). 409 while a job runs.
          */
         post: operations["run_project_qa"];
         delete?: never;
@@ -1044,6 +1144,32 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AnalysisRunOut
+         * @description The analysis ``POST .../analyze`` started in the background (the book's latest since
+         *     the server started).
+         */
+        AnalysisRunOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "completed" | "failed";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            result: components["schemas"]["AnalyzeOut"] | null;
+            /** Error */
+            error: string | null;
+            /** Kind */
+            kind: string | null;
+            /** Hint */
+            hint: string | null;
+        };
         /** AnalyzeOut */
         AnalyzeOut: {
             /** Added */
@@ -1086,6 +1212,12 @@ export interface components {
              * @default
              */
             style_notes: string;
+            /**
+             * Sampling
+             * @default openings
+             * @enum {string}
+             */
+            sampling: "openings" | "diverse";
         };
         /**
          * ApiKeyIn
@@ -1225,6 +1357,11 @@ export interface components {
              * @default 3
              */
             previous_blocks: number;
+            /**
+             * Similar Blocks
+             * @default 2
+             */
+            similar_blocks: number;
         };
         /** CoverOut */
         CoverOut: {
@@ -1298,6 +1435,62 @@ export interface components {
             tokens: number;
             /** Tokens Done */
             tokens_done: number;
+        };
+        /** EmbeddingDownloadIn */
+        EmbeddingDownloadIn: {
+            /** Name */
+            name: string;
+        };
+        /**
+         * EmbeddingModelOut
+         * @description A model the in-process embedding provider can run (E17).
+         */
+        EmbeddingModelOut: {
+            /** Name */
+            name: string;
+            /** License */
+            license: string;
+            /** Size */
+            size: number;
+            /** Downloaded */
+            downloaded: boolean;
+            /** Default */
+            default: boolean;
+        };
+        /**
+         * EmbeddingsConfig
+         * @description Where embeddings come from (E17): ``none`` (off), the user's ``ollama``, ``onnx`` (in
+         *     process, the ``embed`` extra) or ``fake`` (tests and demos). They power the ``meaning``
+         *     QA check, similar passages in the translate context and diverse sampling for the
+         *     analysis.
+         */
+        EmbeddingsConfig: {
+            /**
+             * Provider
+             * @default none
+             * @enum {string}
+             */
+            provider: "none" | "ollama" | "onnx" | "fake";
+            /** Model */
+            model?: string | null;
+        };
+        /**
+         * EmbeddingsOut
+         * @description What the embedding providers can do on this machine (E17, ADR 0017).
+         */
+        EmbeddingsOut: {
+            /** Extra Installed */
+            extra_installed: boolean;
+            /** Models Dir */
+            models_dir: string;
+            /** Onnx Models */
+            onnx_models: components["schemas"]["EmbeddingModelOut"][];
+            /** Ollama Default */
+            ollama_default: string;
+            /** Ollama Suggested */
+            ollama_suggested: string[];
+            /** Ollama Models */
+            ollama_models: string[] | null;
         };
         /**
          * EngineCapabilities
@@ -1377,6 +1570,8 @@ export interface components {
             capabilities: components["schemas"]["EngineCapabilities"];
             /** Cli Name */
             cli_name?: string | null;
+            /** Configured */
+            configured?: boolean | null;
         };
         /** EngineRef */
         EngineRef: {
@@ -1535,7 +1730,7 @@ export interface components {
              * Check
              * @enum {string}
              */
-            check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts";
+            check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning";
             /**
              * Severity
              * @enum {string}
@@ -1629,6 +1824,11 @@ export interface components {
             version: string;
             /** Engine Override */
             engine_override?: string | null;
+            /**
+             * App Window
+             * @default false
+             */
+            app_window: boolean;
         };
         /**
          * HealthStatus
@@ -1833,6 +2033,20 @@ export interface components {
             /** Instructions */
             instructions: string;
         };
+        /**
+         * MeaningCheckConfig
+         * @description The ``meaning`` QA check: sentences omitted from or added to a translation, found by
+         *     aligning the sentences of both sides by their embeddings (needs ``embeddings``; E17).
+         */
+        MeaningCheckConfig: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Min Similarity */
+            min_similarity?: number | null;
+        };
         /** MetadataSuggestIn */
         MetadataSuggestIn: {
             /**
@@ -1992,12 +2206,14 @@ export interface components {
              *         "enabled": false,
              *         "max_total_tokens": 24000,
              *         "sample_tokens": 600,
+             *         "sampling": "openings",
              *         "style_notes": ""
              *       },
              *       "translate": {
              *         "chunk_tokens": 2000,
              *         "context": {
-             *           "previous_blocks": 3
+             *           "previous_blocks": 3,
+             *           "similar_blocks": 2
              *         },
              *         "max_retries": 2,
              *         "style_prompt": ""
@@ -2011,6 +2227,9 @@ export interface components {
              *         },
              *         "llm_pass": false,
              *         "llm_scope": "findings",
+             *         "meaning": {
+             *           "enabled": true
+             *         },
              *         "min_detect_chars": 40
              *       }
              *     }
@@ -2042,6 +2261,12 @@ export interface components {
              *     }
              */
             segmentation: components["schemas"]["SegmentationConfig"];
+            /**
+             * @default {
+             *       "provider": "none"
+             *     }
+             */
+            embeddings: components["schemas"]["EmbeddingsConfig"];
         };
         /**
          * PlaceholderProblem
@@ -2125,8 +2350,10 @@ export interface components {
             usage: components["schemas"]["UsageSummary"];
             /** Analyzed At */
             analyzed_at: string | null;
+            analysis: components["schemas"]["AnalysisRunOut"] | null;
             findings: components["schemas"]["FindingSummary"];
             metadata: components["schemas"]["BookMetadataOut"];
+            durations: components["schemas"]["StageDurations"];
         };
         /** ProjectSummaryOut */
         ProjectSummaryOut: {
@@ -2273,6 +2500,12 @@ export interface components {
              * @default 40
              */
             min_detect_chars: number;
+            /**
+             * @default {
+             *       "enabled": true
+             *     }
+             */
+            meaning: components["schemas"]["MeaningCheckConfig"];
         };
         /**
          * RevisionOut
@@ -2329,6 +2562,8 @@ export interface components {
             updates?: components["schemas"]["UpdateSettingsIn"] | null;
             /** Onboarding Completed */
             onboarding_completed?: boolean | null;
+            /** Window */
+            window?: ("app" | "browser") | null;
         };
         /**
          * SettingsOut
@@ -2361,6 +2596,11 @@ export interface components {
             updates?: components["schemas"]["UpdateSettingsOut"];
             /** Onboarding Completed */
             onboarding_completed: boolean;
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "app" | "browser";
             /** Overridden */
             overridden: string[];
             data_dir: components["schemas"]["TextSetting"];
@@ -2372,6 +2612,32 @@ export interface components {
              */
             restart_required: boolean;
         };
+        /**
+         * StageDurations
+         * @description How long the stages of a book's jobs ran, summed over all its jobs. Pauses are not
+         *     counted: a pause ends a stage's run and resuming starts another.
+         */
+        StageDurations: {
+            /**
+             * Analyze Ms
+             * @default 0
+             */
+            analyze_ms: number;
+            /**
+             * Translate Ms
+             * @default 0
+             */
+            translate_ms: number;
+            /**
+             * Review Ms
+             * @default 0
+             */
+            review_ms: number;
+            /** Current Stage */
+            current_stage?: ("analyze" | "translate" | "review") | null;
+            /** Current Started At */
+            current_started_at?: string | null;
+        };
         /** StagesConfig */
         StagesConfig: {
             /**
@@ -2379,7 +2645,8 @@ export interface components {
              *       "enabled": false,
              *       "sample_tokens": 600,
              *       "max_total_tokens": 24000,
-             *       "style_notes": ""
+             *       "style_notes": "",
+             *       "sampling": "openings"
              *     }
              */
             analyze: components["schemas"]["AnalyzeStage"];
@@ -2388,7 +2655,8 @@ export interface components {
              *       "chunk_tokens": 2000,
              *       "max_retries": 2,
              *       "context": {
-             *         "previous_blocks": 3
+             *         "previous_blocks": 3,
+             *         "similar_blocks": 2
              *       },
              *       "style_prompt": ""
              *     }
@@ -2404,7 +2672,10 @@ export interface components {
              *         "min": 0.5,
              *         "pairs": {}
              *       },
-             *       "min_detect_chars": 40
+             *       "min_detect_chars": 40,
+             *       "meaning": {
+             *         "enabled": true
+             *       }
              *     }
              */
             review: components["schemas"]["ReviewStage"];
@@ -2489,7 +2760,8 @@ export interface components {
             max_retries: number;
             /**
              * @default {
-             *       "previous_blocks": 3
+             *       "previous_blocks": 3,
+             *       "similar_blocks": 2
              *     }
              */
             context: components["schemas"]["ContextConfig"];
@@ -2615,7 +2887,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "job.started" | "job.progress" | "chunk.completed" | "chunk.failed" | "job.paused" | "job.resumed" | "job.completed" | "job.failed" | "job.cancelled" | "stage.started" | "stage.completed" | "stage.failed" | "chunk.revised";
+            type: "job.started" | "job.progress" | "chunk.completed" | "chunk.failed" | "job.paused" | "job.resumed" | "job.completed" | "job.failed" | "job.cancelled" | "stage.started" | "stage.completed" | "stage.failed" | "chunk.revised" | "review.progress";
             /** Project */
             project: string;
             /** Job Id */
@@ -4395,6 +4667,340 @@ export interface operations {
             };
         };
     };
+    embeddings_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmbeddingsOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_embedding_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPullOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    download_embedding_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmbeddingDownloadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPullOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_embedding_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPullOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    embedding_download_events: {
+        parameters: {
+            query?: {
+                /** @description Like the Last-Event-ID header, for clients that cannot set it. */
+                last_event_id?: string | null;
+            };
+            header?: {
+                "Last-Event-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent events of the latest in-process model download: `progress` events (PullProgressEvent, status `downloading`, bytes of both files), then one `finished` (PullFinishedEvent). `Last-Event-ID` resumes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["PullProgressEvent"] | components["schemas"]["PullFinishedEvent"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_projects: {
         parameters: {
             query?: never;
@@ -4766,7 +5372,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: components["schemas"]["TranslationStatus"] | null;
-                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts") | "any" | null;
+                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning") | "any" | null;
                 revised?: boolean | null;
                 offset?: number;
                 limit?: number;
@@ -6385,12 +6991,12 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AnalyzeOut"];
+                    "application/json": components["schemas"]["AnalysisRunOut"];
                 };
             };
             /** @description Bad request */
@@ -6429,8 +7035,30 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The engine is rate limited */
-            429: {
+        };
+    };
+    get_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisRunOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6438,8 +7066,8 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The engine's analysis failed */
-            502: {
+            /** @description No analysis was started */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6447,8 +7075,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The engine needs a sign-in */
-            503: {
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6520,7 +7157,7 @@ export interface operations {
         parameters: {
             query?: {
                 document?: number | null;
-                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts") | null;
+                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning") | null;
                 severity?: ("info" | "warning" | "error") | null;
                 offset?: number;
                 limit?: number;
@@ -6587,7 +7224,7 @@ export interface operations {
             header?: never;
             path: {
                 block_id: string;
-                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts";
+                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning";
                 slug: string;
             };
             cookie?: never;
@@ -6647,7 +7284,7 @@ export interface operations {
             header?: never;
             path: {
                 block_id: string;
-                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts";
+                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning";
                 slug: string;
             };
             cookie?: never;

@@ -66,6 +66,8 @@ export default defineMessages({
       translated: ' paragraphs translated',
       needAttention: ' need attention',
       nothingToFix: 'Nothing to fix',
+      /** A chapter the filter or the search leaves empty: shown, but not a place to go. */
+      notShown: 'Nothing here matches what the list shows',
     },
 
     // A paragraph
@@ -165,6 +167,7 @@ export default defineMessages({
       translated: ' parágrafos traduzidos',
       needAttention: ' requerem atenção',
       nothingToFix: 'Nada a corrigir',
+      notShown: 'Nada aqui corresponde ao que a lista mostra',
     },
 
     row: {
@@ -263,6 +266,7 @@ export default defineMessages({
       translated: ' párrafos traducidos',
       needAttention: ' requieren atención',
       nothingToFix: 'Nada que corregir',
+      notShown: 'Nada aquí coincide con lo que muestra la lista',
     },
 
     row: {

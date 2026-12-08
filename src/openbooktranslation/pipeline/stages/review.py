@@ -1,7 +1,9 @@
 """The review stage: deterministic QA checks, then an optional LLM review pass (E07).
 
 **QA** (:func:`run_qa`): every translated block (``done`` or ``edited``) in scope goes through
-:func:`openbooktranslation.qa.run_checks`; the block's stored findings are replaced.
+:func:`openbooktranslation.qa.run_checks`, then, with an embedder, through the ``meaning``
+check (E17; skipped with a log line when embedding fails); the block's stored findings are
+replaced.
 
 **LLM pass** (:class:`LLMReviewer`, ``stages.review.llm_pass``): the ``done`` blocks with
 findings (or all of them, with ``llm_scope: all``) are sent in chunks with their source,
@@ -34,6 +36,9 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel, Field, field_validator
 
+from openbooktranslation.embeddings.base import Embedder
+from openbooktranslation.embeddings.cache import project_embedder
+from openbooktranslation.embeddings.errors import EmbeddingError
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import AuthRequired, EngineError, InvalidOutput, RateLimited
 from openbooktranslation.pipeline.chunker import Chunk, make_chunks
@@ -42,7 +47,8 @@ from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.prompts import filter_glossary, render_review_system
 from openbooktranslation.pipeline.stages.translate import Emit
 from openbooktranslation.placeholders import validate
-from openbooktranslation.qa import QAContext, QAInput, run_checks
+from openbooktranslation.qa import Finding, QAContext, QAInput, run_checks
+from openbooktranslation.qa.meaning import check_meaning
 from openbooktranslation.storage.repository import (
     BlockRecord,
     FindingRecord,
@@ -110,10 +116,14 @@ class ReviewOutcome:
 
 
 def qa_context(
-    config: PipelineConfig, info: ProjectInfo, glossary: Sequence[GlossaryEntry]
+    config: PipelineConfig,
+    info: ProjectInfo,
+    glossary: Sequence[GlossaryEntry],
+    *,
+    embedder: Embedder | None = None,
 ) -> QAContext:
     """The QA settings of a project: ``auto`` source falls back to the language given at
-    import, then to the book's metadata."""
+    import, then to the book's metadata. ``embedder`` enables the ``meaning`` check."""
     source: str | None = config.source_language
     if source == AUTO_LANGUAGE:
         source = info.source_language or info.book_language
@@ -123,7 +133,23 @@ def qa_context(
         glossary=list(glossary),
         length_ratio=config.stages.review.length_ratio,
         min_detect_chars=config.stages.review.min_detect_chars,
+        meaning=config.stages.review.meaning,
+        embedder=embedder,
     )
+
+
+async def _meaning_findings(
+    repo: Repository, context: QAContext, items: Sequence[QAInput]
+) -> list[Finding]:
+    """The ``meaning`` findings, or none when the check is off or embedding fails."""
+    if context.embedder is None or not context.meaning.enabled or not items:
+        return []
+    embedder = project_embedder(context.embedder, repo)
+    try:
+        return await check_meaning(items, embedder, context.meaning)
+    except EmbeddingError as exc:
+        logger.warning("the meaning check was skipped: %s", exc)
+        return []
 
 
 async def run_qa(
@@ -138,6 +164,7 @@ async def run_qa(
     items = [QAInput(b.id, b.source, b.translation or "", b.spans) for b in blocks]
     # Language detection is CPU-bound: keep it off the event loop.
     findings = await asyncio.to_thread(run_checks, items, context)
+    findings += await _meaning_findings(repo, context, items)
     ids = [b.id for b in blocks]
     await repo.replace_findings(ids, findings)
     # Dismissals survive a re-run (while the text is unchanged): leave those findings out.
@@ -221,11 +248,22 @@ class LLMReviewer:
         budget = max(1, self.config.stages.translate.chunk_tokens // 2)
         chunks = make_chunks(blocks, budget)
         logger.info("LLM review: %d block(s) in %d chunk(s)", len(blocks), len(chunks))
+        done = 0
+        self._progress(done, len(blocks), 0, outcome)
         for chunk in chunks:
             if self._should_stop():
                 outcome.stopped = True
                 return
             await self._review(chunk, outcome)
+            done += len(chunk.blocks)
+            self._progress(done, len(blocks), len(chunk.blocks), outcome)
+
+    def _progress(self, done: int, total: int, blocks: int, outcome: ReviewOutcome) -> None:
+        """``review.progress``: sent after every chunk, whatever came of it."""
+        self._emit(
+            "review.progress",
+            {"done": done, "total": total, "blocks": blocks, "corrected": len(outcome.revised)},
+        )
 
     async def _review(self, chunk: Chunk[BlockRecord], outcome: ReviewOutcome) -> None:
         blocks = list(chunk.blocks)

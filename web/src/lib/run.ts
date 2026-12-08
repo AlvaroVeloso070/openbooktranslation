@@ -19,12 +19,14 @@ export interface RunState {
   /** Blocks still to translate (`pending` and `failed`). */
   remaining: number
   pending: PendingAction
+  /** The book's analysis runs (`POST .../analyze`): nothing else may start until it ends. */
+  analyzing?: boolean
 }
 
-/** Which buttons are enabled. While a request is pending, all are disabled. */
+/** Which buttons are enabled. While a request is pending or the analysis runs, all are disabled. */
 export function runControls(state: RunState): RunControls {
   const none = { start: false, pause: false, resume: false, cancel: false }
-  if (state.pending !== null) return none
+  if (state.pending !== null || state.analyzing) return none
   switch (state.status) {
     case 'running':
       return state.running ? { ...none, pause: true, cancel: true } : none

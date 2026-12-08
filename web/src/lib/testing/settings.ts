@@ -69,6 +69,7 @@ export function settingsOut(overrides: Partial<SettingsOut> = {}): SettingsOut {
     engines: {},
     // Most tests are not about the first-run assistant (E15-6), which opens while this is false.
     onboarding_completed: true,
+    window: 'app',
     overridden: [],
     data_dir: { value: '/home/reader/.local/share/openbooktranslation', source: 'default' },
     host: { value: '127.0.0.1', source: 'default' },
@@ -94,6 +95,7 @@ export const ENGINES: EngineOut[] = [
     setup_hint: 'Install Claude Code so that `claude` is on your PATH, then run `claude` and `/login`.',
     capabilities: caps({ subscription_based: true }),
     cli_name: 'claude',
+    configured: true,
   },
   {
     id: 'anthropic-api',
@@ -101,6 +103,7 @@ export const ENGINES: EngineOut[] = [
     subscription_based: false,
     setup_hint: 'Save your Anthropic API key in the settings, set ANTHROPIC_API_KEY, or run `ant auth login`.',
     capabilities: caps(),
+    configured: true,
   },
   {
     id: 'ollama',
@@ -108,8 +111,10 @@ export const ENGINES: EngineOut[] = [
     subscription_based: false,
     setup_hint: 'Install and start Ollama, then pull a model.',
     capabilities: caps({ supports_effort: false }),
+    // Installed, not running (its models say so).
+    configured: true,
   },
-  { id: 'fake', display_name: 'Fake (testing)', subscription_based: false, setup_hint: 'No setup needed.', capabilities: caps() },
+  { id: 'fake', display_name: 'Fake (testing)', subscription_based: false, setup_hint: 'No setup needed.', capabilities: caps(), configured: false },
 ]
 
 const CLAUDE_MODELS = [

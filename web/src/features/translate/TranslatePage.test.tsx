@@ -1,11 +1,12 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ANALYSIS_POLL_MS } from '@/features/book/useAnalysis'
 import { useLocale } from '@/i18n'
 import type { EngineOut, JobEvent, JobOut, ProjectOut } from '@/lib/api/types'
 import { AUTO_RESUME_KEY } from '@/lib/run'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
-import { config, counts, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
+import { analysisDone, analysisRun, config, counts, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { MockEventSource } from '@/lib/testing/mockEventSource'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
@@ -19,6 +20,7 @@ const engine = (id: string, name: string, overrides: Partial<EngineOut> = {}): E
   subscription_based: false,
   setup_hint: `Install ${name}.`,
   capabilities: { structured_output: true, reports_usage: true, supports_effort: true, subscription_based: false },
+  configured: true,
   ...overrides,
 })
 
@@ -81,6 +83,17 @@ async function open(path = `/books/${SLUG}`) {
 }
 
 const bookBar = () => screen.getByRole('progressbar', { name: 'Book translated' })
+const reviewBar = () => screen.getByRole('progressbar', { name: 'Book reviewed' })
+
+/** The book with every paragraph translated (its latest job still running, e.g. in review). */
+const translatedBook = (overrides: Partial<ProjectOut> = {}) =>
+  project({
+    latest_job: job(),
+    tokens_done: 1000,
+    progress: counts({ pending: 0, done: 10 }),
+    documents: project().documents.map((d) => ({ ...d, progress: { ...d.progress, pending: 0, done: d.progress.total } })),
+    ...overrides,
+  })
 
 const RUSSIAN = {
   title: 'Преступление и наказание',
@@ -119,6 +132,25 @@ describe('Translate screen', () => {
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(1))
     expect(MockEventSource.last.url).toBe(`${BASE}/jobs/7/events`)
     expect(await started.calls(`POST ${BASE}/jobs`)[0].json()).toEqual({ scope: null })
+  })
+
+  it('keeps the translation from starting while the analysis runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let run = analysisRun()
+      const server = api({ [`GET ${BASE}/analysis`]: () => run }, project({ analysis: run, progress: counts({ done: 0, pending: 10 }) }))
+      await open()
+      const start = screen.getByRole('button', { name: 'Start translation' })
+      expect(start).toBeDisabled()
+      expect(screen.getByTestId('analysis-status')).toHaveTextContent('Analyzing the book…')
+
+      run = analysisDone()
+      await act(() => vi.advanceTimersByTimeAsync(ANALYSIS_POLL_MS))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start translation' })).toBeEnabled())
+      expect(server.calls(`POST ${BASE}/jobs`)).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('catches up with a run that ended before its stream connected', async () => {
@@ -237,6 +269,93 @@ describe('Translate screen', () => {
     expect(within(quality).getByRole('status')).toHaveTextContent('Reviewing the translation…')
     expect(within(quality).getByText(/3 findings to look at: Length 2, Glossary 1\./)).toBeInTheDocument()
     expect(within(quality).getByRole('link', { name: 'Review them' })).toHaveAttribute('href', `/books/${SLUG}/review`)
+  })
+
+  it('follows the review on a bar of its own, with its time left and speed', async () => {
+    api({}, translatedBook())
+    await open()
+    snapshot(job(), { done: 10, failed: 0, pending: 0, total: 10 })
+    emit(event('stage.started', { stage: 'review', llm_pass: true }))
+
+    // The checks first: a bar with no value yet, and the translation's line says what runs.
+    const review = screen.getByTestId('review-progress')
+    expect(review).toHaveTextContent('Checking the translation…')
+    expect(reviewBar()).not.toHaveAttribute('aria-valuenow')
+    expect(screen.getByTestId('run-status')).toHaveTextContent('Translated · reviewing')
+    expect(screen.queryByTestId('time-left')).not.toBeInTheDocument()
+
+    // Then the LLM pass: 10 paragraphs in two minutes, 10 left.
+    const progress = (done: number, blocks: number, at: string, corrected = 0) => emit(event('review.progress', { done, total: 20, blocks, corrected }, at))
+    progress(0, 0, '2026-12-04T10:00:00Z')
+    progress(5, 5, '2026-12-04T10:01:00Z')
+    emit(event('chunk.revised', { block_ids: ['0000-00001'] }))
+    progress(10, 5, '2026-12-04T10:02:00Z', 1)
+
+    expect(reviewBar()).toHaveAttribute('aria-valuenow', '50')
+    expect(review).toHaveTextContent('Review · 50%')
+    expect(review).toHaveTextContent('10 of 20 paragraphs reviewed · 1 corrected')
+    expect(screen.getByTestId('review-time-left')).toHaveTextContent('About 2 min left')
+    expect(screen.getByTestId('review-time-left')).toHaveTextContent(/Done around/)
+    expect(screen.getByText('Review speed').nextSibling).toHaveTextContent('5 paragraphs a minute')
+
+    emit(event('stage.completed', { stage: 'review', llm_pass: true, revised: 2, findings: 0 }))
+    expect(reviewBar()).toHaveAttribute('aria-valuenow', '100')
+    expect(review).toHaveTextContent('Review done · 2 corrected')
+    expect(screen.queryByTestId('review-time-left')).not.toBeInTheDocument()
+  })
+
+  it('gets the review back from the snapshot of a reopened screen', async () => {
+    api({}, translatedBook())
+    await open()
+    act(() => {
+      MockEventSource.last.open()
+      MockEventSource.last.emit('snapshot', {
+        project: SLUG,
+        job: job(),
+        progress: { done: 10, failed: 0, pending: 0, total: 10 },
+        running: true,
+        recent_events: [
+          event('stage.started', { stage: 'review', llm_pass: true }),
+          event('review.progress', { done: 0, total: 8, blocks: 0, corrected: 0 }, '2026-12-04T10:00:00Z'),
+          event('review.progress', { done: 2, total: 8, blocks: 2, corrected: 0 }, '2026-12-04T10:01:00Z'),
+          event('review.progress', { done: 4, total: 8, blocks: 2, corrected: 1 }, '2026-12-04T10:02:00Z'),
+        ],
+      })
+    })
+    expect(reviewBar()).toHaveAttribute('aria-valuenow', '50')
+    expect(screen.getByTestId('review-progress')).toHaveTextContent('4 of 8 paragraphs reviewed · 1 corrected')
+    expect(screen.getByTestId('review-time-left')).toHaveTextContent('About 2 min left')
+  })
+
+  it('shows how long the translation, the review and the whole took, the running stage counting', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: new Date('2026-12-04T11:30:00Z') })
+    const durations = {
+      analyze_ms: 120_000,
+      translate_ms: 72 * 60_000,
+      review_ms: 0,
+      current_stage: 'review' as const,
+      current_started_at: '2026-12-04T11:28:30Z',
+    }
+    api({}, translatedBook({ durations }))
+    await open()
+
+    const times = screen.getByRole('group', { name: 'Time spent' })
+    expect(times).toHaveTextContent('Translation1 h 12 min')
+    expect(times).toHaveTextContent('Review1 min')
+    expect(times).toHaveTextContent('Total1 h 15 min (includes 2 min of preparation)')
+    // The stream has not said anything yet: the book says the review runs.
+    expect(screen.getByTestId('review-progress')).toHaveTextContent('Checking the translation…')
+
+    act(() => vi.advanceTimersByTime(60_000))
+    expect(times).toHaveTextContent('Review2 min')
+    expect(times).toHaveTextContent('Total1 h 16 min')
+  })
+
+  it('shows no times for a book translated before they were recorded', async () => {
+    api({}, translatedBook())
+    await open()
+    expect(screen.queryByTestId('stage-times')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('review-progress')).not.toBeInTheDocument()
   })
 
   it('waits for job.paused before it offers Resume, and for job.resumed after it', async () => {
@@ -436,17 +555,21 @@ describe('Translate screen in other languages', () => {
   })
 })
 
+/** A response the test releases when it wants (a slow health check). */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined
+  const promise = new Promise<T>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
 describe('Engine and model select', () => {
-  it('lists only the engines that are set up, and links to the engine settings', async () => {
+  it('never lists an engine that is not set up, not even while its check runs, and links to the engine settings', async () => {
+    const claudeHealth = deferred<unknown>()
     const server = api({
-      'GET /api/engines/claude-subscription/health': {
-        engine: 'claude-subscription',
-        status: 'auth_required',
-        message: 'Not logged in.',
-        hint: 'Run `claude`, then `/login`.',
-        checked_at: '2026-12-04T10:00:00Z',
-        cached: false,
-      },
+      'GET /api/engines': [{ ...ENGINES[0], configured: false }, ENGINES[1]],
+      'GET /api/engines/claude-subscription/health': () => claudeHealth.promise,
       'GET /api/engines/fake/health': { engine: 'fake', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
     })
     const { user } = await open()
@@ -457,16 +580,76 @@ describe('Engine and model select', () => {
     await waitFor(() => expect(trigger).toHaveTextContent('Fake model'))
 
     await user.click(trigger)
-    await waitFor(() => expect(screen.queryByRole('option', { name: /Claude Opus 5\.5/ })).not.toBeInTheDocument())
-    expect(server.calls('GET /api/engines/claude-subscription/health')).toHaveLength(1)
+    // At once, with its check still running: the engine that is not set up is not there.
     const listbox = screen.getByRole('listbox')
-    expect(within(listbox).queryByText('Not logged in.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Claude Opus 5\.5/ })).not.toBeInTheDocument()
+    expect(within(listbox).queryByText('Claude subscription')).not.toBeInTheDocument()
     expect(screen.getByRole('option', { name: /Fake model/ })).not.toHaveAttribute('aria-disabled')
+    expect(server.calls('GET /api/engines/claude-subscription/health')).toHaveLength(1)
+
+    // Its check answers that it is not signed in: still not there, and no message about it.
+    claudeHealth.resolve({
+      engine: 'claude-subscription',
+      status: 'auth_required',
+      message: 'Not logged in.',
+      hint: 'Run `claude`, then `/login`.',
+      checked_at: '2026-12-04T10:00:00Z',
+      cached: false,
+    })
+    await waitFor(() => expect(server.calls('GET /api/engines')).toHaveLength(2))
+    await act(async () => {
+      await claudeHealth.promise
+    })
+    expect(screen.queryByRole('option', { name: /Claude Opus 5\.5/ })).not.toBeInTheDocument()
+    expect(within(listbox).queryByText('Not logged in.')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('option', { name: 'Set up another engine…' }))
     expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeInTheDocument()
     expect(useUi.getState().settingsSection).toBe('engines')
     expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(0)
+  })
+
+  it('lists a configured engine with its models from the first render, before its check answers', async () => {
+    const claudeHealth = deferred<unknown>()
+    api({
+      'GET /api/engines/claude-subscription/health': () => claudeHealth.promise,
+      'GET /api/engines/fake/health': { engine: 'fake', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
+    })
+    const { user } = await open()
+    snapshot(job({ status: 'completed' }))
+    const trigger = await screen.findByRole('combobox', { name: 'Engine and model' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+
+    await user.click(trigger)
+    const opus = screen.getByRole('option', { name: /Claude Opus 5\.5/ })
+    expect(opus).not.toHaveAttribute('aria-disabled')
+    expect(within(screen.getByRole('listbox')).getByLabelText('Checking')).toBeInTheDocument()
+    claudeHealth.resolve({ engine: 'claude-subscription', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false })
+    await waitFor(() => expect(within(screen.getByRole('listbox')).queryByLabelText('Checking')).not.toBeInTheDocument())
+    expect(screen.getByRole('option', { name: /Claude Opus 5\.5/ })).toBeInTheDocument()
+  })
+
+  it('shows an engine the server cannot tell about as checking, without models, until its check answers', async () => {
+    const claudeHealth = deferred<unknown>()
+    api({
+      'GET /api/engines': [{ ...ENGINES[0], configured: null }, ENGINES[1]],
+      'GET /api/engines/claude-subscription/health': () => claudeHealth.promise,
+      'GET /api/engines/fake/health': { engine: 'fake', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false },
+    })
+    const { user } = await open()
+    snapshot(job({ status: 'completed' }))
+    const trigger = await screen.findByRole('combobox', { name: 'Engine and model' })
+    await waitFor(() => expect(trigger).toBeEnabled())
+
+    await user.click(trigger)
+    const listbox = screen.getByRole('listbox')
+    expect(within(listbox).getByText('Claude subscription')).toBeInTheDocument()
+    expect(within(listbox).getByText('Checking whether it is set up…')).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Claude Opus 5\.5/ })).not.toBeInTheDocument()
+
+    claudeHealth.resolve({ engine: 'claude-subscription', status: 'ok', checked_at: '2026-12-04T10:00:00Z', cached: false })
+    expect(await screen.findByRole('option', { name: /Claude Opus 5\.5/ })).not.toHaveAttribute('aria-disabled')
+    expect(within(listbox).queryByText('Checking whether it is set up…')).not.toBeInTheDocument()
   })
 
   it('keeps the book’s own engine listed with what is wrong', async () => {

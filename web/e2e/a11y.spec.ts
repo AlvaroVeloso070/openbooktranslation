@@ -114,7 +114,7 @@ for (const theme of ['dark', 'light'] as Theme[]) {
     await page.getByRole('button', { name: 'Settings' }).click()
     const settings = page.getByRole('dialog', { name: 'Settings' })
     const sections = settings.getByRole('navigation', { name: 'Settings sections' })
-    for (const section of ['Appearance', 'Engines', 'Translation', 'Quality checks', 'E-readers', 'Advanced', 'About']) {
+    for (const section of ['Appearance', 'Translation', 'Engines', 'Quality checks', 'E-readers', 'Advanced', 'About']) {
       await sections.getByRole('button', { name: section }).click()
       await expect(settings.getByRole('heading', { name: section, level: 2 })).toBeVisible()
       if (section === 'Engines') {
