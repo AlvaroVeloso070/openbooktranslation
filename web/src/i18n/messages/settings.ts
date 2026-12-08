@@ -81,7 +81,7 @@ export default defineMessages({
       sourceCode: 'Source code and documentation',
       website: 'Website',
       support: 'Buy me a coffee',
-      supportNote: 'OpenBookTranslation is free. If it brought you a book you could not read before, a coffee helps keep it going.',
+      supportNote: 'OpenBookTranslation is free, and always will be. If it brought you a book you could not read before, a coffee helps keep it going.',
     },
     advanced: {
       logLevels: { ERROR: 'Errors', WARNING: 'Warnings', INFO: 'Normal', DEBUG: 'Everything' },
@@ -424,7 +424,7 @@ export default defineMessages({
       sourceCode: 'Código-fonte e documentação',
       website: 'Site',
       support: 'Me pague um café',
-      supportNote: 'O OpenBookTranslation é gratuito. Se ele te trouxe um livro que você não conseguia ler, um café ajuda a mantê-lo vivo.',
+      supportNote: 'O OpenBookTranslation é gratuito e sempre será. Se ele te trouxe um livro que você não conseguia ler, um café ajuda a mantê-lo vivo.',
     },
     advanced: {
       logLevels: { ERROR: 'Erros', WARNING: 'Avisos', INFO: 'Normal', DEBUG: 'Tudo' },
@@ -768,7 +768,7 @@ export default defineMessages({
       sourceCode: 'Código fuente y documentación',
       website: 'Sitio web',
       support: 'Invítame a un café',
-      supportNote: 'OpenBookTranslation es gratuito. Si te trajo un libro que antes no podías leer, un café ayuda a mantenerlo vivo.',
+      supportNote: 'OpenBookTranslation es gratuito y siempre lo será. Si te trajo un libro que antes no podías leer, un café ayuda a mantenerlo vivo.',
     },
     advanced: {
       logLevels: { ERROR: 'Errores', WARNING: 'Advertencias', INFO: 'Normal', DEBUG: 'Todo' },

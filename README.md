@@ -183,7 +183,7 @@ Translate books you have the right to translate: public-domain works, your own t
 
 ## Support the project
 
-OpenBookTranslation is free and built in the open. If it brought you a book you could not read before, a coffee helps keep it going.
+OpenBookTranslation is free, and always will be. It is built in the open; if it brought you a book you could not read before, a coffee helps keep it going.
 
 [![Buy me a coffee](https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=veloso.dev&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff)](https://buymeacoffee.com/veloso.dev)
 
