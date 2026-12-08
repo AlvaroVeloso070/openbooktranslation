@@ -153,7 +153,12 @@ async def apply_update(state: StateDep) -> UpdateApplyOut:
 
 @router.get("/engines")
 async def list_engines(state: StateDep) -> list[EngineOut]:
-    """Every engine with its capabilities and setup hint (no health check)."""
+    """Every engine with its capabilities, setup hint and whether it looks set up
+    (``configured``). No health check: nothing is sent to any vendor."""
+    infos = state.registry.list()
+    configured = await asyncio.to_thread(
+        lambda: [state.health.configured(info.id) for info in infos]
+    )
     return [
         EngineOut(
             id=info.id,
@@ -162,8 +167,9 @@ async def list_engines(state: StateDep) -> list[EngineOut]:
             setup_hint=info.setup_hint,
             capabilities=info.capabilities,
             cli_name=info.cli_name,
+            configured=is_configured,
         )
-        for info in state.registry.list()
+        for info, is_configured in zip(infos, configured, strict=True)
     ]
 
 

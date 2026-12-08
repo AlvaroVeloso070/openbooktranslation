@@ -97,7 +97,8 @@ export interface paths {
         };
         /**
          * List Engines
-         * @description Every engine with its capabilities and setup hint (no health check).
+         * @description Every engine with its capabilities, setup hint and whether it looks set up
+         *     (``configured``). No health check: nothing is sent to any vendor.
          */
         get: operations["list_engines"];
         put?: never;
@@ -1569,6 +1570,8 @@ export interface components {
             capabilities: components["schemas"]["EngineCapabilities"];
             /** Cli Name */
             cli_name?: string | null;
+            /** Configured */
+            configured?: boolean | null;
         };
         /** EngineRef */
         EngineRef: {

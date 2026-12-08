@@ -366,6 +366,14 @@ class OllamaEngine:
             shown += f", … ({len(names)} models)"
         return EngineHealth.ok(f"Ollama is running. Installed models: {shown}.")
 
+    def configured(self) -> bool | None:
+        """``True`` when the ``ollama`` command is found here (running or not); else
+        ``False`` for an Ollama expected on this computer, and ``None`` (unknown without
+        asking it) for one on another host. Sends no request and never starts Ollama."""
+        if self.command_path() is not None:
+            return True
+        return False if self.is_local else None
+
     def _unreachable(self) -> EngineHealth:
         """Health when nothing answers at :attr:`base_url`: ``not_installed`` (the UI offers
         to install it) only when the ``ollama`` command is nowhere to be found."""

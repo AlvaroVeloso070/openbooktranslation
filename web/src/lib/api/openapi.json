@@ -272,7 +272,7 @@
           "system"
         ],
         "summary": "List Engines",
-        "description": "Every engine with its capabilities and setup hint (no health check).",
+        "description": "Every engine with its capabilities, setup hint and whether it looks set up\n(``configured``). No health check: nothing is sent to any vendor.",
         "operationId": "list_engines",
         "responses": {
           "200": {
@@ -6831,6 +6831,17 @@
               }
             ],
             "title": "Cli Name"
+          },
+          "configured": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Configured"
           }
         },
         "type": "object",

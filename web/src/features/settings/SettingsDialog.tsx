@@ -12,10 +12,11 @@ import { cn } from '@/lib/utils'
 import { useUi, type SettingsSection } from '@/stores/ui'
 const SettingsPanel = lazy(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })))
 
+// Translation (with the default engine and model, at its top) comes before Engines (setting them up).
 const SECTIONS: { id: SettingsSection; icon: typeof Palette }[] = [
   { id: 'appearance', icon: Palette },
-  { id: 'engines', icon: Cpu },
   { id: 'translation', icon: Languages },
+  { id: 'engines', icon: Cpu },
   { id: 'quality', icon: ShieldCheck },
   { id: 'ereaders', icon: TabletSmartphone },
   { id: 'advanced', icon: Wrench },

@@ -11,7 +11,9 @@ installing or opening anything. In fake mode only, :class:`FakeSetup`:
 - downloads a model by yielding a few progress reports (:meth:`FakeSetup.pull`);
 - answers the health of ``anthropic-api`` from whether a key is set (the environment or the
   keychain) without asking the API, so the first-run assistant's status cards make no network
-  request in the end-to-end suite.
+  request in the end-to-end suite;
+- says which engines look set up (``configured`` in ``GET /api/engines``) from the same
+  simulated state, with the fake engine always set up.
 
 None of this exists outside fake mode: :func:`~openbooktranslation.server.app.create_app`
 builds a :class:`FakeSetup` only for ``engine_override == "fake"``, and the routes take the fake
@@ -39,6 +41,7 @@ FAKE_LINE_DELAY = 0.2
 """Seconds between the fake installer's lines (so the UI shows a live log)."""
 FAKE_PULL_STEPS = 4
 API_ENGINE = "anthropic-api"
+FAKE_ENGINE = "fake"
 
 
 def fake_installer_code(
@@ -108,6 +111,19 @@ class FakeSetup:
     def signed_in(self, engine_id: str) -> None:
         if self.stages.get(engine_id) == "installed":
             self.stages[engine_id] = "ready"
+
+    def configured(self, engine_id: str) -> bool | None:
+        """Whether the engine looks set up in the simulation, for ``GET /api/engines``
+        (``None``: the engine is not simulated). Tools count once the fake install ran; the
+        API engine when a key is set; the fake engine always."""
+        if engine_id == FAKE_ENGINE:
+            return True
+        if engine_id == API_ENGINE:
+            return credentials.has_api_key(engine_id)
+        stage = self.stages.get(engine_id)
+        if stage is None:
+            return None
+        return stage != "not_installed"
 
     def health(self, engine_id: str) -> EngineHealth | None:
         """The simulated health (``None``: the engine is not simulated)."""

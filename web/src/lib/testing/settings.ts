@@ -94,6 +94,7 @@ export const ENGINES: EngineOut[] = [
     setup_hint: 'Install Claude Code so that `claude` is on your PATH, then run `claude` and `/login`.',
     capabilities: caps({ subscription_based: true }),
     cli_name: 'claude',
+    configured: true,
   },
   {
     id: 'anthropic-api',
@@ -101,6 +102,7 @@ export const ENGINES: EngineOut[] = [
     subscription_based: false,
     setup_hint: 'Save your Anthropic API key in the settings, set ANTHROPIC_API_KEY, or run `ant auth login`.',
     capabilities: caps(),
+    configured: true,
   },
   {
     id: 'ollama',
@@ -108,8 +110,10 @@ export const ENGINES: EngineOut[] = [
     subscription_based: false,
     setup_hint: 'Install and start Ollama, then pull a model.',
     capabilities: caps({ supports_effort: false }),
+    // Installed, not running (its models say so).
+    configured: true,
   },
-  { id: 'fake', display_name: 'Fake (testing)', subscription_based: false, setup_hint: 'No setup needed.', capabilities: caps() },
+  { id: 'fake', display_name: 'Fake (testing)', subscription_based: false, setup_hint: 'No setup needed.', capabilities: caps(), configured: false },
 ]
 
 const CLAUDE_MODELS = [

@@ -70,6 +70,7 @@ class FakeEngine:
         sleep: SleepFn | None = None,
         health: EngineHealth | None = None,
         concurrency: int | None = None,
+        configured: bool | None = False,
     ) -> None:
         if latency < 0:
             raise ValueError("latency must be >= 0")
@@ -82,6 +83,7 @@ class FakeEngine:
         self.latency = latency
         self._sleep: SleepFn = sleep or asyncio.sleep
         self._health = health or EngineHealth.ok()
+        self._configured = configured
         self.concurrency = concurrency
         """Like the real engines, an optional bound on parallel calls (``None``: unbounded)."""
         self._semaphore = asyncio.Semaphore(concurrency) if concurrency is not None else None
@@ -91,6 +93,11 @@ class FakeEngine:
         """Every ``(system, user)`` pair passed to :meth:`complete_json`."""
 
     # ---------------------------------------------------------------- protocol
+
+    def configured(self) -> bool | None:
+        """``False`` by default: a test engine is never offered as set up. The server's fake
+        mode (``--engine-override fake``) reports it set up on its own."""
+        return self._configured
 
     async def health(self) -> EngineHealth:
         return self._health
