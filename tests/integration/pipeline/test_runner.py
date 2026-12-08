@@ -549,20 +549,29 @@ async def test_a_single_long_chapter_is_split_between_idle_workers(
     source.write_text(f"# Only\n\n{paragraphs}\n", encoding="utf-8")
     project = await store.create_project(source, "pt-BR")
     configure(project, chunk_tokens=1, concurrency=2)  # 13 one-block chunks, one document
+    order = [b.id for b in await project.repo.blocks(0)]
     both_busy = asyncio.Event()
+    sent = {block_id: asyncio.Event() for block_id in order}
 
     async def hook(call: int, req: TranslationRequest) -> None:
+        position = order.index(req.blocks[0].id)
+        sent[req.blocks[0].id].set()
         if engine.in_flight >= 2:
             both_busy.set()
         if call == 1:
             await asyncio.wait_for(both_busy.wait(), 10)
+        # Keep the two halves in step (1..6 against 7..12): unchecked, one worker could finish
+        # its half while the other still had four chunks left, and that rest would rightly be
+        # split again (the race made this test flaky in CI).
+        partner = position + 6 if 1 < position < 7 else position - 7 if position > 7 else None
+        if partner is not None:
+            await asyncio.wait_for(sent[order[partner]].wait(), 10)
 
     engine = HookEngine(hook)
     record, _ = await run_job(make_manager, project, engine)
 
     assert record.status is JobStatus.COMPLETED
     assert engine.peak == 2
-    order = [b.id for b in await project.repo.blocks(0)]
     with_context = previous_block_context(engine, order)
     # The second worker starts halfway through: only that chunk misses the text before it.
     assert [block_id for block_id, ok in with_context.items() if not ok] == [order[7]]
