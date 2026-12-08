@@ -5,7 +5,7 @@ name: Installer scripts
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     paths: ["scripts/install/**", ".github/workflows/installer-lint.yml"]
   pull_request:
     paths: ["scripts/install/**", ".github/workflows/installer-lint.yml"]

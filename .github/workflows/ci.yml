@@ -1,9 +1,13 @@
 name: CI
 
+# Pull requests, and main after a merge. A push to another branch runs nothing: open a pull
+# request (a draft is fine) or start it by hand (Actions → CI → Run workflow). Running on both
+# push and pull_request ran every commit of a pull request twice.
 on:
   push:
-    branches: ["**"] # tags run this workflow through release.yml
+    branches: [main] # tags run this workflow through release.yml
   pull_request:
+  workflow_dispatch:
   workflow_call: # the release workflow runs the full CI first
 
 permissions:
@@ -17,19 +21,19 @@ jobs:
   # Lint, types and the default test suite. Every supported Python on Linux; the oldest one on
   # Windows and macOS, where the platform-specific code lives (process trees and Ctrl-Break on
   # Windows, file locks, paths, encodings). pyright also checks each OS's `sys.platform` branches.
+  # macOS minutes are the most expensive and its runners the least reliable, so pull requests
+  # skip it: it runs on main after a merge, when started by hand, and in every release before
+  # anything is published.
   python:
     name: python (${{ matrix.os }}, ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         python-version: ["3.12", "3.13"]
-        include:
-          - os: windows-latest
-            python-version: "3.12"
-          - os: macos-latest
-            python-version: "3.12"
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"windows-latest","python-version":"3.12"}]' || '[{"os":"windows-latest","python-version":"3.12"},{"os":"macos-latest","python-version":"3.12"}]') }}
     env:
       HYPOTHESIS_PROFILE: ci
     steps:
@@ -52,6 +56,7 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
@@ -87,6 +92,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -121,6 +127,7 @@ jobs:
   # Decides whether the e2e and epubcheck jobs have anything to run yet.
   detect:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       e2e: ${{ steps.files.outputs.e2e }}
       epubcheck: ${{ steps.files.outputs.epubcheck }}
@@ -145,6 +152,7 @@ jobs:
     needs: [detect, python, web]
     if: needs.detect.outputs.e2e == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -178,6 +186,7 @@ jobs:
     needs: [detect, python]
     if: needs.detect.outputs.epubcheck == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       EPUBCHECK_VERSION: "5.4.0"
     steps:
@@ -205,6 +214,7 @@ jobs:
   pdf:
     needs: [python]
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       EPUBCHECK_VERSION: "5.4.0"
       OBT_PDF_TESTS: "1"

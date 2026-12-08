@@ -136,9 +136,11 @@ The opt-in smoke tests `test_live_claude_subscription_smoke` and `test_live_anth
 
 ## CI (GitHub Actions)
 
+`ci.yml` runs on pull requests and on `main` after a merge, and can be started by hand (Actions → CI → Run workflow); a push to another branch runs nothing, so open a pull request (a draft is fine) to have a branch checked. Every job has a `timeout-minutes`. `main` is protected by a ruleset: changes go through a pull request whose checks pass, and it cannot be force-pushed or deleted.
+
 | Job | Steps |
 |---|---|
-| `python` | `uv sync` → `ruff check` → `ruff format --check` → `pyright` → `pytest` (coverage gate) on Ubuntu with Python 3.12 and 3.13, and on Windows and macOS with Python 3.12 (pyright then checks each OS's `sys.platform` branches) |
+| `python` | `uv sync` → `ruff check` → `ruff format --check` → `pyright` → `pytest` (coverage gate) on Ubuntu with Python 3.12 and 3.13, and on Windows and macOS with Python 3.12 (pyright then checks each OS's `sys.platform` branches). Pull requests skip macOS (the most expensive minutes and the least reliable runners): it runs on `main`, by hand and in every release |
 | `web` | `pnpm install` → `pnpm lint` (Prettier + oxlint) → `pnpm check` (`tsc -b`) → `vitest run` → `build` |
 | `e2e` | needs `python` and `web`; builds the UI, installs Chromium, then runs `playwright test` against `obt serve --engine-override fake`; uploads `web/test-results/` when it fails |
 | `epubcheck` | Java + epubcheck; `pytest -m epubcheck` |
