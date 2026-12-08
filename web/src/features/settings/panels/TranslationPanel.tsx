@@ -1,19 +1,24 @@
 /**
- * Translation defaults for books added from now on: target language and approach (`default_*`),
- * effort, parallel requests, style instructions and chunking (`pipeline_defaults`). Existing books
- * keep their own settings. The engine and model are chosen in Engines.
+ * Translation defaults for books added from now on: first, in a block of its own, the engine and
+ * model (`default_engine`/`default_model`, chosen with the same select as a book's, saved at once);
+ * then target language and approach (`default_*`), effort, parallel requests, style instructions
+ * and chunking (`pipeline_defaults`). Existing books keep their own settings. Engines are set up in
+ * Engines (a link under the select goes there).
  *
  * The style instructions are saved when the field loses focus; emptied, they leave
  * `pipeline_defaults` (the approach's, empty, apply). "Use the approach's values" leaves them
  * alone: they are not part of an approach.
  */
+import { Cpu, Settings2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
 import { LanguageSelect } from '@/components/LanguageSelect'
 import { Segmented } from '@/components/Segmented'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
 import { Textarea } from '@/components/ui/textarea'
-import { useT } from '@/i18n'
+import { EngineModelSelect } from '@/features/translate/EngineModelSelect'
+import { getT, useT } from '@/i18n'
 import { defaultTargetLanguage, languageName } from '@/lib/languages'
 import { schemaField } from '@/lib/pipelineDefaults'
 import { defaultEngine, FALLBACK_PRESET, useAppSettings } from '@/stores/appSettings'
@@ -44,9 +49,6 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
   const tr = useT().settings.translation
   const settings = panel.settings!
   const presets = useAppSettings((s) => s.presets)
-  const engines = useEngines((s) => s.engines)
-  const current = defaultEngine({ settings, presets })
-  const models = useEngines((s) => s.models[current.id])
   const preset = settings.default_preset ?? FALLBACK_PRESET
   const presetNames = presets.length > 0 ? presets.map((p) => p.name) : ['fast', 'quality']
   const concurrencyField = schemaField(panel.schema, 'engine.concurrency')
@@ -55,16 +57,11 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
   const [concurrency, setConcurrency] = useState<number | null>(null)
   const [problems, setProblems] = useState<Record<string, string | null>>({})
 
-  useEffect(() => {
-    void useEngines.getState().load()
-    void useEngines.getState().loadModels(current.id)
-  }, [current.id])
-
-  const engineName = engines.find((e) => e.id === current.id)?.display_name ?? current.id
   const problem = (path: string) => problems[path] ?? panel.error(`pipeline_defaults.${path}`)
 
   return (
     <>
+      <DefaultEngineGroup panel={panel} />
       <Group>
         <Row
           label={tr.target}
@@ -85,11 +82,6 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
             onValueChange={(v) => void panel.save({ default_preset: v }, ['default_preset'])}
             items={presetNames.map((name) => ({ value: name, label: presetName(name) }))}
           />
-        </Row>
-        <Row label={tr.engineModel} hint={[engineName, current.model && modelName(models, current.model)].filter(Boolean).join(' · ')}>
-          <Button size="sm" variant="outline" onClick={() => useUi.getState().set({ settingsSection: 'engines', settingsEngine: current.id })}>
-            {tr.change}
-          </Button>
         </Row>
         <Row label={tr.effort} hint={tr.effortHint} error={problem('engine.effort')}>
           <Segmented<Effort>
@@ -158,6 +150,75 @@ function TranslationForm({ panel }: { panel: SettingsPanel }) {
       )}
       <ResetDefaults panel={panel} paths={PIPELINE_PATHS} presetLabel={presetName(preset)} />
     </>
+  )
+}
+
+/**
+ * The engine and model new books use, first in the panel and set apart: the same select as a
+ * book's (only engines that are set up), saved as soon as a model is picked, with a toast.
+ */
+function DefaultEngineGroup({ panel }: { panel: SettingsPanel }) {
+  const tr = useT().settings.translation
+  const presets = useAppSettings((s) => s.presets)
+  const current = defaultEngine({ settings: panel.settings, presets })
+  const list = useEngines((s) => s.models[current.id])
+  const engines = useEngines((s) => s.engines)
+  const [saving, setSaving] = useState(false)
+  // No model saved with the engine: the engine's own default.
+  const model = current.model ?? list?.models.find((m) => m.default)?.id ?? ''
+
+  useEffect(() => {
+    void useEngines.getState().loadAll()
+  }, [])
+
+  const choose = async (engine: string, picked: string) => {
+    if (engine === current.id && picked === current.model) return
+    setSaving(true)
+    const ok = await panel.save({ default_engine: engine, default_model: picked }, ['default_engine', 'default_model'])
+    setSaving(false)
+    if (!ok) return
+    const name = engines.find((e) => e.id === engine)?.display_name ?? engine
+    toast(getT().settings.engines.willUse(name), { description: modelName(useEngines.getState().models[engine], picked) })
+  }
+
+  const error = panel.error('default_engine') ?? panel.error('default_model')
+  return (
+    <section aria-labelledby="def-engine-title" className="rounded-xl border border-primary/30 bg-tint px-4 py-4">
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground">
+          <Cpu className="size-3.5" />
+        </span>
+        <div className="min-w-0 flex-1 space-y-3">
+          <div>
+            <h3 id="def-engine-title" className="text-[0.95rem] font-semibold">
+              {tr.defaultEngine}
+            </h3>
+            <p className="mt-0.5 text-[0.83rem] leading-relaxed text-muted-foreground">{tr.defaultEngineHint}</p>
+          </div>
+          <EngineModelSelect
+            id="def-engine"
+            engine={current.id}
+            model={model}
+            onChange={(engine, picked) => void choose(engine, picked)}
+            disabled={saving}
+            className="w-full max-w-md bg-background"
+          />
+          {error && (
+            <p className="text-[0.8rem] leading-relaxed text-destructive" role="alert">
+              {error}
+            </p>
+          )}
+          <Button
+            size="sm"
+            variant="link"
+            className="h-auto px-0 text-[0.83rem]"
+            onClick={() => useUi.getState().set({ settingsSection: 'engines', settingsEngine: null })}
+          >
+            <Settings2 /> {tr.setUpEngines}
+          </Button>
+        </div>
+      </div>
+    </section>
   )
 }
 

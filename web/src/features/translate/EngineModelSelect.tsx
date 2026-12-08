@@ -107,7 +107,7 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
           </span>
         </SelectValue>
       </SelectTrigger>
-      <SelectContent position="popper" className="max-w-[26rem] min-w-72">
+      <SelectContent position="popper" className="max-w-[max(26rem,var(--radix-select-trigger-width))] min-w-72">
         {override && <p className="px-3 pt-2 pb-1 text-xs text-warn">{t.demoMode}</p>}
         {engines.length === 0 && <p className="px-3 py-2 text-sm text-muted-foreground">{t.loading}</p>}
         {listed.map((en, i) => {
