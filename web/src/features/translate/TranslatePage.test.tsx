@@ -1,11 +1,12 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ANALYSIS_POLL_MS } from '@/features/book/useAnalysis'
 import { useLocale } from '@/i18n'
 import type { EngineOut, JobEvent, JobOut, ProjectOut } from '@/lib/api/types'
 import { AUTO_RESUME_KEY } from '@/lib/run'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
-import { config, counts, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
+import { analysisDone, analysisRun, config, counts, job, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { MockEventSource } from '@/lib/testing/mockEventSource'
 import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
@@ -130,6 +131,25 @@ describe('Translate screen', () => {
     await waitFor(() => expect(MockEventSource.instances).toHaveLength(1))
     expect(MockEventSource.last.url).toBe(`${BASE}/jobs/7/events`)
     expect(await started.calls(`POST ${BASE}/jobs`)[0].json()).toEqual({ scope: null })
+  })
+
+  it('keeps the translation from starting while the analysis runs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let run = analysisRun()
+      const server = api({ [`GET ${BASE}/analysis`]: () => run }, project({ analysis: run, progress: counts({ done: 0, pending: 10 }) }))
+      await open()
+      const start = screen.getByRole('button', { name: 'Start translation' })
+      expect(start).toBeDisabled()
+      expect(screen.getByTestId('analysis-status')).toHaveTextContent('Analyzing the book…')
+
+      run = analysisDone()
+      await act(() => vi.advanceTimersByTimeAsync(ANALYSIS_POLL_MS))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start translation' })).toBeEnabled())
+      expect(server.calls(`POST ${BASE}/jobs`)).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('catches up with a run that ended before its stream connected', async () => {

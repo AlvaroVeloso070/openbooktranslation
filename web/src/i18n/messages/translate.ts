@@ -19,6 +19,7 @@ export default defineMessages({
     resume: 'Resume',
     continueTranslation: 'Continue translation',
     startTranslation: 'Start translation',
+    waitsForAnalysis: 'Available when the analysis has ended.',
 
     progress: 'Progress',
     signInThenResume: 'Sign in to the engine, then resume.',
@@ -185,6 +186,7 @@ export default defineMessages({
     resume: 'Retomar',
     continueTranslation: 'Continuar tradução',
     startTranslation: 'Iniciar tradução',
+    waitsForAnalysis: 'Disponível quando a análise terminar.',
 
     progress: 'Progresso',
     signInThenResume: 'Entre no mecanismo e depois retome.',
@@ -344,6 +346,7 @@ export default defineMessages({
     resume: 'Reanudar',
     continueTranslation: 'Continuar traducción',
     startTranslation: 'Iniciar traducción',
+    waitsForAnalysis: 'Disponible cuando termine el análisis.',
 
     progress: 'Progreso',
     signInThenResume: 'Inicia sesión en el motor y luego reanuda.',

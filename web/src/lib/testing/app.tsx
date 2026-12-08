@@ -13,6 +13,7 @@ import { vi } from 'vitest'
 import { routes } from '@/app/router'
 import { PAGE_SIZE, useReviewStore } from '@/features/review/reviewStore'
 import { useLocale } from '@/i18n'
+import { useAnalysisRuns } from '@/stores/analysis'
 import { useAppearance } from '@/stores/appearance'
 import { useAppSettings } from '@/stores/appSettings'
 import { useEngines } from '@/stores/engines'
@@ -74,6 +75,7 @@ export function resetStores() {
     generation: s.generation + 1,
   }))
   useAppearance.getState().reset()
+  useAnalysisRuns.getState().reset()
   // The tests read the English text.
   useLocale.setState({ locale: 'en', chosen: false })
   // Transitions are not what these tests look at.

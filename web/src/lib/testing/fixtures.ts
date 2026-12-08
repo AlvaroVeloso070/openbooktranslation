@@ -1,5 +1,5 @@
 // Sample API objects for component tests.
-import type { JobOut, LibraryBook, PipelineConfig, ProjectOut, StatusCounts } from '@/lib/api/types'
+import type { AnalysisRunOut, AnalyzeOut, JobOut, LibraryBook, PipelineConfig, ProjectOut, StatusCounts } from '@/lib/api/types'
 
 export function counts(overrides: Partial<StatusCounts> = {}): StatusCounts {
   return { pending: 10, in_progress: 0, done: 0, failed: 0, edited: 0, total: 10, ...overrides }
@@ -97,6 +97,7 @@ export function project(overrides: Partial<ProjectOut> = {}): ProjectOut {
       cost_usd: null,
     },
     analyzed_at: null,
+    analysis: null,
     findings: { total: 0, blocks: 0, by_check: {}, by_severity: {} },
     durations: { analyze_ms: 0, translate_ms: 0, review_ms: 0, current_stage: null, current_started_at: null },
     metadata: {
@@ -109,6 +110,21 @@ export function project(overrides: Partial<ProjectOut> = {}): ProjectOut {
     },
     ...overrides,
   }
+}
+
+/** An analysis started with `POST .../analyze`: running by default. */
+export function analysisRun(overrides: Partial<AnalysisRunOut> = {}): AnalysisRunOut {
+  return { status: 'running', started_at: '2026-12-05T14:30:00Z', finished_at: null, result: null, error: null, kind: null, hint: null, ...overrides }
+}
+
+/** The same analysis, completed with `result`. */
+export function analysisDone(result: Partial<AnalyzeOut> = {}, overrides: Partial<AnalysisRunOut> = {}): AnalysisRunOut {
+  return analysisRun({
+    status: 'completed',
+    finished_at: '2026-12-05T14:32:00Z',
+    result: { added: [], proposed: 0, style_notes: '', sampled_blocks: 4, sampled_tokens: 300, batches: 1, ...result },
+    ...overrides,
+  })
 }
 
 export function jsonResponse(status: number, body: unknown): Response {

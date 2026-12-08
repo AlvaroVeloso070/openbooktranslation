@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Annotated, Any, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, StringConstraints
 
@@ -35,6 +35,10 @@ from openbooktranslation.storage.repository import (
     TranslationStatus,
     UsageSummary,
 )
+
+if TYPE_CHECKING:
+    from openbooktranslation.pipeline.jobs import AnalysisRun
+    from openbooktranslation.pipeline.stages.analyze import AnalysisOutcome
 
 
 class _In(BaseModel):
@@ -368,6 +372,59 @@ class BookMetadataOut(BaseModel):
     (``"<file_stem>.epub"``, ``"<file_stem>.bilingual.epub"``)."""
 
 
+class AnalyzeOut(BaseModel):
+    added: list[GlossaryEntry]
+    """Entries added to ``glossary.yaml`` (``source: analyze``)."""
+    proposed: int
+    """Terms the engine proposed (terms already in the glossary are not added again)."""
+    style_notes: str
+    """Saved as ``stages.analyze.style_notes`` when not empty."""
+    sampled_blocks: int
+    sampled_tokens: int
+    batches: int
+    """Engine requests the sample was split into (``stages.analyze.batch_tokens``)."""
+
+    @classmethod
+    def of(cls, outcome: AnalysisOutcome) -> AnalyzeOut:
+        return cls(
+            added=list(outcome.added),
+            proposed=outcome.proposed,
+            style_notes=outcome.style_notes,
+            sampled_blocks=outcome.sampled_blocks,
+            sampled_tokens=outcome.sampled_tokens,
+            batches=outcome.batches,
+        )
+
+
+class AnalysisRunOut(BaseModel):
+    """The analysis ``POST .../analyze`` started in the background (the book's latest since
+    the server started)."""
+
+    status: Literal["running", "completed", "failed"]
+    started_at: datetime
+    finished_at: datetime | None
+    result: AnalyzeOut | None
+    """What it did, once ``completed``."""
+    error: str | None
+    """Why it ``failed``."""
+    kind: str | None
+    """The error's class: ``RateLimited``, ``AuthRequired``, ``EngineUnavailable``, ..."""
+    hint: str | None
+    """How to fix the error, when the engine says (a sign-in)."""
+
+    @classmethod
+    def of(cls, run: AnalysisRun) -> AnalysisRunOut:
+        return cls(
+            status=run.status,
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+            result=None if run.outcome is None else AnalyzeOut.of(run.outcome),
+            error=run.error,
+            kind=run.kind,
+            hint=run.hint,
+        )
+
+
 class ProjectOut(ProjectSummaryOut):
     book_language: str | None
     engine: EngineRef
@@ -383,6 +440,9 @@ class ProjectOut(ProjectSummaryOut):
     analyzed_at: datetime | None
     """When the analyze stage last ran (``None``: never; a job then runs it first when
     ``stages.analyze.enabled``)."""
+    analysis: AnalysisRunOut | None
+    """The analysis started with ``POST .../analyze`` (``status: running`` while it runs), or
+    ``None`` when none was started since the server started."""
     findings: FindingSummary
     """QA findings over the whole book."""
     metadata: BookMetadataOut
@@ -458,19 +518,6 @@ class FindingPage(BaseModel):
     limit: int
     summary: FindingSummary
     """Counts of the document (or the whole book), whatever the check and severity filters."""
-
-
-class AnalyzeOut(BaseModel):
-    added: list[GlossaryEntry]
-    """Entries added to ``glossary.yaml`` (``source: analyze``)."""
-    proposed: int
-    """Terms the engine proposed (terms already in the glossary are not added again)."""
-    style_notes: str
-    """Saved as ``stages.analyze.style_notes`` when not empty."""
-    sampled_blocks: int
-    sampled_tokens: int
-    batches: int
-    """Engine requests the sample was split into (``stages.analyze.batch_tokens``)."""
 
 
 class QAOut(BaseModel):
