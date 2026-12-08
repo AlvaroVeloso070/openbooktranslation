@@ -33,7 +33,7 @@ None of this needs PyTorch. The model runs either in the user's own Ollama (no n
 **Out:**
 
 - inflection-aware glossary matching. Embeddings are the wrong tool for single words; it is a separate follow-up.
-- settings UI for the provider (a follow-up here, E17-7).
+- the settings UI for the provider (E17-7).
 - installing optional extras from the UI (an E14 follow-up).
 
 ## Stories
@@ -82,7 +82,7 @@ As a user, I want each chunk to come with the most similar passages already tran
 
 **Acceptance criteria**
 
-- `stages.translate.context.similar_blocks` (default 0, at most 10) adds the top-k translated blocks by source similarity. These exclude the chunk's own blocks and the positional context.
+- `stages.translate.context.similar_blocks` (default 2, at most 10; used only when embeddings are on) adds the top-k translated blocks by source similarity. These exclude the chunk's own blocks and the positional context.
 - They go in the request's `context` before the previous blocks. The prompt explains both kinds of context.
 
 ### E17-4 Diversity sampling for the analysis
@@ -146,6 +146,18 @@ As a user, I want the analysis to look at varied passages, not only chapter open
 - Migration 0007 is covered by the storage tests on a fresh project. Existing projects get the table on their next open, the same way as every earlier migration.
 
 - E17-6, consistency finding: near-identical source blocks with very different translations.
-- E17-7, settings UI: provider, model status, and a download button with progress (reuse the Ollama pull UI). The i18n text goes in the three catalogs.
+- Old spellings (2026-12-08): drafts in pre-1918 Russian spelling drew false meaning findings (99 in about 130 blocks). `embeddings/normalize.py` modernizes that spelling before embedding (13 left). Covered by `test_normalize.py` and `test_meaning_qa.py`; details in ADR 0017.
+- E17-8, first-run assistant (done 2026-12-08): the step **Also check the meaning?** sits between Sign in and Updates, and shows only when an engine was picked (`steps.ts`, `MeaningStep`).
+  - Three cards: In the app (recommended), In Ollama, Not now.
+  - The preselected card is what new books already use; otherwise the in-app model when its add-on is installed; otherwise Ollama when it already has `bge-m3`.
+  - The chosen model's state and Download come from the settings group (`EmbeddingModelState`).
+  - **Continue** saves `pipeline_defaults.embeddings` and turns on `stages.review.enabled`, which runs the checks.
+  - Covered by `steps.test.ts`, `Onboarding.test.tsx` and `e2e/onboarding.spec.ts`, which also runs the axe scan.
+- E17-7, settings UI (done 2026-12-08): **Settings → Quality → Meaning checks** (`EmbeddingsGroup`).
+  - What it sets: the provider and model of new books (`pipeline_defaults.embeddings`), the similar passages per request and the varied sampling.
+  - Model state: downloaded or in Ollama; if not, a **Download** with progress. In-app models download through `/api/embeddings/models/download`, Ollama models through the Ollama download routes.
+  - It shows the add-on command when ONNX Runtime is missing, and says when Ollama is not running.
+  - Covered by `tests/api/test_embeddings.py` and `EmbeddingsGroup.test.tsx`.
+- Follow-up: per-book embedding settings in the book's own settings (the app-wide defaults cover new books today).
 - Glossary matching that tolerates inflections (fuzzy or prefix matching, no model needed).
 - E14: install optional extras (`embed`, `pdf`) from the UI.

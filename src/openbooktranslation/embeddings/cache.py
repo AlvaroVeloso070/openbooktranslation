@@ -11,6 +11,7 @@ from collections.abc import Sequence
 
 from openbooktranslation.embeddings.base import Embedder, Vector, pack, unpack
 from openbooktranslation.embeddings.errors import EmbeddingError
+from openbooktranslation.embeddings.normalize import NormalizingEmbedder
 from openbooktranslation.storage.db import text_hash
 from openbooktranslation.storage.repository import Repository
 
@@ -52,3 +53,9 @@ class CachedEmbedder:
             # on whether a text was cached.
             stored.update({key: unpack(value) for key, value in packed.items()})
         return [stored[key] for key in hashes]
+
+
+def project_embedder(embedder: Embedder, repo: Repository) -> Embedder:
+    """``embedder`` as the features use it in a project: texts normalized for the model
+    (:mod:`.normalize`), then vectors cached in ``repo``."""
+    return NormalizingEmbedder(CachedEmbedder(embedder, repo))

@@ -34,7 +34,7 @@ from typing import cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from openbooktranslation.embeddings.base import Embedder
-from openbooktranslation.embeddings.cache import CachedEmbedder
+from openbooktranslation.embeddings.cache import project_embedder
 from openbooktranslation.embeddings.errors import EmbeddingError
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import InvalidOutput
@@ -228,7 +228,7 @@ async def _samples(
                     documents,
                     sample_tokens=settings.sample_tokens,
                     max_total_tokens=settings.max_total_tokens,
-                    embedder=CachedEmbedder(embedder, project.repo),
+                    embedder=project_embedder(embedder, project.repo),
                 )
             except EmbeddingError as exc:
                 logger.warning("diverse sampling failed (%s); reading chapter openings", exc)

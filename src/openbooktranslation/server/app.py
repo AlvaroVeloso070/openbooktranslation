@@ -43,6 +43,7 @@ from openbooktranslation.server.routers import (
     system,
 )
 from openbooktranslation.server.routers import credentials as credentials_router
+from openbooktranslation.server.routers import embeddings as embeddings_router
 from openbooktranslation.server.routers import settings as settings_router
 from openbooktranslation.server.security import (
     LocalSecurityMiddleware,
@@ -144,6 +145,7 @@ def create_app(
         engine_setup.default_puller(state),
         on_finished=lambda _pull: state.health.invalidate(engine_setup.OLLAMA),
     )
+    state.embedding_downloads = PullManager(embeddings_router.default_puller(state))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -151,6 +153,8 @@ def create_app(
         await state.installs.shutdown()
         if state.pulls is not None:
             await state.pulls.shutdown()
+        if state.embedding_downloads is not None:
+            await state.embedding_downloads.shutdown()
         await state.manager.shutdown()
         # Free the memory of the models Ollama loaded for us (Ollama itself keeps running).
         await ollama.release_loaded_models()
@@ -174,6 +178,7 @@ def create_app(
         engine_setup,
         credentials_router,
         settings_router,
+        embeddings_router,
         projects,
         blocks,
         config,

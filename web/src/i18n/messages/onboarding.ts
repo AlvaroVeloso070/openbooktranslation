@@ -13,7 +13,7 @@ export default defineMessages({
         'The translating is done by an AI service you already use: your Claude or ChatGPT plan, a Google account, an API key, or free models that run on this computer. This short setup gets one ready. It runs on your computer and sends nothing about you anywhere.',
     },
     /** The steps' names (`steps.ts`), for screen readers. */
-    steps: { welcome: 'Welcome', choose: 'Your AI', install: 'Install', signin: 'Sign in', updates: 'Updates', done: 'Done' },
+    steps: { welcome: 'Welcome', choose: 'Your AI', install: 'Install', signin: 'Sign in', meaning: 'Meaning', updates: 'Updates', done: 'Done' },
     stepsLabel: 'Setup steps',
     stepOf: (step: number, total: number) => `Step ${step} of ${total}`,
     /** The cards of step 2 (`CHOICES` in `steps.ts`), by engine. */
@@ -44,6 +44,17 @@ export default defineMessages({
       signInTo: (name: string) => `Sign in to ${name}`,
       vendorSub: 'You sign in with the vendor’s own tool, so the app never handles your account.',
     },
+    meaning: {
+      title: 'Also check the meaning?',
+      sub: 'An embedding model compares each translation with the original and flags sentences left out or added, with no engine requests. Choosing it also turns on the free checks for new books; you can change this later in Settings → Quality.',
+      legend: 'Where the embedding model runs',
+      recommended: 'Recommended',
+      choices: {
+        onnx: { title: 'In the app', text: 'A small model (about 130 MB) that runs inside the app, on the processor.' },
+        ollama: { title: 'In Ollama', text: 'Uses your Ollama with bge-m3 (about 1.2 GB), alongside its translation models.' },
+        none: { title: 'Not now', text: 'Only the usual checks. You can turn it on later.' },
+      },
+    },
     updates: { sub: 'Nothing is checked until you choose; you can change it later in Settings → About.' },
     done: {
       title: 'You’re all set',
@@ -64,7 +75,7 @@ export default defineMessages({
       engines:
         'A tradução é feita por um serviço de IA que você já usa: seu plano do Claude ou do ChatGPT, uma conta do Google, uma chave de API ou modelos gratuitos que rodam neste computador. Esta configuração rápida deixa um deles pronto. Ela roda no seu computador e não envia nenhuma informação sobre você.',
     },
-    steps: { welcome: 'Boas-vindas', choose: 'Sua IA', install: 'Instalar', signin: 'Entrar', updates: 'Atualizações', done: 'Concluído' },
+    steps: { welcome: 'Boas-vindas', choose: 'Sua IA', install: 'Instalar', signin: 'Entrar', meaning: 'Sentido', updates: 'Atualizações', done: 'Concluído' },
     stepsLabel: 'Etapas da configuração',
     stepOf: (step, total) => `Etapa ${step} de ${total}`,
     choices: {
@@ -94,6 +105,17 @@ export default defineMessages({
       signInTo: (name) => `Entre no ${name}`,
       vendorSub: 'Você entra com a ferramenta do próprio fornecedor, então o aplicativo nunca lida com sua conta.',
     },
+    meaning: {
+      title: 'Verificar também o sentido?',
+      sub: 'Um modelo de embeddings compara cada tradução com o original e aponta frases deixadas de fora ou acrescentadas, sem requisições ao motor. Escolher um também liga as verificações gratuitas para livros novos; você pode mudar isso depois em Configurações → Qualidade.',
+      legend: 'Onde o modelo de embeddings roda',
+      recommended: 'Recomendado',
+      choices: {
+        onnx: { title: 'No app', text: 'Um modelo pequeno (cerca de 130 MB) que roda dentro do app, no processador.' },
+        ollama: { title: 'No Ollama', text: 'Usa o seu Ollama com o bge-m3 (cerca de 1,2 GB), junto com os modelos de tradução.' },
+        none: { title: 'Agora não', text: 'Só as verificações de sempre. Você pode ligar depois.' },
+      },
+    },
     updates: { sub: 'Nada é verificado até você escolher; você pode mudar isso depois em Configurações → Sobre.' },
     done: {
       title: 'Tudo pronto',
@@ -114,7 +136,15 @@ export default defineMessages({
       engines:
         'La traducción la hace un servicio de IA que ya usas: tu plan de Claude o ChatGPT, una cuenta de Google, una clave de API o modelos gratuitos que se ejecutan en este equipo. Esta breve configuración deja uno listo. Se ejecuta en tu equipo y no envía nada sobre ti a ningún sitio.',
     },
-    steps: { welcome: 'Bienvenida', choose: 'Tu IA', install: 'Instalar', signin: 'Iniciar sesión', updates: 'Actualizaciones', done: 'Listo' },
+    steps: {
+      welcome: 'Bienvenida',
+      choose: 'Tu IA',
+      install: 'Instalar',
+      signin: 'Iniciar sesión',
+      meaning: 'Sentido',
+      updates: 'Actualizaciones',
+      done: 'Listo',
+    },
     stepsLabel: 'Pasos de la configuración',
     stepOf: (step, total) => `Paso ${step} de ${total}`,
     choices: {
@@ -146,6 +176,17 @@ export default defineMessages({
       ollamaSub: 'Los modelos se ejecutan en este equipo; no se envía nada a ningún sitio.',
       signInTo: (name) => `Inicia sesión en ${name}`,
       vendorSub: 'Inicias sesión con la herramienta del propio proveedor, así que la aplicación nunca maneja tu cuenta.',
+    },
+    meaning: {
+      title: '¿Comprobar también el sentido?',
+      sub: 'Un modelo de embeddings compara cada traducción con el original y señala frases omitidas o añadidas, sin solicitudes al motor. Elegirlo también activa las comprobaciones gratuitas para los libros nuevos; puedes cambiarlo más tarde en Configuración → Calidad.',
+      legend: 'Dónde se ejecuta el modelo de embeddings',
+      recommended: 'Recomendado',
+      choices: {
+        onnx: { title: 'En la app', text: 'Un modelo pequeño (unos 130 MB) que se ejecuta dentro de la app, en el procesador.' },
+        ollama: { title: 'En Ollama', text: 'Usa tu Ollama con bge-m3 (unos 1,2 GB), junto a sus modelos de traducción.' },
+        none: { title: 'Ahora no', text: 'Solo las comprobaciones de siempre. Puedes activarlo más tarde.' },
+      },
     },
     updates: { sub: 'No se comprueba nada hasta que elijas; puedes cambiarlo más tarde en Configuración → Acerca de.' },
     done: {

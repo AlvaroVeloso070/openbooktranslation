@@ -823,6 +823,39 @@ class ModelPullOut(BaseModel):
     finished_at: datetime | None = None
 
 
+class EmbeddingModelOut(BaseModel):
+    """A model the in-process embedding provider can run (E17)."""
+
+    name: str
+    license: str
+    size: int
+    """Bytes to download (the ONNX graph and the tokenizer)."""
+    downloaded: bool
+    default: bool
+    """The model used when ``embeddings.model`` is not set."""
+
+
+class EmbeddingsOut(BaseModel):
+    """What the embedding providers can do on this machine (E17, ADR 0017)."""
+
+    extra_installed: bool
+    """Whether the ``embed`` extra (ONNX Runtime) is installed: ``onnx`` needs it."""
+    models_dir: str
+    """Where in-process models are kept (``OBT_MODELS_DIR``, else the user cache)."""
+    onnx_models: list[EmbeddingModelOut]
+    ollama_default: str
+    """The Ollama model used when ``embeddings.model`` is not set."""
+    ollama_suggested: list[str]
+    """Multilingual embedding models Ollama serves, the default first."""
+    ollama_models: list[str] | None
+    """The models the user's Ollama has; ``None`` when it does not answer."""
+
+
+class EmbeddingDownloadIn(_In):
+    name: str = Field(min_length=1, max_length=200)
+    """A model of ``onnx_models``."""
+
+
 class RecommendedModelOut(BaseModel):
     """The model the app offers to download first."""
 

@@ -1,7 +1,8 @@
 /**
  * Quality checks of new books (`pipeline_defaults.stages.analyze` and `.review`): read the book
- * first, run the free checks, and let the engine correct what they find. Until changed here, the
- * default approach (preset) decides.
+ * first, run the free checks, and let the engine correct what they find; then the meaning checks
+ * with an embedding model (`EmbeddingsGroup`, E17). Until changed here, the default approach
+ * (preset) decides.
  */
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
@@ -10,9 +11,11 @@ import { FALLBACK_PRESET } from '@/stores/appSettings'
 import { presetName } from '../labels'
 import { Alert, Group, Lead, ResetDefaults, Row, SettingsGate } from '../parts'
 import { useSettingsPanel } from '../useSettingsPanel'
+import { EMBEDDING_PATHS } from '../useEmbeddings'
+import { EmbeddingsGroup } from './EmbeddingsGroup'
 
 type Scope = 'findings' | 'all'
-const PATHS = ['stages.analyze.enabled', 'stages.review.enabled', 'stages.review.llm_pass', 'stages.review.llm_scope']
+const PATHS = ['stages.analyze.enabled', 'stages.review.enabled', 'stages.review.llm_pass', 'stages.review.llm_scope', ...EMBEDDING_PATHS]
 
 export function QualityPanel() {
   const q = useT().settings.quality
@@ -51,6 +54,7 @@ export function QualityPanel() {
             </Select>
           </Row>
         </Group>
+        <EmbeddingsGroup panel={panel} />
         {panel.formError && (
           <Alert>
             <p>{panel.formError}</p>

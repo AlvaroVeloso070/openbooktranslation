@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from pydantic import BaseModel, Field, field_validator
 
 from openbooktranslation.embeddings.base import Embedder
-from openbooktranslation.embeddings.cache import CachedEmbedder
+from openbooktranslation.embeddings.cache import project_embedder
 from openbooktranslation.embeddings.errors import EmbeddingError
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import AuthRequired, EngineError, InvalidOutput, RateLimited
@@ -144,7 +144,7 @@ async def _meaning_findings(
     """The ``meaning`` findings, or none when the check is off or embedding fails."""
     if context.embedder is None or not context.meaning.enabled or not items:
         return []
-    embedder = CachedEmbedder(context.embedder, repo)
+    embedder = project_embedder(context.embedder, repo)
     try:
         return await check_meaning(items, embedder, context.meaning)
     except EmbeddingError as exc:

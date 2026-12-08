@@ -66,6 +66,8 @@ class AppState:
     """Engine tool installs (E15), one at a time."""
     pulls: PullManager | None = None
     """Ollama model downloads (E15); set up by ``create_app``."""
+    embedding_downloads: PullManager | None = None
+    """In-process embedding model downloads (E17); set up by ``create_app``."""
     fake_setup: FakeSetup | None = None
     """The simulated engine setup; only under ``--engine-override fake``."""
     quit: Callable[[], None] | None = None

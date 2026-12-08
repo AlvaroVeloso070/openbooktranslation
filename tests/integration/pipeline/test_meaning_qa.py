@@ -11,6 +11,7 @@ from openbooktranslation.embeddings.fake import FakeEmbedder
 from openbooktranslation.engines.fake import FakeEngine
 from openbooktranslation.pipeline.config import PipelineConfig, save_config
 from openbooktranslation.pipeline.stages.review import qa_context, run_qa
+from openbooktranslation.qa import QAInput
 from openbooktranslation.storage.db import text_hash
 from openbooktranslation.storage.project import Project, ProjectStore
 
@@ -151,3 +152,37 @@ async def test_a_job_with_embeddings_runs_the_check(
     # (The fake engine's English "translations" are also flagged as untranslated.)
     findings = await project.repo.findings_for([SHIP])
     assert [f.check for f in findings[SHIP]] == ["meaning"]
+
+
+# Every word is spelled differently before and after 1918.
+OLD = "Онъ узналъ въ судѣ отъ Ѳедора всѣ подробности."
+MODERN = "Он узнал в суде от Федора все подробности."
+
+
+async def test_old_russian_spelling_is_modernized_before_embedding(
+    store: ProjectStore, tmp_path: Path
+) -> None:
+    from openbooktranslation.embeddings.cache import CachedEmbedder
+    from openbooktranslation.qa.meaning import check_meaning
+
+    source = tmp_path / "in" / "old.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(f"# Один\n\n{OLD}\n", encoding="utf-8")
+    project = await store.create_project(source, "pt-BR")
+    configure(project, chunk_tokens=1000)
+    [block] = [b for b in await project.repo.pending_blocks() if b.kind != "heading"]
+    job = (await project.repo.create_job({"test": True})).id
+    await project.repo.mark_in_progress([block.id], job)
+    # A stand-in for a faithful translation: the same words in modern spelling.
+    await project.repo.save_translations({block.id: f"[pt] {MODERN}"}, "fake", "m", job)
+
+    summary = await run_qa(project.repo, await context_for(project, FakeEmbedder()))
+
+    assert summary.findings == 0
+    # Without the normalization, the old spelling reads as other words: a mismatch.
+    item = QAInput(block.id, block.source, f"[pt] {MODERN}")
+    unnormalized = CachedEmbedder(FakeEmbedder(), project.repo)
+    [finding] = await check_meaning(
+        [item], unnormalized, project.load_pipeline().stages.review.meaning
+    )
+    assert finding.data["kind"] == "mismatch"

@@ -34,6 +34,8 @@ interface AppSettingsState {
 }
 
 let inflight: Promise<void> | null = null
+/** Bumped by every save: a load that started before a save must not bring back the old values. */
+let saves = 0
 
 export const useAppSettings = create<AppSettingsState>()((set, get) => ({
   settings: null,
@@ -45,13 +47,16 @@ export const useAppSettings = create<AppSettingsState>()((set, get) => ({
     if (inflight) return inflight
     if (get().status !== 'ready') set({ status: 'loading' })
     const first = get().presets.length === 0
+    const savesAtStart = saves
     inflight = Promise.all([
       settingsApi.settings({ toast: false }),
       first ? api.presets({ toast: false }).catch(() => []) : Promise.resolve(get().presets),
       get().schema ? Promise.resolve(get().schema) : settingsApi.pipelineSchema({ toast: false }).catch(() => null),
     ])
       .then(
-        ([settings, presets, schema]) => set({ settings, presets, schema, status: 'ready', error: null }),
+        ([settings, presets, schema]) =>
+          // A save answered meanwhile: its settings are newer than this answer.
+          set(savesAtStart === saves ? { settings, presets, schema, status: 'ready', error: null } : { presets, schema }),
         (error: ApiError) => set({ status: 'error', error }),
       )
       .finally(() => {
@@ -60,7 +65,9 @@ export const useAppSettings = create<AppSettingsState>()((set, get) => ({
     return inflight
   },
   save: async (patch) => {
+    saves += 1
     const settings = await settingsApi.saveSettings(patch, { toast: false })
+    saves += 1
     set({ settings, status: 'ready', error: null })
     return settings
   },

@@ -92,8 +92,9 @@ async def analyze_project(project: ProjectDep, state: StateDep) -> AnalyzeOut:
 
 @router.post("/projects/{slug}/qa")
 async def run_project_qa(project: ProjectDep, state: StateDep) -> QAOut:
-    """Run the deterministic QA checks over every translated block now (no engine calls).
-    409 while a job runs."""
+    """Run the QA checks over every translated block now, without engine calls: the
+    deterministic checks, plus the ``meaning`` check when the book has an embedding provider
+    (E17; an in-process model that is missing is downloaded first). 409 while a job runs."""
     summary = await state.manager.run_qa(project)
     return QAOut(
         checked=summary.checked,

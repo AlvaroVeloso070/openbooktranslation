@@ -9,7 +9,8 @@ anywhere in the book) whose source is most similar to the chunk's, by embedding.
   ``similar_blocks`` above the model's similarity floor are kept, in reading order.
 - Headings and very short blocks are neither queries nor candidates (they match too easily).
 - The chunk's own blocks and the positional context are excluded.
-- Vectors are cached in the project (:class:`CachedEmbedder`), so each source is embedded once.
+- Texts are normalized for the model and vectors cached in the project
+  (:func:`~openbooktranslation.embeddings.cache.project_embedder`): each source is embedded once.
 - An embedding failure is logged once and turns the feature off for the rest of the run: the
   translation goes on with the positional context only.
 """
@@ -20,7 +21,7 @@ import logging
 from collections.abc import Collection, Sequence
 
 from openbooktranslation.embeddings.base import Embedder, cosine
-from openbooktranslation.embeddings.cache import CachedEmbedder
+from openbooktranslation.embeddings.cache import project_embedder
 from openbooktranslation.embeddings.errors import EmbeddingError
 from openbooktranslation.pipeline.config import MeaningCheckConfig
 from openbooktranslation.placeholders import strip_placeholders
@@ -46,7 +47,7 @@ class SimilarPassages:
 
     def __init__(self, repo: Repository, embedder: Embedder, limit: int) -> None:
         self.repo = repo
-        self.embedder = CachedEmbedder(embedder, repo)
+        self.embedder = project_embedder(embedder, repo)
         self.limit = limit
         self.disabled = False
         self.min_similarity = resolve_threshold(embedder.model_id, MeaningCheckConfig())

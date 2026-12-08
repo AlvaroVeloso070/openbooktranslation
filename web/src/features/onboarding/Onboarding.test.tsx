@@ -65,7 +65,7 @@ describe('first start', () => {
     const dialog = await assistant()
     expect(within(dialog).getByRole('heading', { name: 'Welcome to OpenBookTranslation' })).toBeInTheDocument()
     expect(within(dialog).getByRole('list', { name: 'Setup steps' })).toBeInTheDocument()
-    expect(within(dialog).getByText('Step 1 of 6')).toBeInTheDocument()
+    expect(within(dialog).getByText('Step 1 of 7')).toBeInTheDocument()
 
     await user.click(within(dialog).getByRole('button', { name: 'Not now' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
@@ -81,7 +81,7 @@ describe('first start', () => {
     expect(within(dialog).getByRole('heading', { name: 'Boas-vindas ao OpenBookTranslation' })).toBeInTheDocument()
     expect(within(dialog).getByText(/^Ele traduz livros inteiros/)).toBeInTheDocument()
     expect(within(dialog).getByRole('list', { name: 'Etapas da configuração' })).toBeInTheDocument()
-    expect(within(dialog).getByText('Etapa 1 de 6')).toBeInTheDocument()
+    expect(within(dialog).getByText('Etapa 1 de 7')).toBeInTheDocument()
     expect(within(dialog).queryByRole('heading', { name: 'Welcome to OpenBookTranslation' })).toBeNull()
     expect(screen.getByRole('dialog', { name: 'Configurar o OpenBookTranslation' })).toBe(dialog)
 
@@ -170,15 +170,19 @@ describe('the steps', () => {
     expect(await within(dialog).findByText('Signed in. Claude is ready.')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
 
-    // 5. Updates.
+    // 5. Meaning checks: nothing is ready here (no answer from /api/embeddings), so nothing is preselected.
+    expect(await within(dialog).findByRole('heading', { name: 'Also check the meaning?' })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Skip this step' }))
+
+    // 6. Updates.
     expect(await within(dialog).findByRole('heading', { name: 'Check for updates automatically?' })).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'No, only when I ask' }))
     await waitFor(async () => expect(await puts()).toEqual([{ updates: { auto: false } }]))
 
-    // 6. Done: the engine becomes the default, with its default model.
+    // 7. Done: the engine becomes the default, with its default model.
     expect(await within(dialog).findByRole('heading', { name: 'You’re all set' })).toBeInTheDocument()
     expect(within(dialog).getByRole('switch', { name: 'Use Claude for new books' })).toBeChecked()
-    expect(within(dialog).getByText('Step 6 of 6')).toBeInTheDocument()
+    expect(within(dialog).getByText('Step 7 of 7')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Finish' }))
     await waitFor(async () =>
       expect((await puts())[1]).toEqual({ onboarding_completed: true, default_engine: 'claude-subscription', default_model: 'claude-opus-5-5' }),
@@ -196,9 +200,12 @@ describe('the steps', () => {
     await waitFor(() => expect(api).toBeChecked())
     expect(within(dialog).getByTestId('choice-anthropic-api')).toHaveTextContent('Ready')
 
-    // Ready, and the update question was answered before: nothing left but Done.
+    // Ready, and the update question was answered before: the meaning checks, then Done.
     await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+    expect(await within(dialog).findByRole('heading', { name: 'Also check the meaning?' })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Skip this step' }))
     expect(await within(dialog).findByRole('heading', { name: 'You’re all set' })).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Back' }))
     await user.click(within(dialog).getByRole('button', { name: 'Back' }))
     expect(await within(dialog).findByRole('heading', { name: 'Which AI do you already use?' })).toBeInTheDocument()
     expect(within(dialog).getByRole('radio', { name: /^An Anthropic API key/ })).toBeChecked()
@@ -226,6 +233,7 @@ describe('the steps', () => {
     expect(await within(dialog).findByRole('heading', { name: 'Download a model' })).toBeInTheDocument()
     expect(await within(dialog).findByText(/gemma4:e4b is downloaded/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Skip this step' }))
+    await user.click(await within(dialog).findByRole('button', { name: 'Skip this step' })) // meaning checks
     // The downloaded model becomes the default one with Ollama.
     expect(await within(dialog).findByText(/Ollama is not ready yet/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Finish' }))
@@ -270,6 +278,55 @@ describe('reopening', () => {
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
+    expect(server.calls('PUT /api/settings')).toHaveLength(0)
+  })
+})
+
+describe('the meaning checks step', () => {
+  const MB = 1024 * 1024
+  const embeddings = (extraInstalled: boolean) => ({
+    extra_installed: extraInstalled,
+    models_dir: '/home/reader/.cache/openbooktranslation/models',
+    onnx_models: [{ name: 'paraphrase-multilingual-minilm-l12-v2', license: 'Apache-2.0', size: 127 * MB, downloaded: false, default: true }],
+    ollama_default: 'bge-m3',
+    ollama_suggested: ['bge-m3'],
+    ollama_models: ['bge-m3:latest'],
+  })
+
+  async function toMeaning(extraInstalled: boolean) {
+    healths = { 'claude-subscription': ['not_installed'], 'anthropic-api': ['ok'], ollama: ['not_installed'] }
+    setup({ updates: { auto: true, last_check: null } }, { 'GET /api/embeddings': embeddings(extraInstalled) })
+    const { user } = renderApp('/')
+    const dialog = await assistant()
+    await user.click(within(dialog).getByRole('button', { name: 'Get started' }))
+    await waitFor(() => expect(within(dialog).getByRole('radio', { name: /^An Anthropic API key/ })).toBeChecked())
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+    expect(await within(dialog).findByRole('heading', { name: 'Also check the meaning?' })).toBeInTheDocument()
+    return { user, dialog }
+  }
+
+  it('suggests the in-app model, shows its download, and saves it with the free checks on', async () => {
+    const { user, dialog } = await toMeaning(true)
+    await waitFor(() => expect(within(dialog).getByRole('radio', { name: /^In the app/ })).toBeChecked())
+    expect(within(dialog).getByTestId('meaning-model')).toHaveTextContent('Not downloaded yet · 127.0 MB · Apache-2.0')
+    expect(within(dialog).getByRole('button', { name: 'Download' })).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+    await waitFor(async () =>
+      expect(await puts()).toEqual([{ pipeline_defaults: { embeddings: { provider: 'onnx', model: null }, stages: { review: { enabled: true } } } }]),
+    )
+    expect(await within(dialog).findByRole('heading', { name: 'You’re all set' })).toBeInTheDocument()
+  })
+
+  it('suggests Ollama when it already has the model, and Not now saves nothing', async () => {
+    const { user, dialog } = await toMeaning(false)
+    await waitFor(() => expect(within(dialog).getByRole('radio', { name: /^In Ollama/ })).toBeChecked())
+    expect(within(dialog).getByTestId('meaning-model')).toHaveTextContent('In Ollama and ready.')
+
+    await user.click(within(dialog).getByRole('radio', { name: /^Not now/ }))
+    expect(within(dialog).queryByTestId('meaning-model')).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+    expect(await within(dialog).findByRole('heading', { name: 'You’re all set' })).toBeInTheDocument()
     expect(server.calls('PUT /api/settings')).toHaveLength(0)
   })
 })

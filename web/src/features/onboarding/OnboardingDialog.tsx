@@ -4,8 +4,9 @@
  * Welcome → which AI the user already has (cards with each engine's live status; ready ones
  * are marked, and one is preselected) → install its tool (the consent and live log of
  * `InstallFlow`) → sign in (the vendor's sign-in window, the API key field, or Ollama's model
- * download) → the update question (ADR 0011, stored in `updates.auto`) → done (use the engine for
- * new books, and add a first book).
+ * download) → meaning checks (where the embedding model runs, with its download; saved in
+ * `pipeline_defaults` with the free checks on, E17) → the update question (ADR 0011, stored in
+ * `updates.auto`) → done (use the engine for new books, and add a first book).
  *
  * Every step can be skipped, and steps that do not apply are passed over (`steps.ts`). Finishing
  * or closing the assistant sets `onboarding_completed`, so it does not open by itself again; it
@@ -21,16 +22,19 @@ import { InstallFlow, ModelDownload, SignInFlow, StartFlow } from '@/features/en
 import { SIGN_IN_ENGINES } from '@/features/engineSetup/setupApi'
 import { ApiKeyField } from '@/features/settings/ApiKeyField'
 import { HEALTH_TEXT } from '@/features/settings/labels'
+import { EmbeddingModelState } from '@/features/settings/panels/EmbeddingsGroup'
 import { Alert, WithCommands } from '@/features/settings/parts'
 import type { SettingsIn } from '@/features/settings/settingsApi'
+import { useEmbeddings } from '@/features/settings/useEmbeddings'
 import { useT, type Messages } from '@/i18n'
 import { reportError } from '@/lib/api/client'
+import { getPath, setPath, type Json } from '@/lib/pipelineDefaults'
 import type { EngineOut, HealthStatus } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { defaultEngine, useAppSettings } from '@/stores/appSettings'
 import { HEALTH_TTL_MS, shortEngineName, useEngines } from '@/stores/engines'
 import { pickBookFile, useUi } from '@/stores/ui'
-import { CHOICES, nextStep, preselect, STEPS, type StepId } from './steps'
+import { CHOICES, MEANING_CHOICES, nextStep, preselect, STEPS, suggestMeaning, type MeaningChoice, type StepId } from './steps'
 
 /** The status pill's words for an engine (Ollama's "error" is usually a missing model). */
 function statusText(t: Messages, engineId: string, status: HealthStatus | null, checking: boolean, canStart = false) {
@@ -83,21 +87,37 @@ function Progress({ current }: { current: StepId }) {
   )
 }
 
-// ---------------------------------------------------------------- step 2
+// ---------------------------------------------------------------- cards (steps 2 and 5)
 
-function ChoiceCard({ engine, title, text, checked, onPick }: { engine: EngineOut; title: string; text: string; checked: boolean; onPick: () => void }) {
-  const t = useT()
-  const { status, checking, result } = useStatus(engine.id)
-  const pill = statusText(t, engine.id, status, checking, !!result?.can_start)
+/** A choice of a step: a radio drawn as a card, with something on its right (a status pill). */
+function RadioCard({
+  name,
+  value,
+  title,
+  text,
+  checked,
+  onPick,
+  aside,
+  testId,
+}: {
+  name: string
+  value: string
+  title: string
+  text: string
+  checked: boolean
+  onPick: () => void
+  aside?: ReactNode
+  testId: string
+}) {
   return (
     <label
       className={cn(
         'flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 transition-colors has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-ring',
         checked ? 'border-primary/60 bg-primary/[0.06]' : 'border-border hover:bg-foreground/[0.03]',
       )}
-      data-testid={`choice-${engine.id}`}
+      data-testid={testId}
     >
-      <input type="radio" name="onboarding-engine" value={engine.id} checked={checked} onChange={onPick} className="sr-only" />
+      <input type="radio" name={name} value={value} checked={checked} onChange={onPick} className="sr-only" />
       <span
         className={cn(
           'grid size-4 shrink-0 place-items-center rounded-full border',
@@ -111,11 +131,33 @@ function ChoiceCard({ engine, title, text, checked, onPick }: { engine: EngineOu
         <span className="block text-[0.92rem]">{title}</span>
         <span className="block text-[0.8rem] leading-snug text-muted-foreground">{text}</span>
       </span>
-      <span className={cn('flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[0.75rem]', pill.tone)}>
-        {status === 'ok' && !checking && <Check className="size-3" aria-hidden />}
-        {pill.label}
-      </span>
+      {aside}
     </label>
+  )
+}
+
+// ---------------------------------------------------------------- step 2
+
+function ChoiceCard({ engine, title, text, checked, onPick }: { engine: EngineOut; title: string; text: string; checked: boolean; onPick: () => void }) {
+  const t = useT()
+  const { status, checking, result } = useStatus(engine.id)
+  const pill = statusText(t, engine.id, status, checking, !!result?.can_start)
+  return (
+    <RadioCard
+      name="onboarding-engine"
+      value={engine.id}
+      title={title}
+      text={text}
+      checked={checked}
+      onPick={onPick}
+      testId={`choice-${engine.id}`}
+      aside={
+        <span className={cn('flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[0.75rem]', pill.tone)}>
+          {status === 'ok' && !checking && <Check className="size-3" aria-hidden />}
+          {pill.label}
+        </span>
+      }
+    />
   )
 }
 
@@ -190,6 +232,49 @@ function SignInStep({ engine, onModel }: { engine: EngineOut; onModel: (name: st
   )
 }
 
+// ---------------------------------------------------------------- step 5
+
+function MeaningStep({
+  choice,
+  onPick,
+  embeddings,
+}: {
+  choice: MeaningChoice | null
+  onPick: (choice: MeaningChoice) => void
+  embeddings: ReturnType<typeof useEmbeddings>
+}) {
+  const t = useT()
+  const words = t.onboarding.meaning
+  const { status } = embeddings
+  const model = choice === 'onnx' ? (status?.onnx_models.find((m) => m.default)?.name ?? null) : choice === 'ollama' ? (status?.ollama_default ?? null) : null
+  return (
+    <div className="space-y-4">
+      <StepHeading sub={words.sub}>{words.title}</StepHeading>
+      <fieldset className="space-y-2">
+        <legend className="sr-only">{words.legend}</legend>
+        {MEANING_CHOICES.map((value) => (
+          <RadioCard
+            key={value}
+            name="onboarding-meaning"
+            value={value}
+            title={words.choices[value].title}
+            text={words.choices[value].text}
+            checked={choice === value}
+            onPick={() => onPick(value)}
+            testId={`meaning-${value}`}
+            aside={value === 'onnx' && <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[0.75rem] text-foreground">{words.recommended}</span>}
+          />
+        ))}
+      </fieldset>
+      {status && model && (choice === 'onnx' || choice === 'ollama') && (
+        <div className="space-y-3 rounded-xl border border-border bg-card/50 px-4 py-3" data-testid="meaning-model">
+          <EmbeddingModelState provider={choice} model={model} status={status} embeddings={embeddings} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------- the dialog
 
 export default function OnboardingDialog() {
@@ -203,7 +288,11 @@ export default function OnboardingDialog() {
   const touched = useRef(false)
   const [model, setModel] = useState<string | null>(null)
   const [useForNew, setUseForNew] = useState(true)
-  const [saving, setSaving] = useState<null | 'updates' | 'finish'>(null)
+  const [saving, setSaving] = useState<null | 'updates' | 'meaning' | 'finish'>(null)
+  const embeddings = useEmbeddings()
+  const [meaningPicked, setMeaningPicked] = useState<MeaningChoice | null>(null)
+  const currentProvider = getPath(settings?.pipeline_defaults, 'embeddings.provider') as string | undefined
+  const meaning = meaningPicked ?? suggestMeaning(currentProvider, embeddings.status)
   const content = useRef<HTMLDivElement>(null)
   const first = useRef(true)
   const chosen = engines.find((e) => e.id === picked) ?? null
@@ -301,9 +390,34 @@ export default function OnboardingDialog() {
     }
   }
 
+  /** Save the meaning checks for new books (with the free checks on, which run them), then go on. */
+  const answerMeaning = async () => {
+    if (meaning === null || meaning === currentProvider || (meaning === 'none' && currentProvider === undefined)) return next()
+    setSaving('meaning')
+    let defaults = (settings?.pipeline_defaults ?? {}) as Json
+    defaults = setPath(defaults, 'embeddings', { provider: meaning, model: null })
+    if (meaning !== 'none') defaults = setPath(defaults, 'stages.review.enabled', true)
+    try {
+      await useAppSettings.getState().save({ pipeline_defaults: defaults })
+      next()
+    } catch (e) {
+      reportError(e)
+    } finally {
+      setSaving(null)
+    }
+  }
+
   // Whether the step's goal is reached: the footer then says Continue rather than Skip.
   const reached =
-    step === 'choose' ? picked !== null : step === 'install' ? status !== null && status !== 'not_installed' : step === 'signin' ? status === 'ok' : false
+    step === 'choose'
+      ? picked !== null
+      : step === 'install'
+        ? status !== null && status !== 'not_installed'
+        : step === 'signin'
+          ? status === 'ok'
+          : step === 'meaning'
+            ? meaning !== null
+            : false
   const name = chosen ? shortEngineName(chosen.display_name) : null
 
   let body: ReactNode
@@ -341,6 +455,7 @@ export default function OnboardingDialog() {
       </div>
     )
   else if (step === 'signin' && chosen) body = <SignInStep engine={chosen} onModel={setModel} />
+  else if (step === 'meaning') body = <MeaningStep choice={meaning} onPick={setMeaningPicked} embeddings={embeddings} />
   else if (step === 'updates')
     body = (
       <div className="space-y-4">
@@ -394,6 +509,10 @@ export default function OnboardingDialog() {
           <FilePlus2 /> {t.onboarding.footer.addBook}
         </Button>
       </>
+    ) : step === 'meaning' ? (
+      <Button variant={reached ? 'default' : 'outline'} onClick={() => void answerMeaning()} disabled={saving !== null}>
+        {saving === 'meaning' && <Loader2 className="animate-spin" />} {reached ? t.common.continue : t.onboarding.footer.skip}
+      </Button>
     ) : (
       <Button variant={reached ? 'default' : 'outline'} onClick={next} disabled={step === 'choose' && picked !== null && (checking || status === null)}>
         {reached ? t.common.continue : t.onboarding.footer.skip}

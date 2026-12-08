@@ -467,6 +467,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/embeddings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Embeddings Status
+         * @description What the embedding providers can do here: the extra, the in-process models, Ollama's.
+         */
+        get: operations["embeddings_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/embeddings/models/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Embedding Download
+         * @description The latest in-process model download in this server run (404 ``pull_not_found``).
+         */
+        get: operations["get_embedding_download"];
+        put?: never;
+        /**
+         * Download Embedding Model
+         * @description Download an in-process model (follow ``/download/events``). 404 ``unknown_model``;
+         *     409 ``pull_running`` while another download runs.
+         */
+        post: operations["download_embedding_model"];
+        /**
+         * Cancel Embedding Download
+         * @description Stop the running in-process model download (409 ``pull_not_running``).
+         */
+        delete: operations["cancel_embedding_download"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/embeddings/models/download/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Embedding Download Events
+         * @description The progress of the latest in-process model download (``text/event-stream``).
+         */
+        get: operations["embedding_download_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -981,8 +1050,9 @@ export interface paths {
         put?: never;
         /**
          * Run Project Qa
-         * @description Run the deterministic QA checks over every translated block now (no engine calls).
-         *     409 while a job runs.
+         * @description Run the QA checks over every translated block now, without engine calls: the
+         *     deterministic checks, plus the ``meaning`` check when the book has an embedding provider
+         *     (E17; an in-process model that is missing is downloaded first). 409 while a job runs.
          */
         post: operations["run_project_qa"];
         delete?: never;
@@ -1233,7 +1303,7 @@ export interface components {
             previous_blocks: number;
             /**
              * Similar Blocks
-             * @default 0
+             * @default 2
              */
             similar_blocks: number;
         };
@@ -1310,6 +1380,27 @@ export interface components {
             /** Tokens Done */
             tokens_done: number;
         };
+        /** EmbeddingDownloadIn */
+        EmbeddingDownloadIn: {
+            /** Name */
+            name: string;
+        };
+        /**
+         * EmbeddingModelOut
+         * @description A model the in-process embedding provider can run (E17).
+         */
+        EmbeddingModelOut: {
+            /** Name */
+            name: string;
+            /** License */
+            license: string;
+            /** Size */
+            size: number;
+            /** Downloaded */
+            downloaded: boolean;
+            /** Default */
+            default: boolean;
+        };
         /**
          * EmbeddingsConfig
          * @description Where embeddings come from (E17): ``none`` (off), the user's ``ollama``, ``onnx`` (in
@@ -1326,6 +1417,24 @@ export interface components {
             provider: "none" | "ollama" | "onnx" | "fake";
             /** Model */
             model?: string | null;
+        };
+        /**
+         * EmbeddingsOut
+         * @description What the embedding providers can do on this machine (E17, ADR 0017).
+         */
+        EmbeddingsOut: {
+            /** Extra Installed */
+            extra_installed: boolean;
+            /** Models Dir */
+            models_dir: string;
+            /** Onnx Models */
+            onnx_models: components["schemas"]["EmbeddingModelOut"][];
+            /** Ollama Default */
+            ollama_default: string;
+            /** Ollama Suggested */
+            ollama_suggested: string[];
+            /** Ollama Models */
+            ollama_models: string[] | null;
         };
         /**
          * EngineCapabilities
@@ -2041,7 +2150,7 @@ export interface components {
              *         "chunk_tokens": 2000,
              *         "context": {
              *           "previous_blocks": 3,
-             *           "similar_blocks": 0
+             *           "similar_blocks": 2
              *         },
              *         "max_retries": 2,
              *         "style_prompt": ""
@@ -2449,7 +2558,7 @@ export interface components {
              *       "max_retries": 2,
              *       "context": {
              *         "previous_blocks": 3,
-             *         "similar_blocks": 0
+             *         "similar_blocks": 2
              *       },
              *       "style_prompt": ""
              *     }
@@ -2554,7 +2663,7 @@ export interface components {
             /**
              * @default {
              *       "previous_blocks": 3,
-             *       "similar_blocks": 0
+             *       "similar_blocks": 2
              *     }
              */
             context: components["schemas"]["ContextConfig"];
@@ -4424,6 +4533,340 @@ export interface operations {
             };
             /** @description Bad request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    embeddings_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmbeddingsOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_embedding_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPullOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    download_embedding_model: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmbeddingDownloadIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPullOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_embedding_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPullOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    embedding_download_events: {
+        parameters: {
+            query?: {
+                /** @description Like the Last-Event-ID header, for clients that cannot set it. */
+                last_event_id?: string | null;
+            };
+            header?: {
+                "Last-Event-ID"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent events of the latest in-process model download: `progress` events (PullProgressEvent, status `downloading`, bytes of both files), then one `finished` (PullFinishedEvent). `Last-Event-ID` resumes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["PullProgressEvent"] | components["schemas"]["PullFinishedEvent"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing or foreign Origin */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

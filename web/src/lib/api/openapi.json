@@ -2022,6 +2022,415 @@
         }
       }
     },
+    "/api/embeddings": {
+      "get": {
+        "tags": [
+          "embeddings"
+        ],
+        "summary": "Embeddings Status",
+        "description": "What the embedding providers can do here: the extra, the in-process models, Ollama's.",
+        "operationId": "embeddings_status",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmbeddingsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/embeddings/models/download": {
+      "get": {
+        "tags": [
+          "embeddings"
+        ],
+        "summary": "Get Embedding Download",
+        "description": "The latest in-process model download in this server run (404 ``pull_not_found``).",
+        "operationId": "get_embedding_download",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPullOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "embeddings"
+        ],
+        "summary": "Download Embedding Model",
+        "description": "Download an in-process model (follow ``/download/events``). 404 ``unknown_model``;\n409 ``pull_running`` while another download runs.",
+        "operationId": "download_embedding_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbeddingDownloadIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPullOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "embeddings"
+        ],
+        "summary": "Cancel Embedding Download",
+        "description": "Stop the running in-process model download (409 ``pull_not_running``).",
+        "operationId": "cancel_embedding_download",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPullOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/embeddings/models/download/events": {
+      "get": {
+        "tags": [
+          "embeddings"
+        ],
+        "summary": "Embedding Download Events",
+        "description": "The progress of the latest in-process model download (``text/event-stream``).",
+        "operationId": "embedding_download_events",
+        "parameters": [
+          {
+            "name": "last_event_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Like the Last-Event-ID header, for clients that cannot set it.",
+              "title": "Last Event Id"
+            },
+            "description": "Like the Last-Event-ID header, for clients that cannot set it."
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent events of the latest in-process model download: `progress` events (PullProgressEvent, status `downloading`, bytes of both files), then one `finished` (PullFinishedEvent). `Last-Event-ID` resumes.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PullProgressEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PullFinishedEvent"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing or foreign Origin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/projects": {
       "get": {
         "tags": [
@@ -4843,7 +5252,7 @@
           "quality"
         ],
         "summary": "Run Project Qa",
-        "description": "Run the deterministic QA checks over every translated block now (no engine calls).\n409 while a job runs.",
+        "description": "Run the QA checks over every translated block now, without engine calls: the\ndeterministic checks, plus the ``meaning`` check when the book has an embedding provider\n(E17; an in-process model that is missing is downloaded first). 409 while a job runs.",
         "operationId": "run_project_qa",
         "parameters": [
           {
@@ -5785,7 +6194,7 @@
             "maximum": 10.0,
             "minimum": 0.0,
             "title": "Similar Blocks",
-            "default": 0
+            "default": 2
           }
         },
         "additionalProperties": false,
@@ -5995,6 +6404,56 @@
         ],
         "title": "DocumentOut"
       },
+      "EmbeddingDownloadIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "EmbeddingDownloadIn"
+      },
+      "EmbeddingModelOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "license": {
+            "type": "string",
+            "title": "License"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "downloaded": {
+            "type": "boolean",
+            "title": "Downloaded"
+          },
+          "default": {
+            "type": "boolean",
+            "title": "Default"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "license",
+          "size",
+          "downloaded",
+          "default"
+        ],
+        "title": "EmbeddingModelOut",
+        "description": "A model the in-process embedding provider can run (E17)."
+      },
       "EmbeddingsConfig": {
         "properties": {
           "provider": {
@@ -6026,6 +6485,61 @@
         "type": "object",
         "title": "EmbeddingsConfig",
         "description": "Where embeddings come from (E17): ``none`` (off), the user's ``ollama``, ``onnx`` (in\nprocess, the ``embed`` extra) or ``fake`` (tests and demos). They power the ``meaning``\nQA check, similar passages in the translate context and diverse sampling for the\nanalysis."
+      },
+      "EmbeddingsOut": {
+        "properties": {
+          "extra_installed": {
+            "type": "boolean",
+            "title": "Extra Installed"
+          },
+          "models_dir": {
+            "type": "string",
+            "title": "Models Dir"
+          },
+          "onnx_models": {
+            "items": {
+              "$ref": "#/components/schemas/EmbeddingModelOut"
+            },
+            "type": "array",
+            "title": "Onnx Models"
+          },
+          "ollama_default": {
+            "type": "string",
+            "title": "Ollama Default"
+          },
+          "ollama_suggested": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ollama Suggested"
+          },
+          "ollama_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ollama Models"
+          }
+        },
+        "type": "object",
+        "required": [
+          "extra_installed",
+          "models_dir",
+          "onnx_models",
+          "ollama_default",
+          "ollama_suggested",
+          "ollama_models"
+        ],
+        "title": "EmbeddingsOut",
+        "description": "What the embedding providers can do on this machine (E17, ADR 0017)."
       },
       "EngineCapabilities": {
         "properties": {
@@ -7651,7 +8165,7 @@
                 "chunk_tokens": 2000,
                 "context": {
                   "previous_blocks": 3,
-                  "similar_blocks": 0
+                  "similar_blocks": 2
                 },
                 "max_retries": 2,
                 "style_prompt": ""
@@ -8675,7 +9189,7 @@
               "max_retries": 2,
               "context": {
                 "previous_blocks": 3,
-                "similar_blocks": 0
+                "similar_blocks": 2
               },
               "style_prompt": ""
             }
@@ -8837,7 +9351,7 @@
             "$ref": "#/components/schemas/ContextConfig",
             "default": {
               "previous_blocks": 3,
-              "similar_blocks": 0
+              "similar_blocks": 2
             }
           },
           "style_prompt": {

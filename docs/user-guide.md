@@ -83,8 +83,9 @@ The first time the app opens, a short **setup assistant** gets one engine ready.
 2. **Which AI do you already use?** Pick a card: *Claude Pro or Max* (your Claude subscription), *ChatGPT* (the Codex CLI), *A Google account* (the Gemini CLI), *Free and offline* (Ollama) or *An Anthropic API key*. Each card shows whether that engine already works on this computer; one that is **Ready** is selected for you.
 3. **Install** (only when its tool is missing): the exact command, who publishes it and the page that documents it. Nothing runs until you click **Install**; then you see the installer's output as it runs, with **Cancel install**. Installers that need your password open in a terminal window instead, where you answer them yourself.
 4. **Sign in** (only when it is not ready yet): **Open sign-in window** opens the vendor's own sign-in in a terminal window (for Claude, type `/login` there). The assistant says "Waiting for you to sign in…" and checks every 5 seconds, for up to 10 minutes, until the engine is ready; **Check again** checks at once. For an API key, this step is the key field; for Ollama, it downloads a first model.
-5. **Updates**: whether the app may check for new versions by itself (see [Updates](#updates)).
-6. **Done**: the engine becomes the one new books use (unless you switch that off), and **Add a book** opens the file picker.
+5. **Also check the meaning?** (only when you picked an engine): where the embedding model of the [meaning checks](#meaning-checks-with-embeddings-optional) runs. Choose *In the app* (recommended, about 130 MB, selected for you when its add-on is installed), *In Ollama*, or *Not now*. The model can be downloaded right there. Choosing one also turns on the free checks for new books.
+6. **Updates**: whether the app may check for new versions by itself (see [Updates](#updates)).
+7. **Done**: the engine becomes the one new books use (unless you switch that off), and **Add a book** opens the file picker.
 
 From a terminal, `obt launch` does the same as the icon (`--no-browser` skips opening the browser). `obt shortcuts install` recreates the menu and desktop icons (`--no-desktop` skips the desktop one) and `obt shortcuts remove` deletes them.
 
@@ -310,7 +311,7 @@ To detect untranslated text by language, install the app with the `qa` extra (ab
 
 #### Meaning checks with embeddings (optional)
 
-An embedding model compares the meaning of the original and the translation across languages, without engine requests. With it, the checks also flag **sentences left out of the translation, or added to it** (shown as **Meaning** in Review), so that the correction pass looks at exactly those parts. It can also send the engine the most similar passages already translated elsewhere in the book (consistent recurring phrases and voices), and let the analysis read varied passages instead of only chapter openings. None of this needs PyTorch. Pick one source, in `pipeline.yaml` (or for every new book, `pipeline_defaults` in `settings.yaml`):
+An embedding model compares the meaning of the original and the translation across languages, without engine requests. With it, the checks also flag **sentences left out of the translation, or added to it** (shown as **Meaning** in Review), so that the correction pass looks at exactly those parts. It can also send the engine the most similar passages already translated elsewhere in the book (consistent recurring phrases and voices), and let the analysis read varied passages instead of only chapter openings. None of this needs PyTorch. For every new book, turn it on in **Settings → Quality → Meaning checks**: choose **In the app** or **In Ollama**, and download the model from there, with progress. Or set it in a book's `pipeline.yaml` (or, for every new book, in `pipeline_defaults` in `settings.yaml`):
 
 ```yaml
 embeddings:

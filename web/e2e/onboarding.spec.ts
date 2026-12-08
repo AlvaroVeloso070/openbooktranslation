@@ -76,12 +76,20 @@ test('a new install opens the assistant, which installs, signs in and saves the 
   await expect(dialog.getByText('Signed in. Claude is ready.')).toBeVisible()
   await dialog.getByRole('button', { name: 'Continue' }).click()
 
-  // 5. The update question; the answer is saved.
+  // 5. Meaning checks: the in-app model, saved for new books with the free checks on.
+  await expect(dialog.getByRole('heading', { name: 'Also check the meaning?' })).toBeVisible()
+  await dialog.getByTestId('meaning-onnx').click()
+  await expect(dialog.getByRole('radio', { name: /^In the app/ })).toBeChecked()
+  await expect(dialog.getByTestId('meaning-model')).toBeVisible()
+  await check('meaning')
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+
+  // 6. The update question; the answer is saved.
   await expect(dialog.getByRole('heading', { name: 'Check for updates automatically?' })).toBeVisible()
   await check('updates')
   await dialog.getByRole('button', { name: 'No, only when I ask' }).click()
 
-  // 6. Done.
+  // 7. Done.
   await expect(dialog.getByRole('heading', { name: 'You’re all set' })).toBeVisible()
   await expect(dialog.getByRole('switch', { name: 'Use Claude for new books' })).toBeChecked()
   await check('done')
@@ -92,6 +100,7 @@ test('a new install opens the assistant, which installs, signs in and saves the 
     onboarding_completed: true,
     default_engine: 'claude-subscription',
     updates: { auto: false },
+    pipeline_defaults: { embeddings: { provider: 'onnx', model: null }, stages: { review: { enabled: true } } },
   })
   const health = await (await page.request.get('/api/engines/claude-subscription/health')).json()
   expect(health.status).toBe('ok')
@@ -142,6 +151,10 @@ test('reopened from the command palette: a ready engine is preselected, and Olla
   await check('model (downloaded)')
   await dialog.getByRole('button', { name: 'Continue' }).click()
 
+  // The meaning checks keep what the first spec chose.
+  await expect(dialog.getByRole('radio', { name: /^In the app/ })).toBeChecked()
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+
   // The update question was answered in the first spec: straight to Done.
   await expect(dialog.getByRole('heading', { name: 'You’re all set' })).toBeVisible()
   await dialog.getByRole('button', { name: 'Finish' }).click()
@@ -174,6 +187,9 @@ test('reopened from Settings → Engines: sign in to another engine without chan
   await expect(dialog.getByText('Waiting for you to sign in…')).toBeVisible()
   await check('sign in (waiting)')
   await expect(dialog.getByText(/^Signed in\. .* is ready\.$/)).toBeVisible()
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+
+  await expect(dialog.getByRole('heading', { name: 'Also check the meaning?' })).toBeVisible()
   await dialog.getByRole('button', { name: 'Continue' }).click()
 
   await expect(dialog.getByRole('heading', { name: 'You’re all set' })).toBeVisible()

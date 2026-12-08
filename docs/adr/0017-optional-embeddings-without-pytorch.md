@@ -96,6 +96,12 @@ The book was *Смерть Ивана Ильича* (Tolstoy), chapters VI and X
   The two true findings for MiniLM were the removed sentence and a real mistranslation: «морщины сафьяна», the creases of the morocco leather, became «os vincos do sapato de camurça», the creases of the suede shoe. This confirms the margin ranking of the spike and MiniLM as the default.
 - **The full loop works.** The LLM review pass received the omission finding, restored the sentence in 15 s, and the QA that followed was clean. The same reviewer judged the leather finding a false alarm (wrongly), and the dismissal records its reason, as designed.
 
+## Older spellings, 2026-12-08
+
+The full volume of *Смерть Ивана Ильича* (Russian into pt-BR, Claude Haiku) includes drafts printed in the spelling used before 1918 (узналъ, судѣ, Ѳедоровны). Before the drafts were normalized, 677 translated blocks drew 132 meaning findings, 99 of them in about 130 draft blocks, and those were almost all false. MiniLM reads the old spelling as a different language.
+
+`embeddings/normalize.py` now modernizes that spelling before embedding: ѣ→е, і→и, ѳ→ф, ѵ→и, and a word-final ъ after a consonant is dropped. It applies only to a text that shows those marks, so Ukrainian і and Bulgarian ъ are left alone. The findings still quote the book's own text. With it, the same blocks drew 44 findings (13 in the drafts), and the novel's 17 are unchanged. Every feature gets it through `project_embedder` (normalization, then the cache).
+
 ## Consequences
 
 - The default install is unchanged.

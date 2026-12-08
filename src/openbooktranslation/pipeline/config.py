@@ -137,9 +137,9 @@ class AnalyzeStage(_Section):
 class ContextConfig(_Section):
     previous_blocks: int = Field(default=3, ge=0, le=50)
     """How many previous source/translation pairs of the same document go with each chunk."""
-    similar_blocks: int = Field(default=0, ge=0, le=10)
+    similar_blocks: int = Field(default=2, ge=0, le=10)
     """How many already translated blocks most similar to the chunk, from anywhere in the
-    book, go with it as well (needs ``embeddings``; E17)."""
+    book, go with it as well (E17). Only used when ``embeddings`` are on; ``0`` turns it off."""
 
 
 class TranslateStage(_Section):

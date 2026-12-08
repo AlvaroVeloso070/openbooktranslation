@@ -397,7 +397,7 @@ def test_embeddings_are_off_by_default() -> None:
 
     assert config.embeddings.provider == "none"
     assert config.embeddings.model is None
-    assert config.stages.translate.context.similar_blocks == 0
+    assert config.stages.translate.context.similar_blocks == 2  # used only with embeddings
     assert config.stages.analyze.sampling == "openings"
     assert config.stages.review.meaning.enabled is True
     assert config.stages.review.meaning.min_similarity is None

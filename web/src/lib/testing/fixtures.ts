@@ -128,7 +128,7 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
       translate: {
         chunk_tokens: 1500,
         max_retries: 2,
-        context: { previous_blocks: 3, similar_blocks: 0 },
+        context: { previous_blocks: 3, similar_blocks: 2 },
         style_prompt: 'archaic',
       },
       review: {

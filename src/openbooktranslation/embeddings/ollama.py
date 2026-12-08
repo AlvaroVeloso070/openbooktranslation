@@ -29,6 +29,14 @@ logger = logging.getLogger(__name__)
 DEFAULT_OLLAMA_MODEL = "bge-m3"
 """BAAI's bge-m3 (MIT, about 1.2 GB, 100+ languages, 8K tokens): strong at matching a sentence
 to its translation and at finding similar passages."""
+SUGGESTED_OLLAMA_MODELS = (
+    DEFAULT_OLLAMA_MODEL,
+    "qwen3-embedding:0.6b",
+    "snowflake-arctic-embed2",
+    "granite-embedding:278m",
+)
+"""Multilingual embedding models with open licences that Ollama serves (ADR 0017), offered in
+the settings; any other model name works too."""
 BATCH_SIZE = 32
 """Texts per request: small enough to keep each request short, large enough to be efficient."""
 TIMEOUT_SECONDS = 300.0
