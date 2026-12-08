@@ -349,3 +349,173 @@ def test_main_runs_an_upgrade(tmp_path: Path) -> None:
 
     assert update_helper.main(["upgrade", "--uv", str(uv), "--", str(obt), "launch"]) == 0
     assert wait_for_file(record / "obt.args").strip() == "launch --after-update"
+
+
+# ---------------------------------------------------------------- add-ons and restart (ADR 0019)
+
+
+def addon_args(tmp_path: Path, *extra: str) -> list[str]:
+    return [
+        "addon",
+        "--uv",
+        "/bin/uv",
+        "--wait-pid",
+        "123",
+        "--log",
+        str(tmp_path / "logs" / "update.log"),
+        "--result",
+        str(tmp_path / "run" / "update-result.json"),
+        "--old-version",
+        "0.3.0",
+        "--addon",
+        "embed",
+        "--spec",
+        "openbooktranslation[embed,pdf]",
+        *extra,
+        "--",
+        "/opt/obt",
+        "launch",
+    ]
+
+
+def test_an_addon_install_keeps_the_version_and_relaunches(tmp_path: Path) -> None:
+    runner = FakeRunner((0, "+ onnxruntime==1.32.0\n"), (0, "obt 0.3.0\n"))
+    spawned: list[list[str]] = []
+    args = parse_args(
+        addon_args(tmp_path, "--python", "3.12", "--with", "rich", "--with", "httpx>=1")
+    )
+
+    code = update_helper.addon(
+        args, runner=runner, spawn=lambda c: spawned.append(list(c)), wait=lambda _p: True
+    )
+
+    assert code == 0
+    assert runner.calls[0] == [
+        "/bin/uv",
+        "tool",
+        "install",
+        "--python",
+        "3.12",
+        "--with",
+        "rich",
+        "--with",
+        "httpx>=1",
+        "openbooktranslation[embed,pdf]",
+    ]
+    assert "--upgrade" not in runner.calls[0]  # the installed version stays
+    assert spawned == [["/opt/obt", "launch", "--after-update"]]
+    report = result(tmp_path)
+    assert {k: report[k] for k in ("ok", "from", "to", "action", "addon")} == {
+        "ok": True,
+        "from": "0.3.0",
+        "to": "0.3.0",
+        "action": "addon",
+        "addon": "embed",
+    }
+    assert "add-on install: done (0.3.0 -> 0.3.0)" in (tmp_path / "logs" / "update.log").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_a_plain_addon_command(tmp_path: Path) -> None:
+    args = parse_args(addon_args(tmp_path))
+
+    assert update_helper.addon_command(args) == [
+        "/bin/uv",
+        "tool",
+        "install",
+        "openbooktranslation[embed,pdf]",
+    ]
+
+
+def test_a_failed_addon_install_still_starts_the_app(tmp_path: Path) -> None:
+    runner = FakeRunner((1, "error: no network\n"))
+    spawned: list[list[str]] = []
+
+    code = update_helper.addon(
+        parse_args(addon_args(tmp_path)),
+        runner=runner,
+        spawn=lambda c: spawned.append(list(c)),
+        wait=lambda _p: True,
+    )
+
+    assert code == 1
+    assert spawned == [["/opt/obt", "launch", "--after-update"]]
+    report = result(tmp_path)
+    assert (report["ok"], report["error"], report["action"]) == (
+        False,
+        "error: no network",
+        "addon",
+    )
+
+
+def test_an_addon_install_waits_for_the_app(tmp_path: Path) -> None:
+    runner = FakeRunner()
+
+    code = update_helper.addon(
+        parse_args(addon_args(tmp_path)),
+        runner=runner,
+        spawn=lambda _c: None,
+        wait=lambda _p: False,
+    )
+
+    assert code == 1
+    assert runner.calls == []
+    report = result(tmp_path)
+    assert report["error"] == "the app did not stop, so the add-on was not installed"
+    assert report["addon"] == "embed"
+
+
+def test_restart_starts_the_app_again_without_a_report(tmp_path: Path) -> None:
+    log = tmp_path / "restart.log"
+    args = parse_args(["restart", "--wait-pid", "9", "--log", str(log), "--", "/opt/obt", "launch"])
+    spawned: list[list[str]] = []
+
+    assert (
+        update_helper.restart(args, spawn=lambda c: spawned.append(list(c)), wait=lambda _p: True)
+        == 0
+    )
+    assert spawned == [["/opt/obt", "launch"]]  # no --after-update: there is nothing to report
+    assert update_helper.restart(args, spawn=lambda _c: None, wait=lambda _p: False) == 1
+
+    def broken(_command: Sequence[str]) -> None:
+        raise OSError("gone")
+
+    assert update_helper.restart(args, spawn=broken, wait=lambda _p: True) == 1
+    text = log.read_text(encoding="utf-8")
+    assert "restart failed: the app did not stop" in text
+    assert "could not start the app again: gone" in text
+
+
+@pytest.mark.parametrize(
+    ("argv", "problem"),
+    [
+        (["upgrade"], "upgrade needs --uv"),
+        (["uninstall"], "uninstall needs --uv"),
+        (["addon", "--uv", "u", "--addon", "embed"], "addon needs --spec and --addon"),
+        (["addon", "--uv", "u", "--spec", "x"], "addon needs --spec and --addon"),
+        (["restart"], "restart needs the command"),
+    ],
+)
+def test_each_action_checks_its_arguments(
+    argv: list[str], problem: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        parse_args(argv)
+    assert problem in capsys.readouterr().err
+
+
+@POSIX_ONLY
+def test_main_runs_an_addon_install_and_a_restart(tmp_path: Path) -> None:
+    uv, obt, record = fake_tools(tmp_path, 0)
+    argv = ["addon", "--uv", str(uv), "--addon", "embed", "--spec", "openbooktranslation[embed]"]
+
+    assert update_helper.main([*argv, "--", str(obt), "launch"]) == 0
+    assert wait_for_file(record / "obt.args").strip() == "launch --after-update"
+    assert (record / "uv.args").read_text(
+        encoding="utf-8"
+    ) == "tool install openbooktranslation[embed]\n"
+
+    (record / "obt.args").unlink()
+    assert update_helper.main(["restart", "--", str(obt), "launch"]) == 0
+    assert wait_for_file(record / "obt.args").strip() == "launch"

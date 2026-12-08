@@ -64,7 +64,9 @@ def test_errors_carry_a_hint() -> None:
     assert str(EmbeddingError("plain")) == "plain"
     missing = EmbeddingsExtraMissing("onnxruntime")
     assert missing.extra == "embed"
-    assert "openbooktranslation[embed]" in str(missing)
+    # The UI installs the add-on in one click (ADR 0019): the hint points there, not to a command.
+    assert "embed add-on" in str(missing)
+    assert "uv " not in str(missing)
 
 
 # ---------------------------------------------------------------- fake

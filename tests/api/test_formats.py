@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import zipfile
 from io import BytesIO
 from pathlib import Path
 
 import httpx
 import pytest
+from starlette.requests import Request
 
+from openbooktranslation.formats.errors import MissingExtraError
+from openbooktranslation.server.errors import _domain_error  # pyright: ignore[reportPrivateUsage]
 from openbooktranslation.server.routers.projects import PDF_EXTRA_MESSAGE, check_magic
 from tests.helpers import fake_docling
 from tests.helpers.docx import build_sample_docx
@@ -56,7 +60,7 @@ async def test_a_docx_upload_translates_and_exports_as_docx_or_epub(
     assert wrong.status_code == 400
 
 
-async def test_forcing_docling_without_the_extra_is_a_415_with_the_install_hint(
+async def test_forcing_docling_without_the_extra_is_a_415_that_names_the_addon(
     api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_docling.force_docling_without_the_extra(monkeypatch)
@@ -67,7 +71,10 @@ async def test_forcing_docling_without_the_extra_is_a_415_with_the_install_hint(
     error = response.json()["error"]
     assert error["code"] == "missing_extra"
     assert error["message"] == PDF_EXTRA_MESSAGE
-    assert "openbooktranslation[pdf]" in error["message"]
+    # The UI offers a one-click install of the add-on; it never shows a command to run.
+    assert error["addon"] == "pdf"
+    assert "uv " not in error["message"]
+    assert "hint" not in error
     assert not (api.settings.data_dir / "projects").exists()
 
 
@@ -136,3 +143,16 @@ def test_magic_checks_for_docx_and_pdf() -> None:
     assert not check_magic(b"plain text", "docx")
     assert check_magic(b"%PDF-1.7\n", "pdf")
     assert not check_magic(b"PK\x03\x04", "pdf")
+
+
+async def test_a_missing_extra_raised_while_reading_names_the_addon() -> None:
+    """A ``MissingExtraError`` from a reader (e.g. docling forced in a running job) reaches the
+    UI with the add-on to install, so it can offer the one-click install (ADR 0019)."""
+    response = await _domain_error(
+        Request({"type": "http", "method": "GET", "path": "/", "headers": []}),
+        MissingExtraError("pdf", "OBT_PDF_READER=docling needs docling"),
+    )
+
+    assert response.status_code == 415
+    error = json.loads(bytes(response.body))["error"]
+    assert (error["code"], error["addon"]) == ("missing_extra", "pdf")

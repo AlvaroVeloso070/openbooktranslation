@@ -1,4 +1,4 @@
-"""Health, quit, updates, engines, presets and the pipeline JSON schema."""
+"""Health, quit, restart, updates, add-ons, engines, presets and the pipeline JSON schema."""
 
 from __future__ import annotations
 
@@ -10,20 +10,24 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Query
 
-from openbooktranslation import __version__, desktop, updates
+from openbooktranslation import __version__, addons, desktop, updates
 from openbooktranslation.engines.models import ModelList, engine_models
 from openbooktranslation.pipeline.config import available_presets, load_preset, pipeline_json_schema
 from openbooktranslation.server.errors import ERROR_RESPONSES, ApiError
 from openbooktranslation.server.schemas import (
+    AddonOut,
+    AddonsOut,
     EngineHealthOut,
     EngineOut,
     HealthOut,
     PresetOut,
     QuitOut,
+    RestartOut,
     UpdateApplyOut,
     UpdateOut,
     UpdateOutcomeOut,
 )
+from openbooktranslation.server.security import AppOriginDep
 from openbooktranslation.server.state import AppState, StateDep
 from openbooktranslation.settings import SettingsError, apply_file_settings, record_update_check
 
@@ -114,6 +118,8 @@ async def update_status(state: StateDep, check: bool = False) -> UpdateOut:
             new_version=outcome.new_version,
             error=outcome.error,
             at=outcome.at,
+            action=outcome.action,
+            addon=outcome.addon,
         ),
     )
 
@@ -153,6 +159,116 @@ async def apply_update(state: StateDep) -> UpdateApplyOut:
     )
     _schedule_quit(state)
     return UpdateApplyOut()
+
+
+# ---------------------------------------------------------------- add-ons and restart (ADR 0019)
+
+
+def _can_restart(state: AppState) -> bool:
+    if state.quit is None:
+        return False
+    try:
+        desktop.find_launcher()
+    except desktop.LauncherNotFound:
+        return False
+    return True
+
+
+def _refuse_while_busy(state: AppState, what: str) -> None:
+    """A restart stops whatever runs: refuse while a book translates or a download or an
+    engine install runs (409 ``job_running`` / ``busy``)."""
+    if state.manager.any_running():
+        raise ApiError(
+            409, "job_running", f"a book is being translated: pause it or let it finish {what}"
+        )
+    downloads = [state.pulls, state.embedding_downloads]
+    if state.installs.current is not None or any(
+        manager is not None and manager.current is not None for manager in downloads
+    ):
+        raise ApiError(409, "busy", f"a download or an install is running: wait for it {what}")
+
+
+def _relaunch(state: AppState, code: str) -> list[str]:
+    if state.quit is None:
+        raise ApiError(
+            409, "quit_unavailable", "this server was not started by obt, so it cannot restart"
+        )
+    try:
+        return desktop.find_launcher().command()
+    except desktop.LauncherNotFound as exc:
+        raise ApiError(400, code, str(exc)) from None
+
+
+@router.get("/system/addons")
+async def list_addons(state: StateDep) -> AddonsOut:
+    """The optional add-ons, whether each is installed, and whether this install can add them
+    and restart itself (no command is ever shown to the user, ADR 0019)."""
+    data_dir = state.settings.data_dir
+
+    def look() -> AddonsOut:
+        method = updates.detect_install_method(data_dir)
+        info = updates.read_install_info(data_dir)
+        restart = _can_restart(state)
+        return AddonsOut(
+            can_install=restart and addons.can_install(method, info, addons.read_receipt()),
+            can_restart=restart,
+            addons=[
+                AddonOut(name=addon.name, installed=addon.installed(), size=addon.size)
+                for addon in addons.ADDONS.values()
+            ],
+        )
+
+    return await asyncio.to_thread(look)
+
+
+@router.post("/system/addons/{name}/install", status_code=202, dependencies=[AppOriginDep])
+async def install_addon(name: str, state: StateDep) -> UpdateApplyOut:
+    """Install an add-on and restart: start the helper, then stop the server; the app opens
+    again and tells how it went (``after_update`` with ``action: addon``). 404
+    ``unknown_addon``; 409 ``addon_installed``; 400 ``install_not_supported`` when the app was
+    not installed by the installer script; 409 ``job_running`` or ``busy``."""
+    addon = addons.ADDONS.get(name)
+    if addon is None:
+        raise ApiError(404, "unknown_addon", f"there is no add-on named {name!r}")
+    if await asyncio.to_thread(addon.installed):
+        raise ApiError(409, "addon_installed", f"the {name} add-on is already installed")
+    data_dir = state.settings.data_dir
+    method = updates.detect_install_method(data_dir)
+    info = updates.read_install_info(data_dir)
+    receipt = addons.read_receipt()
+    if info is None or receipt is None or not addons.can_install(method, info, receipt):
+        raise ApiError(
+            400,
+            "install_not_supported",
+            "this copy of the app was not installed by the installer, so it cannot add "
+            "the add-on itself",
+        )
+    _refuse_while_busy(state, "before installing an add-on")
+    relaunch = _relaunch(state, "install_not_supported")
+    addons.start_addon_install(
+        name,
+        uv_path=info.uv_path,
+        receipt=receipt,
+        data_dir=data_dir,
+        relaunch=relaunch,
+        current=__version__,
+        wait_pid=os.getpid(),
+    )
+    _schedule_quit(state)
+    return UpdateApplyOut()
+
+
+@router.post("/system/restart", status_code=202, dependencies=[AppOriginDep])
+async def restart_app(state: StateDep) -> RestartOut:
+    """Restart the app (a changed address or port needs a new server): start the helper that
+    opens the app again, then stop the server. 409 ``job_running``, ``busy`` or
+    ``quit_unavailable``; 400 ``restart_not_supported`` without the ``obt`` launcher."""
+    _refuse_while_busy(state, "before restarting")
+    relaunch = _relaunch(state, "restart_not_supported")
+    addons.start_restart(data_dir=state.settings.data_dir, relaunch=relaunch, wait_pid=os.getpid())
+    _schedule_quit(state)
+    logger.info("restart requested from the UI")
+    return RestartOut()
 
 
 @router.get("/engines")

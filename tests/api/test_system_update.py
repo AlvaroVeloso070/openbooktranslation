@@ -209,6 +209,8 @@ async def test_the_outcome_of_the_last_update(settings_dir: Path) -> None:
         "new_version": None,
         "error": "network unreachable",
         "at": "2026-12-05T00:00:00Z",
+        "action": "update",
+        "addon": None,
     }
 
 

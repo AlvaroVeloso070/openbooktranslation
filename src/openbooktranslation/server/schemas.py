@@ -113,6 +113,10 @@ class UpdateOutcomeOut(BaseModel):
     """Why the update failed (the details are in ``logs/update.log``)."""
     at: datetime | None = None
     """When the helper finished (tells one update's notice from the next)."""
+    action: Literal["update", "addon"] = "update"
+    """What the helper did: an update, or an add-on install (ADR 0019)."""
+    addon: str | None = None
+    """The add-on installed, for ``action`` ``addon`` (``embed``, ``pdf``)."""
 
 
 class UpdateOut(BaseModel):
@@ -141,6 +145,29 @@ class UpdateOut(BaseModel):
 
 class UpdateApplyOut(BaseModel):
     status: Literal["restarting"] = "restarting"
+
+
+class RestartOut(BaseModel):
+    status: Literal["restarting"] = "restarting"
+
+
+class AddonOut(BaseModel):
+    """An optional add-on of the app (one of the package's extras)."""
+
+    name: Literal["embed", "pdf"]
+    installed: bool
+    size: int
+    """About how many bytes it adds once installed."""
+
+
+class AddonsOut(BaseModel):
+    """The add-ons, and what this install can do by itself (ADR 0019)."""
+
+    can_install: bool
+    """``POST /api/system/addons/{name}/install`` works here: the installer's install."""
+    can_restart: bool
+    """``POST /api/system/restart`` works here: started by ``obt``, with its launcher found."""
+    addons: list[AddonOut]
 
 
 class PresetOut(BaseModel):

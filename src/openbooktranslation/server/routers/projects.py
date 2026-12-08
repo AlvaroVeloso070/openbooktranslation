@@ -60,8 +60,8 @@ _BINARY_MAGIC = (b"%PDF", _ZIP_MAGIC, b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"\x
 _HEAD_BYTES = 8192
 _COPY_CHUNK = 1024 * 1024
 PDF_EXTRA_MESSAGE = (
-    "OBT_PDF_READER=docling needs openbooktranslation[pdf] "
-    "(e.g. uv tool install 'openbooktranslation[pdf]'); unset it to use the built-in reader"
+    "OBT_PDF_READER=docling needs the PDF add-on: install it, "
+    "or unset OBT_PDF_READER to use the built-in reader"
 )
 
 
@@ -210,7 +210,7 @@ async def import_project(
             "only .epub, .txt, .md, .docx and .pdf books can be imported",
         )
     if BOOK_SUFFIXES[suffix] == "pdf" and not pdf_format.pdf_support_available():
-        raise ApiError(415, "missing_extra", PDF_EXTRA_MESSAGE)
+        raise ApiError(415, "missing_extra", PDF_EXTRA_MESSAGE, addon=pdf_format.PDF_EXTRA)
 
     uploads = settings.data_dir / "tmp"
     limit = state.options.max_upload_bytes or settings.max_upload_mb * 1024 * 1024

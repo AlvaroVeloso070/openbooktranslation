@@ -456,3 +456,26 @@ def test_read_outcome_odd_reports(
     updates.result_path(tmp_path).write_text(content, encoding="utf-8")
 
     assert updates.read_outcome(tmp_path) == expected
+
+
+def test_read_outcome_of_an_addon_install(tmp_path: Path) -> None:
+    updates.result_path(tmp_path).write_text(
+        json.dumps(
+            {"ok": True, "from": "0.3.0", "to": "0.3.0", "action": "addon", "addon": "embed"}
+        ),
+        encoding="utf-8",
+    )
+
+    outcome = updates.read_outcome(tmp_path)
+
+    assert outcome is not None
+    assert (outcome.action, outcome.addon, outcome.ok) == ("addon", "embed", True)
+
+
+def test_an_old_report_or_an_odd_action_counts_as_an_update(tmp_path: Path) -> None:
+    updates.result_path(tmp_path).write_text('{"ok": true, "action": "dance"}', encoding="utf-8")
+
+    outcome = updates.read_outcome(tmp_path)
+
+    assert outcome is not None
+    assert (outcome.action, outcome.addon) == ("update", None)
