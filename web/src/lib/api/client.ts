@@ -35,6 +35,8 @@ export class ApiError extends Error {
   readonly problems: PlaceholderProblem[]
   readonly hint: string | null
   readonly resumeAfter: string | null
+  /** For `missing_extra`: the add-on that would fix it, which the UI offers to install (ADR 0019). */
+  readonly addon: string | null
 
   constructor(status: number, info: ErrorInfo) {
     super(info.message)
@@ -45,6 +47,7 @@ export class ApiError extends Error {
     this.problems = info.problems ?? []
     this.hint = info.hint ?? null
     this.resumeAfter = info.resume_after ?? null
+    this.addon = info.addon ?? null
   }
 }
 

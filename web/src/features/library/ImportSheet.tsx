@@ -20,6 +20,8 @@ import { Bar } from '@/components/Motion'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
+import { AddonInstall } from '@/features/system/AddonInstall'
+import { isAddon } from '@/features/system/addons'
 import { getT, useT } from '@/i18n'
 import { ApiError, api } from '@/lib/api/client'
 import { importBook } from '@/lib/api/upload'
@@ -201,7 +203,11 @@ function ImportForm({ file }: { file: File }) {
             <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
             <div className="min-w-0">
               <p>{error.message}</p>
-              {error.hint && <p className="mt-1 font-mono text-[0.78rem] text-muted-foreground">{error.hint}</p>}
+              {error.code === 'missing_extra' && isAddon(error.addon) ? (
+                <AddonInstall name={error.addon} />
+              ) : (
+                error.hint && <p className="mt-1 text-[0.78rem] text-muted-foreground">{error.hint}</p>
+              )}
             </div>
           </div>
         )}

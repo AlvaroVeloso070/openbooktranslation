@@ -40,6 +40,7 @@ describe('format', () => {
     expect(formatBytes(512)).toBe('512 B')
     expect(formatBytes(2048)).toBe('2.0 KB')
     expect(formatBytes(3 * 1024 * 1024)).toBe('3.0 MB')
+    expect(formatBytes(1.5 * 1024 * 1024 * 1024)).toBe('1.5 GB')
     expect(formatUsd(null)).toBe('Included in your plan')
     expect(formatUsd(1.5)).toBe('$1.50')
     expect(formatCountdown(75)).toBe('1:15')

@@ -293,9 +293,9 @@ describe('the meaning checks step', () => {
     ollama_models: ['bge-m3:latest'],
   })
 
-  async function toMeaning(extraInstalled: boolean) {
+  async function toMeaning(extraInstalled: boolean, routes: Record<string, unknown> = {}) {
     healths = { 'claude-subscription': ['not_installed'], 'anthropic-api': ['ok'], ollama: ['not_installed'] }
-    setup({ updates: { auto: true, last_check: null } }, { 'GET /api/embeddings': embeddings(extraInstalled) })
+    setup({ updates: { auto: true, last_check: null } }, { 'GET /api/embeddings': embeddings(extraInstalled), ...routes })
     const { user } = renderApp('/')
     const dialog = await assistant()
     await user.click(within(dialog).getByRole('button', { name: 'Get started' }))
@@ -328,5 +328,99 @@ describe('the meaning checks step', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
     expect(await within(dialog).findByRole('heading', { name: 'You’re all set' })).toBeInTheDocument()
     expect(server.calls('PUT /api/settings')).toHaveLength(0)
+  })
+
+  describe('without the embed add-on', () => {
+    const addons = (canInstall: boolean) => ({
+      can_install: canInstall,
+      can_restart: true,
+      addons: [
+        { name: 'embed', installed: false, size: 155 * MB },
+        { name: 'pdf', installed: false, size: 1024 * MB },
+      ],
+    })
+    const routes = (canInstall = true) => ({
+      'GET /api/system/addons': addons(canInstall),
+      'POST /api/system/addons/embed/install': () => jsonResponse(202, { status: 'restarting' }),
+    })
+
+    /** Pick the in-app model, which needs the add-on, and go on to the last step. */
+    async function inAppToDone(canInstall = true) {
+      const { user, dialog } = await toMeaning(false, routes(canInstall))
+      await user.click(await within(dialog).findByRole('radio', { name: /^In the app/ }))
+      expect(within(dialog).getByTestId('meaning-model')).toHaveTextContent('Running a model inside the app needs the embed add-on.')
+      expect(within(dialog).getByTestId('meaning-model')).not.toHaveTextContent(/uv tool|openbooktranslation\[/)
+      return { user, dialog }
+    }
+
+    it('queues the install, and runs it when the assistant finishes', async () => {
+      const { user, dialog } = await inAppToDone()
+      const queued = await within(dialog).findByRole('switch', { name: /Install the embed add-on when I finish/ })
+      expect(queued).toBeChecked()
+      expect(within(dialog).queryByRole('button', { name: 'Install add-on' })).toBeNull() // not at once
+      await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+      expect(await within(dialog).findByRole('heading', { name: 'You’re all set' })).toBeInTheDocument()
+      expect(server.calls('POST /api/system/addons/embed/install')).toHaveLength(0)
+
+      const picker = vi.spyOn(document.getElementById(ADD_BOOK_INPUT_ID)!, 'click').mockImplementation(() => {})
+      await user.click(within(dialog).getByRole('button', { name: 'Add a book' }))
+      expect(await screen.findByRole('heading', { name: 'Installing the embed add-on…' })).toBeInTheDocument()
+      expect(server.calls('POST /api/system/addons/embed/install')).toHaveLength(1)
+      expect(picker).not.toHaveBeenCalled() // the app restarts: no book is picked now
+      expect((await puts()).at(-1)).toMatchObject({ onboarding_completed: true }) // saved before the restart
+    })
+
+    it('waits for a model download before it installs', async () => {
+      const download = {
+        id: 'd1',
+        name: 'paraphrase-multilingual-minilm-l12-v2',
+        status: 'running',
+        message: null,
+        started_at: '2026-12-08T10:00:00Z',
+        finished_at: null,
+      }
+      const { user, dialog } = await toMeaning(false, { ...routes(), 'POST /api/embeddings/models/download': () => jsonResponse(202, download) })
+      await user.click(await within(dialog).findByRole('radio', { name: /^In the app/ }))
+      await user.click(await within(dialog).findByRole('button', { name: 'Download' }))
+      await waitFor(() => expect(MockEventSource.last.url).toBe('/api/embeddings/models/download/events'))
+      await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+      await user.click(await within(dialog).findByRole('button', { name: 'Finish' }))
+      await waitFor(async () => expect((await puts()).at(-1)).toMatchObject({ onboarding_completed: true }))
+      expect(server.calls('POST /api/system/addons/embed/install')).toHaveLength(0)
+
+      emit('finished', { seq: 1, status: 'succeeded', message: 'Downloaded.' })
+      expect(await screen.findByRole('heading', { name: 'Installing the embed add-on…' }, { timeout: 3000 })).toBeInTheDocument()
+      expect(server.calls('POST /api/system/addons/embed/install')).toHaveLength(1)
+    })
+
+    it('does not install when the switch is turned off', async () => {
+      const { user, dialog } = await inAppToDone()
+      await user.click(await within(dialog).findByRole('switch', { name: /Install the embed add-on when I finish/ }))
+      await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+      await user.click(await within(dialog).findByRole('button', { name: 'Finish' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
+      expect(server.calls('POST /api/system/addons/embed/install')).toHaveLength(0)
+      expect(useUi.getState().stopped).toBeNull()
+    })
+
+    it('does not install when the assistant is closed', async () => {
+      const { user, dialog } = await inAppToDone()
+      await within(dialog).findByRole('switch', { name: /Install the embed add-on when I finish/ })
+      await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+      await within(dialog).findByRole('heading', { name: 'You’re all set' })
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
+      expect(server.calls('POST /api/system/addons/embed/install')).toHaveLength(0)
+    })
+
+    it('says in words when this copy cannot add it, and finishes without installing', async () => {
+      const { user, dialog } = await inAppToDone(false)
+      expect(await within(dialog).findByText(/was not installed with the installer/)).toBeInTheDocument()
+      expect(within(dialog).queryByRole('switch', { name: /Install the embed add-on/ })).toBeNull()
+      await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+      await user.click(await within(dialog).findByRole('button', { name: 'Finish' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up OpenBookTranslation' })).toBeNull())
+      expect(server.calls('POST /api/system/addons/embed/install')).toHaveLength(0)
+    })
   })
 })

@@ -88,6 +88,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/addons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Addons
+         * @description The optional add-ons, whether each is installed, and whether this install can add them
+         *     and restart itself (no command is ever shown to the user, ADR 0019).
+         */
+        get: operations["list_addons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/addons/{name}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Addon
+         * @description Install an add-on and restart: start the helper, then stop the server; the app opens
+         *     again and tells how it went (``after_update`` with ``action: addon``). 404
+         *     ``unknown_addon``; 409 ``addon_installed``; 400 ``install_not_supported`` when the app was
+         *     not installed by the installer script; 409 ``job_running`` or ``busy``.
+         */
+        post: operations["install_addon"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restart App
+         * @description Restart the app (a changed address or port needs a new server): start the helper that
+         *     opens the app again, then stop the server. 409 ``job_running``, ``busy`` or
+         *     ``quit_unavailable``; 400 ``restart_not_supported`` without the ``obt`` launcher.
+         */
+        post: operations["restart_app"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/engines": {
         parameters: {
             query?: never;
@@ -1145,6 +1211,33 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AddonOut
+         * @description An optional add-on of the app (one of the package's extras).
+         */
+        AddonOut: {
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "embed" | "pdf";
+            /** Installed */
+            installed: boolean;
+            /** Size */
+            size: number;
+        };
+        /**
+         * AddonsOut
+         * @description The add-ons, and what this install can do by itself (ADR 0019).
+         */
+        AddonsOut: {
+            /** Can Install */
+            can_install: boolean;
+            /** Can Restart */
+            can_restart: boolean;
+            /** Addons */
+            addons: components["schemas"]["AddonOut"][];
+        };
+        /**
          * AnalysisRunOut
          * @description The analysis ``POST .../analyze`` started in the background (the book's latest since
          *     the server started).
@@ -1642,6 +1735,8 @@ export interface components {
             resume_after?: string | null;
             /** Hint */
             hint?: string | null;
+            /** Addon */
+            addon?: string | null;
         };
         /** ErrorResponse */
         ErrorResponse: {
@@ -2449,6 +2544,15 @@ export interface components {
             /** Installed */
             installed?: boolean | null;
         };
+        /** RestartOut */
+        RestartOut: {
+            /**
+             * Status
+             * @default restarting
+             * @constant
+             */
+            status: "restarting";
+        };
         /** RetranslateIn */
         RetranslateIn: {
             /**
@@ -2829,6 +2933,14 @@ export interface components {
             error?: string | null;
             /** At */
             at?: string | null;
+            /**
+             * Action
+             * @default update
+             * @enum {string}
+             */
+            action: "update" | "addon";
+            /** Addon */
+            addon?: string | null;
         };
         /** UpdateSettingsIn */
         UpdateSettingsIn: {
@@ -3218,6 +3330,176 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpdateApplyOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_addons: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonsOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    install_addon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateApplyOut"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restart_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestartOut"];
                 };
             };
             /** @description Bad request */

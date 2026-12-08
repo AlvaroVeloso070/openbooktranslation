@@ -1,8 +1,11 @@
 /** Transient UI state shared across the shell: which windows are open. Not persisted. */
 import { create } from 'zustand'
 
-/** Why the local server is gone: the user quit, or it stopped to install an update (E14). */
-export type Stopped = { reason: 'quit' } | { reason: 'update'; version: string | null }
+/**
+ * Why the local server is gone: the user quit, it stopped to install an update (E14) or an add-on,
+ * or it restarts to apply a changed address (ADR 0019).
+ */
+export type Stopped = { reason: 'quit' } | { reason: 'update'; version: string | null } | { reason: 'addon'; addon: string } | { reason: 'restart' }
 
 export type SettingsSection = 'appearance' | 'engines' | 'translation' | 'quality' | 'ereaders' | 'advanced' | 'about'
 

@@ -64,9 +64,15 @@ export default defineMessages({
       stopped: 'OpenBookTranslation has stopped',
       updating: (version: string | null) => `Updating${version ? ` to ${version}` : ''}…`,
       updatingBody: 'The app closed to install the new version and opens again in a new tab when it is done. You can close this tab.',
-      stoppedBody: 'You can close this tab. To open the app again, click OpenBookTranslation in your app menu, or run obt launch.',
+      stoppedBody: 'You can close this tab. To open the app again, click OpenBookTranslation in your app menu.',
       updatingBodyWindow: 'The app closed to install the new version and opens again in a new window when it is done. You can close this window.',
-      stoppedBodyWindow: 'You can close this window. To open the app again, click OpenBookTranslation in your app menu, or run obt launch.',
+      stoppedBodyWindow: 'You can close this window. To open the app again, click OpenBookTranslation in your app menu.',
+      installing: (addon: string) => `Installing the ${addon} add-on…`,
+      installingBody: 'The app closed to install the add-on and opens again in a new tab when it is done. You can close this tab.',
+      installingBodyWindow: 'The app closed to install the add-on and opens again in a new window when it is done. You can close this window.',
+      restarting: 'Restarting…',
+      restartingBody: 'The app closed to apply the change and opens again in a new tab. You can close this tab.',
+      restartingBodyWindow: 'The app closed to apply the change and opens again in a new window. You can close this window.',
     },
     update: {
       updatedTo: (version: string) => `Updated to ${version}`,
@@ -74,7 +80,20 @@ export default defineMessages({
       unknownError: 'Unknown error',
       failedDetails: (error: string, current: string) => `${error}. Still on ${current}; the details are in logs/update.log in the data folder.`,
       available: (version: string) => `OpenBookTranslation ${version} is available`,
+      addonInstalled: (addon: string) => `The ${addon} add-on is installed`,
+      addonFailed: (addon: string) => `The ${addon} add-on could not be installed`,
+      addonFailedDetails: (error: string) => `${error}. The app works as before; the details are in logs/update.log in the data folder.`,
       details: 'Details',
+    },
+    addons: {
+      names: { embed: 'embed', pdf: 'PDF' },
+      install: 'Install add-on',
+      note: (size: string) => `About ${size}. The app closes, installs it and opens again.`,
+      translating: 'Pause the translation first: installing restarts the app.',
+      busy: 'Wait for the download or install to finish first: installing restarts the app.',
+      byHand:
+        'This copy of the app was not installed with the installer, so it cannot add the add-on by itself. Add it the same way you installed the app, or reinstall the app with the installer.',
+      checking: 'Checking the add-ons',
     },
     languageSelect: {
       detect: 'Detect automatically',
@@ -145,10 +164,15 @@ export default defineMessages({
       stopped: 'O OpenBookTranslation foi encerrado',
       updating: (version) => `Atualizando${version ? ` para ${version}` : ''}…`,
       updatingBody: 'O aplicativo fechou para instalar a nova versão e abre de novo em uma nova aba quando terminar. Você pode fechar esta aba.',
-      stoppedBody: 'Você pode fechar esta aba. Para abrir o aplicativo de novo, clique em OpenBookTranslation no menu de aplicativos ou execute obt launch.',
+      stoppedBody: 'Você pode fechar esta aba. Para abrir o aplicativo de novo, clique em OpenBookTranslation no menu de aplicativos.',
       updatingBodyWindow: 'O aplicativo fechou para instalar a nova versão e abre de novo em uma nova janela quando terminar. Você pode fechar esta janela.',
-      stoppedBodyWindow:
-        'Você pode fechar esta janela. Para abrir o aplicativo de novo, clique em OpenBookTranslation no menu de aplicativos ou execute obt launch.',
+      stoppedBodyWindow: 'Você pode fechar esta janela. Para abrir o aplicativo de novo, clique em OpenBookTranslation no menu de aplicativos.',
+      installing: (addon) => `Instalando o complemento ${addon}…`,
+      installingBody: 'O aplicativo fechou para instalar o complemento e abre de novo em uma nova aba quando terminar. Você pode fechar esta aba.',
+      installingBodyWindow: 'O aplicativo fechou para instalar o complemento e abre de novo em uma nova janela quando terminar. Você pode fechar esta janela.',
+      restarting: 'Reiniciando…',
+      restartingBody: 'O aplicativo fechou para aplicar a mudança e abre de novo em uma nova aba. Você pode fechar esta aba.',
+      restartingBodyWindow: 'O aplicativo fechou para aplicar a mudança e abre de novo em uma nova janela. Você pode fechar esta janela.',
     },
     update: {
       updatedTo: (version) => `Atualizado para ${version}`,
@@ -156,7 +180,20 @@ export default defineMessages({
       unknownError: 'Erro desconhecido',
       failedDetails: (error, current) => `${error}. Ainda na versão ${current}; os detalhes estão em logs/update.log na pasta de dados.`,
       available: (version) => `O OpenBookTranslation ${version} está disponível`,
+      addonInstalled: (addon) => `O complemento ${addon} está instalado`,
+      addonFailed: (addon) => `Não foi possível instalar o complemento ${addon}`,
+      addonFailedDetails: (error) => `${error}. O aplicativo funciona como antes; os detalhes estão em logs/update.log na pasta de dados.`,
       details: 'Detalhes',
+    },
+    addons: {
+      names: { embed: 'embed', pdf: 'PDF' },
+      install: 'Instalar complemento',
+      note: (size) => `Cerca de ${size}. O aplicativo fecha, instala e abre de novo.`,
+      translating: 'Pause a tradução antes: instalar reinicia o aplicativo.',
+      busy: 'Espere o download ou a instalação terminar antes: instalar reinicia o aplicativo.',
+      byHand:
+        'Esta cópia do aplicativo não foi instalada com o instalador, então não consegue adicionar o complemento sozinha. Adicione-o do mesmo jeito que instalou o aplicativo, ou reinstale o aplicativo com o instalador.',
+      checking: 'Verificando os complementos',
     },
     languageSelect: {
       detect: 'Detectar automaticamente',
@@ -228,12 +265,18 @@ export default defineMessages({
       updating: (version) => `Actualizando${version ? ` a ${version}` : ''}…`,
       updatingBody:
         'La aplicación se cerró para instalar la nueva versión y se abrirá de nuevo en una pestaña nueva cuando termine. Puedes cerrar esta pestaña.',
-      stoppedBody:
-        'Puedes cerrar esta pestaña. Para abrir la aplicación de nuevo, haz clic en OpenBookTranslation en el menú de aplicaciones o ejecuta obt launch.',
+      stoppedBody: 'Puedes cerrar esta pestaña. Para abrir la aplicación de nuevo, haz clic en OpenBookTranslation en el menú de aplicaciones.',
       updatingBodyWindow:
         'La aplicación se cerró para instalar la nueva versión y se abrirá de nuevo en una ventana nueva cuando termine. Puedes cerrar esta ventana.',
-      stoppedBodyWindow:
-        'Puedes cerrar esta ventana. Para abrir la aplicación de nuevo, haz clic en OpenBookTranslation en el menú de aplicaciones o ejecuta obt launch.',
+      stoppedBodyWindow: 'Puedes cerrar esta ventana. Para abrir la aplicación de nuevo, haz clic en OpenBookTranslation en el menú de aplicaciones.',
+      installing: (addon) => `Instalando el complemento ${addon}…`,
+      installingBody:
+        'La aplicación se cerró para instalar el complemento y se abrirá de nuevo en una pestaña nueva cuando termine. Puedes cerrar esta pestaña.',
+      installingBodyWindow:
+        'La aplicación se cerró para instalar el complemento y se abrirá de nuevo en una ventana nueva cuando termine. Puedes cerrar esta ventana.',
+      restarting: 'Reiniciando…',
+      restartingBody: 'La aplicación se cerró para aplicar el cambio y se abrirá de nuevo en una pestaña nueva. Puedes cerrar esta pestaña.',
+      restartingBodyWindow: 'La aplicación se cerró para aplicar el cambio y se abrirá de nuevo en una ventana nueva. Puedes cerrar esta ventana.',
     },
     update: {
       updatedTo: (version) => `Actualizado a ${version}`,
@@ -241,7 +284,20 @@ export default defineMessages({
       unknownError: 'Error desconocido',
       failedDetails: (error, current) => `${error}. Sigues en la versión ${current}; los detalles están en logs/update.log en la carpeta de datos.`,
       available: (version) => `OpenBookTranslation ${version} está disponible`,
+      addonInstalled: (addon) => `El complemento ${addon} está instalado`,
+      addonFailed: (addon) => `No se pudo instalar el complemento ${addon}`,
+      addonFailedDetails: (error) => `${error}. La aplicación funciona como antes; los detalles están en logs/update.log en la carpeta de datos.`,
       details: 'Detalles',
+    },
+    addons: {
+      names: { embed: 'embed', pdf: 'PDF' },
+      install: 'Instalar complemento',
+      note: (size) => `Unos ${size}. La aplicación se cierra, lo instala y se vuelve a abrir.`,
+      translating: 'Pausa la traducción primero: instalar reinicia la aplicación.',
+      busy: 'Espera a que termine la descarga o la instalación: instalar reinicia la aplicación.',
+      byHand:
+        'Esta copia de la aplicación no se instaló con el instalador, así que no puede añadir el complemento por sí sola. Añádelo de la misma forma en que instalaste la aplicación, o reinstala la aplicación con el instalador.',
+      checking: 'Comprobando los complementos',
     },
     languageSelect: {
       detect: 'Detectar automáticamente',

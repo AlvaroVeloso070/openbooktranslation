@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useT } from '@/i18n'
 import { useServer } from '@/stores/server'
 import { useUi, type Stopped } from '@/stores/ui'
+import { addonName } from './addons'
 import { quitNow } from './quit'
 
 export function QuitDialog() {
@@ -42,19 +43,28 @@ export function QuitDialog() {
   )
 }
 
-/** What the tab (or the app's own window) shows once the server has stopped (quit) or is being updated. */
+/**
+ * What the tab (or the app's own window) shows once the server has stopped: quit, being updated,
+ * installing an add-on or restarting (the last three open the app again by themselves).
+ */
 export function StoppedScreen({ stopped }: { stopped: Stopped }) {
-  const update = stopped.reason === 'update'
-  const t = useT().shell.quit
+  const shell = useT().shell
+  const t = shell.quit
   const appWindow = useServer((s) => s.health?.app_window === true)
+  const [title, body, bodyWindow] =
+    stopped.reason === 'update'
+      ? [t.updating(stopped.version), t.updatingBody, t.updatingBodyWindow]
+      : stopped.reason === 'addon'
+        ? [t.installing(addonName(shell, stopped.addon)), t.installingBody, t.installingBodyWindow]
+        : stopped.reason === 'restart'
+          ? [t.restarting, t.restartingBody, t.restartingBodyWindow]
+          : [t.stopped, t.stoppedBody, t.stoppedBodyWindow]
   return (
     <main className="grid h-full place-items-center bg-background px-6" role="main">
       <div className="max-w-md text-center">
         <BookOpenCheck className="mx-auto size-10 text-primary" strokeWidth={1.4} />
-        <h1 className="mt-4 font-book text-2xl">{update ? t.updating(stopped.version) : t.stopped}</h1>
-        <p className="mt-2 text-[0.92rem] leading-relaxed text-muted-foreground">
-          {update ? (appWindow ? t.updatingBodyWindow : t.updatingBody) : appWindow ? t.stoppedBodyWindow : t.stoppedBody}
-        </p>
+        <h1 className="mt-4 font-book text-2xl">{title}</h1>
+        <p className="mt-2 text-[0.92rem] leading-relaxed text-muted-foreground">{appWindow ? bodyWindow : body}</p>
       </div>
     </main>
   )

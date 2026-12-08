@@ -266,6 +266,203 @@
         }
       }
     },
+    "/api/system/addons": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "List Addons",
+        "description": "The optional add-ons, whether each is installed, and whether this install can add them\nand restart itself (no command is ever shown to the user, ADR 0019).",
+        "operationId": "list_addons",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddonsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/addons/{name}/install": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Install Addon",
+        "description": "Install an add-on and restart: start the helper, then stop the server; the app opens\nagain and tells how it went (``after_update`` with ``action: addon``). 404\n``unknown_addon``; 409 ``addon_installed``; 400 ``install_not_supported`` when the app was\nnot installed by the installer script; 409 ``job_running`` or ``busy``.",
+        "operationId": "install_addon",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateApplyOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/restart": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Restart App",
+        "description": "Restart the app (a changed address or port needs a new server): start the helper that\nopens the app again, then stop the server. 409 ``job_running``, ``busy`` or\n``quit_unavailable``; 400 ``restart_not_supported`` without the ``obt`` launcher.",
+        "operationId": "restart_app",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/engines": {
       "get": {
         "tags": [
@@ -5728,6 +5925,61 @@
   },
   "components": {
     "schemas": {
+      "AddonOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "embed",
+              "pdf"
+            ],
+            "title": "Name"
+          },
+          "installed": {
+            "type": "boolean",
+            "title": "Installed"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "installed",
+          "size"
+        ],
+        "title": "AddonOut",
+        "description": "An optional add-on of the app (one of the package's extras)."
+      },
+      "AddonsOut": {
+        "properties": {
+          "can_install": {
+            "type": "boolean",
+            "title": "Can Install"
+          },
+          "can_restart": {
+            "type": "boolean",
+            "title": "Can Restart"
+          },
+          "addons": {
+            "items": {
+              "$ref": "#/components/schemas/AddonOut"
+            },
+            "type": "array",
+            "title": "Addons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "can_install",
+          "can_restart",
+          "addons"
+        ],
+        "title": "AddonsOut",
+        "description": "The add-ons, and what this install can do by itself (ADR 0019)."
+      },
       "AnalysisRunOut": {
         "properties": {
           "status": {
@@ -7006,6 +7258,17 @@
               }
             ],
             "title": "Hint"
+          },
+          "addon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addon"
           }
         },
         "type": "object",
@@ -8899,6 +9162,18 @@
         "title": "RecommendedModelOut",
         "description": "The model the app offers to download first."
       },
+      "RestartOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "restarting",
+            "title": "Status",
+            "default": "restarting"
+          }
+        },
+        "type": "object",
+        "title": "RestartOut"
+      },
       "RetranslateIn": {
         "properties": {
           "force": {
@@ -9769,6 +10044,26 @@
               }
             ],
             "title": "At"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "update",
+              "addon"
+            ],
+            "title": "Action",
+            "default": "update"
+          },
+          "addon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addon"
           }
         },
         "type": "object",

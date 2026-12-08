@@ -7,6 +7,7 @@ import { jsonResponse, job, summary } from '@/lib/testing/fixtures'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { settingsOut, settingsRoutes } from '@/lib/testing/settings'
 import { useLibrary } from '@/stores/library'
+import { useServer } from '@/stores/server'
 import { useUi } from '@/stores/ui'
 import type { UpdateOut } from './systemApi'
 import { AVAILABLE_KEY, NOTICE_KEY } from './updateNotice'
@@ -247,12 +248,27 @@ describe('In the app window (ADR 0018)', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Quit' }))
 
     expect(await screen.findByText(/You can close this tab/)).toBeInTheDocument()
+    expect(screen.getByRole('main')).not.toHaveTextContent('obt launch') // never a command to run
     expect(close).not.toHaveBeenCalled()
+  })
+
+  it('says the app opens again by itself after an add-on install or a restart, in its own window too', async () => {
+    setup()
+    renderApp('/')
+    await screen.findByText('No books here yet')
+    act(() => useUi.getState().set({ stopped: { reason: 'restart' } }))
+    expect(await screen.findByRole('heading', { name: 'Restarting…' })).toBeInTheDocument()
+    expect(screen.getByText(/opens again in a new tab/)).toBeInTheDocument()
+
+    act(() => useServer.setState({ health: { status: 'ok', version: '1.4.0', engine_override: null, app_window: true } }))
+    act(() => useUi.getState().set({ stopped: { reason: 'addon', addon: 'pdf' } }))
+    expect(await screen.findByRole('heading', { name: 'Installing the PDF add-on…' })).toBeInTheDocument()
+    expect(screen.getByText(/opens again in a new window when it is done/)).toBeInTheDocument()
   })
 })
 
 describe('After an update', () => {
-  const outcome = { ok: true, old_version: '1.3.0', new_version: '1.4.0', error: null, at: '2026-12-05T10:00:00Z' }
+  const outcome = { ok: true, old_version: '1.3.0', new_version: '1.4.0', error: null, at: '2026-12-05T10:00:00Z', action: 'update' as const }
 
   it('says "Updated to X" once', async () => {
     setup({ after_update: outcome })
@@ -272,6 +288,23 @@ describe('After an update', () => {
       expect(toast.error).toHaveBeenCalledWith(
         'The update did not work',
         expect.objectContaining({ description: expect.stringContaining('uv tool upgrade failed') }),
+      ),
+    )
+  })
+
+  it('says "The embed add-on is installed" after an add-on install', async () => {
+    setup({ after_update: { ...outcome, new_version: '1.4.0', action: 'addon', addon: 'embed', at: '2026-12-08T10:00:00Z' } })
+    renderApp('/')
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('The embed add-on is installed'))
+  })
+
+  it('says when an add-on could not be installed, and that the app works as before', async () => {
+    setup({ after_update: { ...outcome, ok: false, new_version: null, error: 'no network', action: 'addon', addon: 'pdf', at: '2026-12-08T11:00:00Z' } })
+    renderApp('/')
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'The PDF add-on could not be installed',
+        expect.objectContaining({ description: expect.stringMatching(/^no network\. The app works as before;/) }),
       ),
     )
   })
@@ -298,7 +331,7 @@ describe('In Spanish', () => {
   })
 
   it('says how an update went', async () => {
-    setup({ after_update: { ok: false, old_version: '1.3.0', new_version: null, error: null, at: '2026-12-05T11:00:00Z' } })
+    setup({ after_update: { ok: false, old_version: '1.3.0', new_version: null, error: null, at: '2026-12-05T11:00:00Z', action: 'update' } })
     useLocale.setState({ locale: 'es' })
     renderApp('/')
     await waitFor(() =>

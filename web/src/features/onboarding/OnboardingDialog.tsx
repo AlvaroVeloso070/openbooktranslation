@@ -8,6 +8,9 @@
  * `pipeline_defaults` with the free checks on, E17) → the update question (ADR 0011, stored in
  * `updates.auto`) → done (use the engine for new books, and add a first book).
  *
+ * When the in-app model needs the `embed` add-on, the meaning step queues its install (ADR 0019):
+ * it runs when the assistant finishes, after any model download, and restarts the app once.
+ *
  * Every step can be skipped, and steps that do not apply are passed over (`steps.ts`). Finishing
  * or closing the assistant sets `onboarding_completed`, so it does not open by itself again; it
  * can be reopened from Settings → Engines and the command palette.
@@ -22,10 +25,12 @@ import { InstallFlow, ModelDownload, SignInFlow, StartFlow } from '@/features/en
 import { SIGN_IN_ENGINES } from '@/features/engineSetup/setupApi'
 import { ApiKeyField } from '@/features/settings/ApiKeyField'
 import { HEALTH_TEXT } from '@/features/settings/labels'
-import { EmbeddingModelState } from '@/features/settings/panels/EmbeddingsGroup'
+import { EmbeddingModelState, type DeferredInstall } from '@/features/settings/panels/EmbeddingsGroup'
 import { Alert, WithCommands } from '@/features/settings/parts'
 import type { SettingsIn } from '@/features/settings/settingsApi'
-import { useEmbeddings } from '@/features/settings/useEmbeddings'
+import { useEmbeddings, type Download } from '@/features/settings/useEmbeddings'
+import { installAddon } from '@/features/system/addons'
+import { systemApi } from '@/features/system/systemApi'
 import { useT, type Messages } from '@/i18n'
 import { reportError } from '@/lib/api/client'
 import { getPath, setPath, type Json } from '@/lib/pipelineDefaults'
@@ -238,10 +243,12 @@ function MeaningStep({
   choice,
   onPick,
   embeddings,
+  deferInstall,
 }: {
   choice: MeaningChoice | null
   onPick: (choice: MeaningChoice) => void
   embeddings: ReturnType<typeof useEmbeddings>
+  deferInstall: DeferredInstall
 }) {
   const t = useT()
   const words = t.onboarding.meaning
@@ -270,7 +277,7 @@ function MeaningStep({
       </fieldset>
       {status && model && (choice === 'onnx' || choice === 'ollama') && (
         <div className="space-y-3 rounded-xl border border-border bg-card/50 px-4 py-3" data-testid="meaning-model">
-          <EmbeddingModelState provider={choice} model={model} status={status} embeddings={embeddings} />
+          <EmbeddingModelState provider={choice} model={model} status={status} embeddings={embeddings} deferInstall={deferInstall} />
         </div>
       )}
     </div>
@@ -278,6 +285,14 @@ function MeaningStep({
 }
 
 // ---------------------------------------------------------------- the dialog
+
+const DOWNLOADING: Download['phase'][] = ['starting', 'running', 'cancelling']
+const WAIT_MS = 500
+
+/** Resolve once no model download runs (installing the add-on restarts the app, which would stop it). */
+async function downloadsDone(download: { current: Download }): Promise<void> {
+  while (DOWNLOADING.includes(download.current.phase)) await new Promise((resolve) => setTimeout(resolve, WAIT_MS))
+}
 
 export default function OnboardingDialog() {
   const t = useT()
@@ -292,6 +307,11 @@ export default function OnboardingDialog() {
   const [useForNew, setUseForNew] = useState(true)
   const [saving, setSaving] = useState<null | 'updates' | 'meaning' | 'finish'>(null)
   const embeddings = useEmbeddings()
+  const [installEmbed, setInstallEmbed] = useState(true)
+  const download = useRef(embeddings.download)
+  useEffect(() => {
+    download.current = embeddings.download
+  }, [embeddings.download])
   const [meaningPicked, setMeaningPicked] = useState<MeaningChoice | null>(null)
   const currentProvider = getPath(settings?.pipeline_defaults, 'embeddings.provider') as string | undefined
   const meaning = meaningPicked ?? suggestMeaning(currentProvider, embeddings.status)
@@ -362,8 +382,24 @@ export default function OnboardingDialog() {
     return list?.models.find((m) => m.default)?.id ?? list?.models[0]?.id ?? null
   }
 
+  /** The queued `embed` install applies: the in-app model is the saved choice and the add-on is missing. */
+  const embedQueued = () => {
+    const provider = getPath(useAppSettings.getState().settings?.pipeline_defaults, 'embeddings.provider')
+    return installEmbed && provider === 'onnx' && embeddings.status?.extra_installed === false
+  }
+
+  /** Install the queued add-on, if this copy of the app can; the app then restarts. */
+  const installQueued = async (): Promise<boolean> => {
+    const addons = await systemApi.addons({ toast: false }).catch(() => null)
+    if (!addons?.can_install || addons.addons.find((a) => a.name === 'embed')?.installed !== false) return false
+    await downloadsDone(download)
+    return installAddon('embed')
+  }
+
   const finish = async (thenAddBook: boolean) => {
-    if (thenAddBook) pickBookFile() // first, while the click still counts as the user's
+    const queued = embedQueued()
+    // First, while the click still counts as the user's; not when the app is about to restart.
+    if (thenAddBook && !queued) pickBookFile()
     setSaving('finish')
     const patch: SettingsIn = { onboarding_completed: true }
     if (chosen && useForNew) {
@@ -372,12 +408,13 @@ export default function OnboardingDialog() {
     }
     try {
       await useAppSettings.getState().save(patch)
+      if (queued && (await installQueued())) return
     } catch (e) {
       reportError(e)
     } finally {
       setSaving(null)
-      close()
     }
+    close()
   }
 
   const answerUpdates = async (auto: boolean) => {
@@ -457,7 +494,8 @@ export default function OnboardingDialog() {
       </div>
     )
   else if (step === 'signin' && chosen) body = <SignInStep engine={chosen} onModel={setModel} />
-  else if (step === 'meaning') body = <MeaningStep choice={meaning} onPick={setMeaningPicked} embeddings={embeddings} />
+  else if (step === 'meaning')
+    body = <MeaningStep choice={meaning} onPick={setMeaningPicked} embeddings={embeddings} deferInstall={{ on: installEmbed, onChange: setInstallEmbed }} />
   else if (step === 'updates')
     body = (
       <div className="space-y-4">

@@ -237,6 +237,27 @@ describe('Advanced', () => {
     await waitFor(async () => expect(await puts()).toEqual([{ window: 'browser' }]))
     await waitFor(() => expect(within(openIn).getByRole('radio', { name: 'A browser tab' })).toBeChecked())
   })
+
+  const addons = (canRestart: boolean) => ({ can_install: false, can_restart: canRestart, addons: [] })
+
+  it('restarts the app in one click when a change needs it (ADR 0019)', async () => {
+    setup({ restart_required: true }, { 'GET /api/system/addons': addons(true), 'POST /api/system/restart': () => jsonResponse(202, { status: 'restarting' }) })
+    const { dialog, user } = await openAt('advanced')
+    expect(await within(dialog).findByText('The change applies after the app restarts.')).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent('obt serve')
+
+    await user.click(await within(dialog).findByRole('button', { name: 'Restart now' }))
+    expect(await screen.findByRole('heading', { name: 'Restarting…' })).toBeInTheDocument()
+    expect(server.calls('POST /api/system/restart')).toHaveLength(1)
+    expect(useUi.getState().stopped).toEqual({ reason: 'restart' })
+  })
+
+  it('says in words how to apply the change when the app cannot restart itself', async () => {
+    setup({ restart_required: true }, { 'GET /api/system/addons': addons(false) })
+    const { dialog } = await openAt('advanced')
+    expect(await within(dialog).findByText('Close the app and open it again for the change to apply.')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Restart now' })).toBeNull()
+  })
 })
 
 describe('Engines', () => {

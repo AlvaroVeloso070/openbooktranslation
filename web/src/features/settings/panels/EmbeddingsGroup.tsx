@@ -1,8 +1,8 @@
 /**
  * Meaning checks (E17, ADR 0017), the last group of the Quality panel. It sets the embedding
  * model of new books (`pipeline_defaults.embeddings`), with what that model needs on this machine:
- * the `embed` add-on for the in-app provider, a download (in-app or through Ollama), and Ollama
- * running. It also holds the two other uses of embeddings: similar passages per request and varied
+ * the `embed` add-on for the in-app provider (installed in one click, ADR 0019), a download (in-app
+ * or through Ollama), and Ollama running. It also holds the two other uses of embeddings: similar passages per request and varied
  * passages in the analysis.
  */
 import { Check, Download as DownloadIcon, Loader2, Square } from 'lucide-react'
@@ -10,14 +10,15 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { AddonInstall } from '@/features/system/AddonInstall'
+import { useAddons } from '@/features/system/addons'
 import { useT } from '@/i18n'
 import { formatBytes } from '@/lib/format'
 import { schemaField } from '@/lib/pipelineDefaults'
-import { Alert, Cmd, Group, NumberField, Row } from '../parts'
+import { Alert, Group, NumberField, Row } from '../parts'
 import { ollamaHas, useEmbeddings, type Download, type EmbeddingsStatus, type Provider } from '../useEmbeddings'
 import type { SettingsPanel } from '../useSettingsPanel'
 
-const INSTALL_EXTRA = "uv tool install 'openbooktranslation[embed]'"
 const ACTIVE: Download['phase'][] = ['starting', 'running', 'cancelling']
 
 const percent = (done: number | null | undefined, total: number | null | undefined) =>
@@ -131,17 +132,28 @@ function ModelRows({
   )
 }
 
-/** The chosen model's state on this machine: ready, or a Download with progress (also used by the first-run assistant). */
+/** The first-run assistant installs the add-on when it finishes (one restart), not at once. */
+export interface DeferredInstall {
+  on: boolean
+  onChange: (on: boolean) => void
+}
+
+/**
+ * The chosen model's state on this machine: ready, or a Download with progress (also used by the
+ * first-run assistant, which passes `deferInstall` to install the add-on when it finishes).
+ */
 export function EmbeddingModelState({
   provider,
   model,
   status,
   embeddings,
+  deferInstall,
 }: {
   provider: 'onnx' | 'ollama'
   model: string
   status: EmbeddingsStatus
   embeddings: ReturnType<typeof useEmbeddings>
+  deferInstall?: DeferredInstall
 }) {
   const t = useT()
   const e = t.settings.quality.embeddings
@@ -159,9 +171,8 @@ export function EmbeddingModelState({
     <>
       {extraMissing && (
         <Alert tone="warn">
-          <p>
-            {e.extraMissing} <Cmd>{INSTALL_EXTRA}</Cmd>. {e.extraRestart}
-          </p>
+          <p>{e.extraMissing}</p>
+          {deferInstall ? <InstallOnFinish deferInstall={deferInstall} /> : <AddonInstall name="embed" busy={active} />}
         </Alert>
       )}
       {active ? (
@@ -183,6 +194,19 @@ export function EmbeddingModelState({
       )}
       {finished && !active && download.message && <Alert tone={download.phase === 'failed' ? 'danger' : 'warn'}>{download.message}</Alert>}
     </>
+  )
+}
+
+function InstallOnFinish({ deferInstall }: { deferInstall: DeferredInstall }) {
+  const t = useT()
+  const { addons, error } = useAddons()
+  if (error || !addons) return null
+  if (!addons.can_install) return <p className="mt-1 text-[0.82rem] leading-relaxed text-muted-foreground">{t.shell.addons.byHand}</p>
+  return (
+    <label className="mt-2 flex items-center gap-2.5 text-[0.85rem]">
+      <Switch checked={deferInstall.on} onCheckedChange={deferInstall.onChange} />
+      {t.settings.quality.embeddings.installOnFinish}
+    </label>
   )
 }
 
