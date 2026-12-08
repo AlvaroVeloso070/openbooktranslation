@@ -87,7 +87,9 @@ The first time the app opens, a short **setup assistant** gets one engine ready.
 6. **Updates**: whether the app may check for new versions by itself (see [Updates](#updates)).
 7. **Done**: the engine becomes the one new books use (unless you switch that off), and **Add a book** opens the file picker.
 
-From a terminal, `obt launch` does the same as the icon (`--no-browser` skips opening the browser). `obt shortcuts install` recreates the menu and desktop icons (`--no-desktop` skips the desktop one) and `obt shortcuts remove` deletes them.
+The app opens in a window of its own when Chrome, Chromium, Microsoft Edge or Brave is installed (Edge always is on Windows). Without one, it opens in a tab of your browser. Closing the window quits the app. While a book is being translated, the browser first asks whether to leave; if you leave, the translation stops and continues from where it stopped the next time you open the book. To always use a browser tab instead, choose **Settings → Advanced → Open the app in → A browser tab**. In a tab, closing it leaves the app running until **Quit**.
+
+From a terminal, `obt launch` does the same as the icon (`--browser` opens a tab instead of the window, `--no-browser` opens neither). `obt shortcuts install` recreates the menu and desktop icons (`--no-desktop` skips the desktop one) and `obt shortcuts remove` deletes them.
 
 ### In a terminal
 
@@ -450,7 +452,7 @@ obt engines install codex-cli
 obt engines login codex-cli --open
 
 # The app itself
-obt launch                    # start it in the background (or reuse the running one) and open it
+obt launch                    # start it in the background (or reuse the running one) and open its window (--browser: a tab)
 obt shortcuts install         # recreate the menu and desktop icons (--no-desktop: menu only)
 obt shortcuts remove
 obt uninstall                 # remove the icons and the program, keep your data (--purge: delete it too)
