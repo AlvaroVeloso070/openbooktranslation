@@ -44,6 +44,7 @@ export default defineMessages({
       untranslated: 'Untranslated',
       glossary: 'Glossary',
       artifacts: 'Stray markup',
+      meaning: 'Meaning',
     },
     stage: {
       analyzing: 'Analyzing the book for names, terms and style…',
@@ -134,6 +135,7 @@ export default defineMessages({
       untranslated: 'Não traduzido',
       glossary: 'Glossário',
       artifacts: 'Marcação solta',
+      meaning: 'Sentido',
     },
     stage: {
       analyzing: 'Analisando o livro em busca de nomes, termos e estilo…',
@@ -223,6 +225,7 @@ export default defineMessages({
       untranslated: 'Sin traducir',
       glossary: 'Glosario',
       artifacts: 'Marcado suelto',
+      meaning: 'Sentido',
     },
     stage: {
       analyzing: 'Analizando el libro en busca de nombres, términos y estilo…',

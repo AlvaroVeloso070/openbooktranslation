@@ -16,6 +16,7 @@ import logging
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Literal
 
+from openbooktranslation.embeddings.base import Embedder
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import AuthRequired, RateLimited
 from openbooktranslation.pipeline.chunker import Chunk, make_chunks
@@ -75,6 +76,7 @@ class PipelineRunner:
         emit: Emit,
         scope: Iterable[int] | None = None,
         should_stop: Callable[[], bool] = lambda: False,
+        embedder: Embedder | None = None,
     ) -> None:
         self.repo = repo
         self.config = config
@@ -88,6 +90,7 @@ class PipelineRunner:
             glossary=glossary,
             job_id=job_id,
             emit=emit,
+            embedder=embedder,
         )
         self._halt: BaseException | None = None
         self.chunks_total = 0

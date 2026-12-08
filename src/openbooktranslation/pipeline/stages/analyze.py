@@ -1,7 +1,10 @@
 """The analyze stage: a glossary and style notes from a sample of the book (E07).
 
 1. :func:`sample_blocks` picks, deterministically, the headings and the opening blocks of each
-   chapter (``stages.analyze.sample_tokens`` per chapter, ``max_total_tokens`` overall).
+   chapter (``stages.analyze.sample_tokens`` per chapter, ``max_total_tokens`` overall). With
+   ``sampling: diverse`` and an embedder, :func:`~openbooktranslation.pipeline.sampling.
+   diverse_sample` spends half of each chapter's budget on varied passages instead (E17); it
+   falls back to the openings when embedding fails.
 2. :func:`batch_samples` splits the sample into batches of about ``stages.analyze.batch_tokens``
    (default: the engine's ``analysis_batch_tokens``; ``None``: one batch). Small local models
    find many more terms in several short prompts than in one long one.
@@ -30,12 +33,16 @@ from typing import cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from openbooktranslation.embeddings.base import Embedder
+from openbooktranslation.embeddings.cache import CachedEmbedder
+from openbooktranslation.embeddings.errors import EmbeddingError
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import InvalidOutput
 from openbooktranslation.model import Block, Book
 from openbooktranslation.pipeline.config import MAX_STYLE_NOTES_CHARS, PipelineConfig
 from openbooktranslation.pipeline.glossary import GlossaryEntry, TermKind, merge_glossary
 from openbooktranslation.pipeline.prompts import render_analyze_system
+from openbooktranslation.pipeline.sampling import diverse_sample
 from openbooktranslation.placeholders import strip_placeholders
 from openbooktranslation.storage.project import Project
 
@@ -207,21 +214,44 @@ def to_entries(result: AnalysisResult) -> list[GlossaryEntry]:
     ]
 
 
+async def _samples(
+    project: Project, book: Book, config: PipelineConfig, embedder: Embedder | None
+) -> list[Block]:
+    settings = config.stages.analyze
+    documents = [document.blocks for document in book.documents]
+    if settings.sampling == "diverse":
+        if embedder is None:
+            logger.info("diverse sampling needs embeddings; reading chapter openings instead")
+        else:
+            try:
+                return await diverse_sample(
+                    documents,
+                    sample_tokens=settings.sample_tokens,
+                    max_total_tokens=settings.max_total_tokens,
+                    embedder=CachedEmbedder(embedder, project.repo),
+                )
+            except EmbeddingError as exc:
+                logger.warning("diverse sampling failed (%s); reading chapter openings", exc)
+    return sample_blocks(
+        documents,
+        sample_tokens=settings.sample_tokens,
+        max_total_tokens=settings.max_total_tokens,
+    )
+
+
 async def run_analysis(
     project: Project,
     engine: Engine,
     config: PipelineConfig,
     *,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    embedder: Embedder | None = None,
 ) -> AnalysisOutcome:
-    """Analyze ``project`` with ``engine`` and store the glossary and style notes."""
+    """Analyze ``project`` with ``engine`` and store the glossary and style notes.
+    ``embedder`` is used for ``sampling: diverse``."""
     settings = config.stages.analyze
     book = await project.repo.book()
-    samples = sample_blocks(
-        [document.blocks for document in book.documents],
-        sample_tokens=settings.sample_tokens,
-        max_total_tokens=settings.max_total_tokens,
-    )
+    samples = await _samples(project, book, config, embedder)
     glossary = project.load_glossary()
     if not samples:
         await project.repo.set_analyzed_at(clock())

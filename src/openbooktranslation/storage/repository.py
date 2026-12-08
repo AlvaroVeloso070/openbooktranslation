@@ -1506,6 +1506,35 @@ class Repository:
 
         return await self._read(query)
 
+    # ------------------------------------------------------------ embeddings (E17)
+
+    async def embeddings(self, model: str, text_hashes: Iterable[str]) -> dict[str, bytes]:
+        """The stored vectors of ``model`` for ``text_hashes`` (``hash → packed vector``);
+        hashes without one are left out."""
+        hashes = list(dict.fromkeys(text_hashes))
+
+        def query(conn: sqlite3.Connection) -> dict[str, bytes]:
+            found: dict[str, bytes] = {}
+            for batch in _in_batches(hashes):
+                marks = _placeholders(len(batch))
+                sql = f"SELECT text_hash, vector FROM embeddings WHERE model = ? AND text_hash IN ({marks})"  # noqa: E501, S608
+                rows = conn.execute(sql, (model, *batch))
+                found.update({row[0]: bytes(row[1]) for row in rows})
+            return found
+
+        return await self._read(query)
+
+    async def save_embeddings(self, model: str, vectors: Mapping[str, bytes]) -> None:
+        """Store ``hash → packed vector`` for ``model`` (an existing row is replaced)."""
+
+        def update(conn: sqlite3.Connection) -> None:
+            conn.executemany(
+                "INSERT OR REPLACE INTO embeddings (model, text_hash, vector) VALUES (?, ?, ?)",
+                [(model, key, value) for key, value in vectors.items()],
+            )
+
+        await self._write(update)
+
     # ------------------------------------------------------------ usage
 
     async def record_usage(

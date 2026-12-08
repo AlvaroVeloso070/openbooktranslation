@@ -90,6 +90,7 @@ web/e2e/*.spec.ts             # Playwright
 | `live` | Calls a real engine (Claude subscription or API) | `OBT_LIVE_TESTS=1 uv run pytest -m live` |
 | `epubcheck` | Validates produced EPUBs with epubcheck | `uv run pytest -m epubcheck` (needs `EPUBCHECK_JAR` or `epubcheck` on PATH) |
 | `pdf` | Converts PDFs with the real docling (`pdf` extra) | `uv sync --extra pdf`, then `OBT_PDF_TESTS=1 uv run pytest -m pdf` (the first run downloads docling's models) |
+| `embed` | Runs the real in-process embedding models (`embed` extra, E17) | `OBT_EMBED_TESTS=1 uv run pytest -m embed` (the first run downloads each model, about 130 MB, into the user's models folder) |
 | `slow` | Takes longer than 2 s; still offline | included by default; `-m "not slow"` for quick loops |
 
 Live tests are **smoke tests only**: one tiny chunk, asserting structure, not wording. They must not burn meaningful quota.
@@ -97,6 +98,7 @@ Live tests are **smoke tests only**: one tiny chunk, asserting structure, not wo
 How the markers are enforced (`tests/conftest.py`):
 - `live` tests are skipped unless `OBT_LIVE_TESTS=1`. When enabled, they are also allowed to open sockets.
 - `epubcheck` tests are skipped unless `EPUBCHECK_JAR` is set or `epubcheck` is on PATH.
+- `embed` tests are skipped unless `OBT_EMBED_TESTS=1` and ONNX Runtime is installed (it is in the dev group). When enabled, they may open sockets to download the models.
 - `pdf` tests are skipped unless `OBT_PDF_TESTS=1` and docling is installed. When enabled, they may open sockets (the model download from Hugging Face) and ignore `DeprecationWarning`s, which docling raises from its own code.
 - A marker-selected run (`-m ...`) drops the coverage gate, since it only exercises a slice of the code, and an opt-in marker suite with no tests yet exits 0.
 - Every test starts with the `OBT_*` environment variables cleared, and logging handlers installed by `configure_logging` are removed afterwards.

@@ -177,6 +177,7 @@ def test_json_schema_is_exported() -> None:
         "stages",
         "output",
         "segmentation",
+        "embeddings",
     }
     assert schema["required"] == ["target_language"]
     defs = schema["$defs"]
@@ -386,3 +387,42 @@ def test_apply_pipeline_defaults_that_do_not_fit_is_a_config_error() -> None:
 
     with pytest.raises(ConfigError, match="pipeline_defaults"):
         apply_pipeline_defaults(preset, {"engine": {"id": "nope"}})
+
+
+# ---------------------------------------------------------------- embeddings (E17)
+
+
+def test_embeddings_are_off_by_default() -> None:
+    config = PipelineConfig(target_language="pt-BR")
+
+    assert config.embeddings.provider == "none"
+    assert config.embeddings.model is None
+    assert config.stages.translate.context.similar_blocks == 0
+    assert config.stages.analyze.sampling == "openings"
+    assert config.stages.review.meaning.enabled is True
+    assert config.stages.review.meaning.min_similarity is None
+
+
+def test_embedding_settings_are_validated() -> None:
+    with pytest.raises(ValidationError, match="provider"):
+        PipelineConfig.model_validate(
+            {"target_language": "pt-BR", "embeddings": {"provider": "torch"}}
+        )
+    with pytest.raises(ValidationError, match="similar_blocks"):
+        PipelineConfig.model_validate(
+            {
+                "target_language": "pt-BR",
+                "stages": {"translate": {"context": {"similar_blocks": 11}}},
+            }
+        )
+    with pytest.raises(ValidationError, match="sampling"):
+        PipelineConfig.model_validate(
+            {"target_language": "pt-BR", "stages": {"analyze": {"sampling": "random"}}}
+        )
+
+
+def test_embeddings_can_be_set_app_wide() -> None:
+    defaults = {"embeddings": {"provider": "ollama", "model": "bge-m3"}}
+    assert validate_pipeline_defaults(defaults) == defaults
+    config = apply_pipeline_defaults(PipelineConfig(target_language="pt-BR"), defaults)
+    assert (config.embeddings.provider, config.embeddings.model) == ("ollama", "bge-m3")

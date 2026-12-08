@@ -128,11 +128,18 @@ class AnalyzeStage(_Section):
     ``None``: the engine's own choice (Ollama splits, the others send one call)."""
     style_notes: str = Field(default="", max_length=MAX_STYLE_NOTES_CHARS)
     """Style notes written by the analysis (editable); the translate prompt includes them."""
+    sampling: Literal["openings", "diverse"] = "openings"
+    """``openings``: headings and the start of each chapter. ``diverse`` (needs
+    ``embeddings``): the same openings, then varied passages from anywhere in the book up to
+    ``max_total_tokens`` (E17)."""
 
 
 class ContextConfig(_Section):
     previous_blocks: int = Field(default=3, ge=0, le=50)
     """How many previous source/translation pairs of the same document go with each chunk."""
+    similar_blocks: int = Field(default=0, ge=0, le=10)
+    """How many already translated blocks most similar to the chunk, from anywhere in the
+    book, go with it as well (needs ``embeddings``; E17)."""
 
 
 class TranslateStage(_Section):
@@ -177,6 +184,17 @@ class LengthRatioConfig(RatioBounds):
         return value
 
 
+class MeaningCheckConfig(_Section):
+    """The ``meaning`` QA check: sentences omitted from or added to a translation, found by
+    aligning the sentences of both sides by their embeddings (needs ``embeddings``; E17)."""
+
+    enabled: bool = True
+    """Run the check when an embedding provider is configured."""
+    min_similarity: float | None = Field(default=None, ge=-1, le=1)
+    """Sentences less similar than this are not a translation of each other; ``None``: the
+    model's built-in value."""
+
+
 class ReviewStage(_Section):
     """Quality checks and an optional LLM revision pass (E07)."""
 
@@ -189,6 +207,7 @@ class ReviewStage(_Section):
     length_ratio: LengthRatioConfig = LengthRatioConfig()
     min_detect_chars: int = Field(default=40, ge=1, le=10_000)
     """Language detection is skipped for translations shorter than this (unreliable)."""
+    meaning: MeaningCheckConfig = MeaningCheckConfig()
 
 
 class StagesConfig(_Section):
@@ -267,6 +286,21 @@ class SegmentationConfig(_Section):
         return value
 
 
+EmbeddingProvider = Literal["none", "ollama", "onnx", "fake"]
+
+
+class EmbeddingsConfig(_Section):
+    """Where embeddings come from (E17): ``none`` (off), the user's ``ollama``, ``onnx`` (in
+    process, the ``embed`` extra) or ``fake`` (tests and demos). They power the ``meaning``
+    QA check, similar passages in the translate context and diverse sampling for the
+    analysis."""
+
+    provider: EmbeddingProvider = "none"
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    """``None``: the provider's default (``bge-m3`` for Ollama,
+    ``paraphrase-multilingual-minilm-l12-v2`` in process)."""
+
+
 class PipelineConfig(_Section):
     """The contents of a project's ``pipeline.yaml``."""
 
@@ -279,6 +313,7 @@ class PipelineConfig(_Section):
     stages: StagesConfig = StagesConfig()
     output: OutputConfig = OutputConfig()
     segmentation: SegmentationConfig = SegmentationConfig()
+    embeddings: EmbeddingsConfig = EmbeddingsConfig()
 
     @field_validator("source_language")
     @classmethod

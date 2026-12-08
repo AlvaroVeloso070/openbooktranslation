@@ -7,6 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
+from openbooktranslation.embeddings.factory import create_embedder
 from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
 from openbooktranslation.pipeline.stages.review import qa_context, run_qa
 from openbooktranslation.qa import CheckName, Severity
@@ -54,7 +55,10 @@ async def recheck(project: Project, block_ids: Sequence[str]) -> None:
     if not config.stages.review.enabled:
         return
     info = await project.repo.project_info()
-    context = qa_context(config, info, project.load_glossary())
+    # A request must not wait for a model download: without the model, the meaning check is
+    # skipped here (the next QA run of a job does it).
+    embedder = create_embedder(config, download=False)
+    context = qa_context(config, info, project.load_glossary(), embedder=embedder)
     await run_qa(project.repo, context, block_ids=block_ids)
 
 

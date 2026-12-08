@@ -124,11 +124,11 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
     target_language: 'pt-BR',
     engine: { id: 'claude-subscription', model: 'claude-opus-5-5', effort: 'medium', concurrency: 1 },
     stages: {
-      analyze: { enabled: false, sample_tokens: 600, max_total_tokens: 24000, batch_tokens: null, style_notes: '' },
+      analyze: { enabled: false, sample_tokens: 600, max_total_tokens: 24000, batch_tokens: null, style_notes: '', sampling: 'openings' },
       translate: {
         chunk_tokens: 1500,
         max_retries: 2,
-        context: { previous_blocks: 3 },
+        context: { previous_blocks: 3, similar_blocks: 0 },
         style_prompt: 'archaic',
       },
       review: {
@@ -137,6 +137,7 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
         llm_scope: 'findings',
         length_ratio: { min: 0.5, max: 2, pairs: {} },
         min_detect_chars: 40,
+        meaning: { enabled: true, min_similarity: null },
       },
     },
     output: {
@@ -152,6 +153,7 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
       pdf: { page_size: 'a5', toc: true },
     },
     segmentation: { skip_selectors: [] },
+    embeddings: { provider: 'none', model: null },
     ...overrides,
   }
 }

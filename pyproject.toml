@@ -57,6 +57,11 @@ pdf = [
 qa = [
     "lingua-language-detector>=2.2.0",
 ]
+embed = [
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
+    "tokenizers>=0.23.3",
+]
 
 [project.scripts]
 obt = "openbooktranslation.cli:app"
@@ -139,6 +144,8 @@ dev = [
     "httpx>=0.29.0",
     "hypothesis>=6.170.28",
     "lingua-language-detector>=2.2.0",
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
     "pip-licenses>=6.0.1",
     "pre-commit>=4.7.0",
     "pypdf>=7.2.0",
@@ -148,6 +155,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "pytest-socket>=0.8.1",
     "ruff>=0.17.6",
+    "tokenizers>=0.23.3",
     "types-lxml>=2026.2.16",
     "types-pyyaml>=6.0.12.20261122",
 ]
@@ -223,6 +231,7 @@ markers = [
     "epubcheck: validates produced EPUBs with epubcheck (needs Java + epubcheck)",
     "slow: takes longer than 2 s; still offline",
     "pdf: converts PDFs with docling (pdf extra); skipped unless installed and OBT_PDF_TESTS=1",
+    "embed: runs a real embedding model (embed extra); skipped unless installed and OBT_EMBED_TESTS=1",
 ]
 filterwarnings = ["error"]
 

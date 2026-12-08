@@ -104,12 +104,14 @@ def render_translate_system(
     style_prompt: str = "",
     style_notes: str = "",
     glossary: Sequence[GlossaryEntry] = (),
+    similar_passages: bool = False,
 ) -> str:
     """The system prompt of a translate request.
 
     ``glossary`` should already be filtered to the chunk (:func:`filter_glossary`). Entries
     that would push the prompt over :data:`MAX_SYSTEM_PROMPT_BYTES` are dropped from the end.
     ``style_notes`` come from the analyze stage (``stages.analyze.style_notes``).
+    ``similar_passages``: the context starts with similar passages from elsewhere (E17).
     """
     template = _environment().get_template(TRANSLATE_TEMPLATE)
 
@@ -120,6 +122,7 @@ def render_translate_system(
             style_prompt=style_prompt.strip(),
             style_notes=style_notes.strip(),
             glossary=entries,
+            similar_passages=similar_passages,
         )
 
     return _render_with_glossary(render, glossary)

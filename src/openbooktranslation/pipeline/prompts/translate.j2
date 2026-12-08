@@ -29,6 +29,9 @@ Placeholders:
 
 Context:
 - The input may carry "context": earlier passages of the same chapter with their translations. Use them for continuity of names, terms and tone only; do not translate them again.
+{%- if similar_passages %}
+- The first passages of the context may come from elsewhere in the book: already translated passages that resemble this one. Follow how they render recurring phrases, names and voices, unless the meaning here differs.
+{%- endif %}
 
 Output:
 - Reply with JSON only, without commentary or code fences, in the form {"translations": [{"id": "<block id>", "text": "<translation>"}]}.

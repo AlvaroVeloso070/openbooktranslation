@@ -28,6 +28,8 @@ from rich.progress import (
 )
 
 from openbooktranslation import __version__
+from openbooktranslation.embeddings import onnx as onnx_embeddings
+from openbooktranslation.embeddings.errors import EmbeddingModelError
 from openbooktranslation.engines import credentials
 from openbooktranslation.engines.base import EngineHealth, HealthStatus
 from openbooktranslation.engines.credentials import (
@@ -130,6 +132,15 @@ key_app = typer.Typer(
 )
 engines_app.add_typer(key_app, name="key")
 app.add_typer(engines_app, name="engines")
+embeddings_app = typer.Typer(
+    help=(
+        "Embedding models for the meaning check, similar passages and diverse sampling "
+        "(embeddings.provider: onnx)."
+    ),
+    no_args_is_help=True,
+    add_completion=False,
+)
+app.add_typer(embeddings_app, name="embeddings")
 
 
 @dataclass(frozen=True)
@@ -421,6 +432,52 @@ def _setup_engine(engine_id: str) -> EngineInfo:
             return info
     known = ", ".join(info.id for info in list_engines())
     _fail(f"unknown engine {engine_id!r}; known engines: {known}", EXIT_USAGE)
+
+
+@embeddings_app.command("list")
+def embeddings_list() -> None:
+    """List the in-process embedding models, and whether each is downloaded."""
+    root = onnx_embeddings.models_dir()
+    extra = onnx_embeddings.embed_extra_available()
+    for name, spec in sorted(onnx_embeddings.ONNX_MODELS.items()):
+        state = "downloaded" if onnx_embeddings.is_downloaded(spec, root) else "not downloaded"
+        default = " (default)" if name == onnx_embeddings.DEFAULT_ONNX_MODEL else ""
+        size = spec.size / 1_000_000
+        typer.echo(f"{name}{default}: {spec.license}, {size:.0f} MB, {state}")
+    typer.echo(f"Models folder: {root}")
+    if not extra:
+        typer.echo("The embed extra is not installed: pip install 'openbooktranslation[embed]'.")
+
+
+@embeddings_app.command("pull")
+def embeddings_pull(
+    model: Annotated[
+        str, typer.Argument(help="A model from `obt embeddings list`.")
+    ] = onnx_embeddings.DEFAULT_ONNX_MODEL,
+) -> None:
+    """Download an in-process embedding model (checked against its SHA-256)."""
+    try:
+        spec = onnx_embeddings.get_spec(model)
+    except EmbeddingModelError as exc:
+        _fail(str(exc), EXIT_USAGE)
+    root = onnx_embeddings.models_dir()
+    if onnx_embeddings.is_downloaded(spec, root):
+        typer.echo(f"{model} is already downloaded ({root / spec.name}).")
+        return
+    typer.echo(f"Downloading {model} from huggingface.co/{spec.repo} ({spec.size / 1e6:.0f} MB)…")
+    shown = [-1]
+
+    def progress(done: int, total: int) -> None:
+        percent = done * 100 // max(total, 1)
+        if percent // 10 > shown[0]:
+            shown[0] = percent // 10
+            typer.echo(f"  {percent}%")
+
+    try:
+        asyncio.run(onnx_embeddings.download_model(spec, root, progress=progress))
+    except EmbeddingModelError as exc:
+        _fail(str(exc))
+    typer.echo(f"Done: {root / spec.name}")
 
 
 SetupEngine = Annotated[str, typer.Argument(help="The engine, e.g. claude-subscription.")]

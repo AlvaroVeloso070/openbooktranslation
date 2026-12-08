@@ -1086,6 +1086,12 @@ export interface components {
              * @default
              */
             style_notes: string;
+            /**
+             * Sampling
+             * @default openings
+             * @enum {string}
+             */
+            sampling: "openings" | "diverse";
         };
         /**
          * ApiKeyIn
@@ -1225,6 +1231,11 @@ export interface components {
              * @default 3
              */
             previous_blocks: number;
+            /**
+             * Similar Blocks
+             * @default 0
+             */
+            similar_blocks: number;
         };
         /** CoverOut */
         CoverOut: {
@@ -1298,6 +1309,23 @@ export interface components {
             tokens: number;
             /** Tokens Done */
             tokens_done: number;
+        };
+        /**
+         * EmbeddingsConfig
+         * @description Where embeddings come from (E17): ``none`` (off), the user's ``ollama``, ``onnx`` (in
+         *     process, the ``embed`` extra) or ``fake`` (tests and demos). They power the ``meaning``
+         *     QA check, similar passages in the translate context and diverse sampling for the
+         *     analysis.
+         */
+        EmbeddingsConfig: {
+            /**
+             * Provider
+             * @default none
+             * @enum {string}
+             */
+            provider: "none" | "ollama" | "onnx" | "fake";
+            /** Model */
+            model?: string | null;
         };
         /**
          * EngineCapabilities
@@ -1535,7 +1563,7 @@ export interface components {
              * Check
              * @enum {string}
              */
-            check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts";
+            check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning";
             /**
              * Severity
              * @enum {string}
@@ -1833,6 +1861,20 @@ export interface components {
             /** Instructions */
             instructions: string;
         };
+        /**
+         * MeaningCheckConfig
+         * @description The ``meaning`` QA check: sentences omitted from or added to a translation, found by
+         *     aligning the sentences of both sides by their embeddings (needs ``embeddings``; E17).
+         */
+        MeaningCheckConfig: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Min Similarity */
+            min_similarity?: number | null;
+        };
         /** MetadataSuggestIn */
         MetadataSuggestIn: {
             /**
@@ -1992,12 +2034,14 @@ export interface components {
              *         "enabled": false,
              *         "max_total_tokens": 24000,
              *         "sample_tokens": 600,
+             *         "sampling": "openings",
              *         "style_notes": ""
              *       },
              *       "translate": {
              *         "chunk_tokens": 2000,
              *         "context": {
-             *           "previous_blocks": 3
+             *           "previous_blocks": 3,
+             *           "similar_blocks": 0
              *         },
              *         "max_retries": 2,
              *         "style_prompt": ""
@@ -2011,6 +2055,9 @@ export interface components {
              *         },
              *         "llm_pass": false,
              *         "llm_scope": "findings",
+             *         "meaning": {
+             *           "enabled": true
+             *         },
              *         "min_detect_chars": 40
              *       }
              *     }
@@ -2042,6 +2089,12 @@ export interface components {
              *     }
              */
             segmentation: components["schemas"]["SegmentationConfig"];
+            /**
+             * @default {
+             *       "provider": "none"
+             *     }
+             */
+            embeddings: components["schemas"]["EmbeddingsConfig"];
         };
         /**
          * PlaceholderProblem
@@ -2273,6 +2326,12 @@ export interface components {
              * @default 40
              */
             min_detect_chars: number;
+            /**
+             * @default {
+             *       "enabled": true
+             *     }
+             */
+            meaning: components["schemas"]["MeaningCheckConfig"];
         };
         /**
          * RevisionOut
@@ -2379,7 +2438,8 @@ export interface components {
              *       "enabled": false,
              *       "sample_tokens": 600,
              *       "max_total_tokens": 24000,
-             *       "style_notes": ""
+             *       "style_notes": "",
+             *       "sampling": "openings"
              *     }
              */
             analyze: components["schemas"]["AnalyzeStage"];
@@ -2388,7 +2448,8 @@ export interface components {
              *       "chunk_tokens": 2000,
              *       "max_retries": 2,
              *       "context": {
-             *         "previous_blocks": 3
+             *         "previous_blocks": 3,
+             *         "similar_blocks": 0
              *       },
              *       "style_prompt": ""
              *     }
@@ -2404,7 +2465,10 @@ export interface components {
              *         "min": 0.5,
              *         "pairs": {}
              *       },
-             *       "min_detect_chars": 40
+             *       "min_detect_chars": 40,
+             *       "meaning": {
+             *         "enabled": true
+             *       }
              *     }
              */
             review: components["schemas"]["ReviewStage"];
@@ -2489,7 +2553,8 @@ export interface components {
             max_retries: number;
             /**
              * @default {
-             *       "previous_blocks": 3
+             *       "previous_blocks": 3,
+             *       "similar_blocks": 0
              *     }
              */
             context: components["schemas"]["ContextConfig"];
@@ -4766,7 +4831,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: components["schemas"]["TranslationStatus"] | null;
-                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts") | "any" | null;
+                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning") | "any" | null;
                 revised?: boolean | null;
                 offset?: number;
                 limit?: number;
@@ -6520,7 +6585,7 @@ export interface operations {
         parameters: {
             query?: {
                 document?: number | null;
-                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts") | null;
+                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning") | null;
                 severity?: ("info" | "warning" | "error") | null;
                 offset?: number;
                 limit?: number;
@@ -6587,7 +6652,7 @@ export interface operations {
             header?: never;
             path: {
                 block_id: string;
-                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts";
+                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning";
                 slug: string;
             };
             cookie?: never;
@@ -6647,7 +6712,7 @@ export interface operations {
             header?: never;
             path: {
                 block_id: string;
-                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts";
+                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning";
                 slug: string;
             };
             cookie?: never;

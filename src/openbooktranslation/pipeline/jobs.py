@@ -50,6 +50,8 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 
+from openbooktranslation.embeddings.base import Embedder
+from openbooktranslation.embeddings.factory import create_embedder
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
 from openbooktranslation.engines.registry import UnknownEngineError, create_engine
@@ -85,6 +87,8 @@ logger = logging.getLogger(__name__)
 
 PauseReason = Literal["user", "rate_limited", "auth_required"]
 EngineFactory = Callable[[PipelineConfig], Engine]
+EmbedderFactory = Callable[[PipelineConfig], Embedder | None]
+"""Builds the embedder of a configuration, ``None`` when embeddings are off (E17)."""
 SleepFn = Callable[[float], Awaitable[None]]
 Clock = Callable[[], datetime]
 
@@ -224,17 +228,31 @@ class JobManager:
         bus: EventBus | None = None,
         *,
         engine_factory: EngineFactory = default_engine_factory,
+        embedder_factory: EmbedderFactory = create_embedder,
         clock: Clock = _utcnow,
         sleep: SleepFn = asyncio.sleep,
         auto_resume: bool = False,
     ) -> None:
         self.bus = bus or EventBus()
         self._engine_factory = engine_factory
+        self._embedder_factory = embedder_factory
         self._clock = clock
         self._sleep = sleep
         self.auto_resume = auto_resume
         self._handles: dict[Path, JobHandle] = {}
         self._recovered: set[Path] = set()
+
+    def _analysis_embedder(self, config: PipelineConfig) -> Embedder | None:
+        """The embedder for diverse sampling, only when it is asked for (E17)."""
+        if config.stages.analyze.sampling != "diverse":
+            return None
+        return self._embedder_factory(config)
+
+    def _context_embedder(self, config: PipelineConfig) -> Embedder | None:
+        """The embedder for similar passages, only when they are asked for (E17)."""
+        if config.stages.translate.context.similar_blocks <= 0:
+            return None
+        return self._embedder_factory(config)
 
     # ------------------------------------------------------------ queries
 
@@ -406,7 +424,13 @@ class JobManager:
             await self._ensure_recovered(project)
             config = project.load_pipeline()
             engine = self._engine_factory(config)
-            return await run_analysis(project, engine, config, clock=self._clock)
+            return await run_analysis(
+                project,
+                engine,
+                config,
+                clock=self._clock,
+                embedder=self._analysis_embedder(config),
+            )
 
     async def suggest_metadata(
         self, project: Project, *, replace_edit: bool = False
@@ -470,7 +494,9 @@ class JobManager:
             config = project.load_pipeline()
             glossary = project.load_glossary()
             info = await project.repo.project_info()
-            return await run_qa(project.repo, qa_context(config, info, glossary))
+            embedder = self._embedder_factory(config)
+            context = qa_context(config, info, glossary, embedder=embedder)
+            return await run_qa(project.repo, context)
 
     async def retranslate(
         self,
@@ -575,6 +601,7 @@ class JobManager:
                 job_id=handle.job_id,
                 emit=emit,
                 notes=notes,
+                embedder=self._context_embedder(config),
             )
             try:
                 outcome = await stage.run_chunk(Chunk(tuple(blocks)))
@@ -668,6 +695,7 @@ class JobManager:
                 emit=emit,
                 scope=handle.scope,
                 should_stop=lambda: handle.stop is not None,
+                embedder=self._context_embedder(config),
             )
             outcome = await runner.run()
             if outcome == "completed" and config.stages.review.enabled:
@@ -716,7 +744,13 @@ class JobManager:
             return config
         self._publish(handle, "stage.started", stage="analyze")
         try:
-            result = await run_analysis(project, engine, config, clock=self._clock)
+            result = await run_analysis(
+                project,
+                engine,
+                config,
+                clock=self._clock,
+                embedder=self._analysis_embedder(config),
+            )
         except (RateLimited, AuthRequired):
             raise
         except EngineError as exc:
@@ -786,7 +820,12 @@ class JobManager:
             engine=engine,
             config=config,
             glossary=glossary,
-            context=qa_context(config, await repo.project_info(), glossary),
+            context=qa_context(
+                config,
+                await repo.project_info(),
+                glossary,
+                embedder=self._embedder_factory(config),
+            ),
             job_id=handle.job_id,
             emit=lambda type, data: self._publish(handle, type, **data),
             should_stop=lambda: handle.stop is not None,

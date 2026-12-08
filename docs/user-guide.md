@@ -308,6 +308,25 @@ The `quality` preset (**Careful**) turns these on; each one is a switch in the *
 
 To detect untranslated text by language, install the app with the `qa` extra (about 300 MB, for the language models): `uvx --from 'openbooktranslation[qa]' openbooktranslation serve`, or `uv tool install 'openbooktranslation[qa]'`.
 
+#### Meaning checks with embeddings (optional)
+
+An embedding model compares the meaning of the original and the translation across languages, without engine requests. With it, the checks also flag **sentences left out of the translation, or added to it** (shown as **Meaning** in Review), so that the correction pass looks at exactly those parts. It can also send the engine the most similar passages already translated elsewhere in the book (consistent recurring phrases and voices), and let the analysis read varied passages instead of only chapter openings. None of this needs PyTorch. Pick one source, in `pipeline.yaml` (or for every new book, `pipeline_defaults` in `settings.yaml`):
+
+```yaml
+embeddings:
+  provider: ollama        # your Ollama: run `ollama pull bge-m3` once (about 1.2 GB)
+  # provider: onnx        # in the app: install `openbooktranslation[embed]`, then
+  #                       # `obt embeddings pull` (about 130 MB, downloaded once)
+stages:
+  translate:
+    context:
+      similar_blocks: 2   # similar passages sent with each request (0: off)
+  analyze:
+    sampling: diverse     # the analysis reads varied passages too
+```
+
+The meaning check runs whenever a provider is set and the checks are on; `stages.review.meaning.min_similarity` makes it stricter or looser (each model has its own default). If the model is missing or Ollama is not running, these features are skipped and the translation goes on as usual.
+
 ### Review
 
 ![The Review screen](images/review.png)

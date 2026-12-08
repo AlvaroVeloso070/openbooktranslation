@@ -23,6 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from openbooktranslation.embeddings.base import Embedder
 from openbooktranslation.engines.base import BlockIn, Engine, TranslationRequest, TranslationResult
 from openbooktranslation.engines.errors import (
     AuthRequired,
@@ -37,6 +38,7 @@ from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.prompts import filter_glossary, render_translate_system
+from openbooktranslation.pipeline.similar import SimilarPassages
 from openbooktranslation.placeholders import NestedMap, collapse_nested, expand_nested
 from openbooktranslation.storage.errors import InvalidTransition
 from openbooktranslation.storage.repository import BlockRecord, Repository
@@ -83,6 +85,7 @@ class TranslateStage:
         job_id: int,
         emit: Emit,
         notes: Mapping[str, str] | None = None,
+        embedder: Embedder | None = None,
     ) -> None:
         self.repo = repo
         self.engine = engine
@@ -92,6 +95,11 @@ class TranslateStage:
         self._emit = emit
         self.notes = dict(notes or {})
         """Reviewer notes per block id (a single-block retranslation); never stored."""
+        limit = config.stages.translate.context.similar_blocks
+        self.similar = (
+            SimilarPassages(repo, embedder, limit) if embedder is not None and limit > 0 else None
+        )
+        """Finds similar passages for the context (E17); ``None`` when off."""
 
     # ------------------------------------------------------------ public
 
@@ -196,16 +204,21 @@ class TranslateStage:
         ``valid``) when some answers are missing or broken."""
         settings = self.config.stages.translate
         texts = [block.source for block in blocks]
+        context = await build_context(
+            Chunk(tuple(blocks)), self.repo, settings.context.previous_blocks
+        )
+        similar: list[tuple[str, str]] = []
+        if self.similar is not None:
+            similar = [pair for pair in await self.similar.pairs(blocks) if pair not in context]
         system = render_translate_system(
             source_language=self.config.source_language,
             target_language=self.config.target_language,
             style_prompt=settings.style_prompt,
             style_notes=self.config.stages.analyze.style_notes,
             glossary=filter_glossary(self.glossary, texts),
+            similar_passages=bool(similar),
         )
-        context = await build_context(
-            Chunk(tuple(blocks)), self.repo, settings.context.previous_blocks
-        )
+        context = similar + context
         folded = {block.id: collapse_nested(block.source) for block in blocks}
         request = TranslationRequest(
             system=system,

@@ -2519,7 +2519,8 @@
                     "length_ratio",
                     "untranslated",
                     "glossary",
-                    "artifacts"
+                    "artifacts",
+                    "meaning"
                   ],
                   "type": "string"
                 },
@@ -4955,7 +4956,8 @@
                     "length_ratio",
                     "untranslated",
                     "glossary",
-                    "artifacts"
+                    "artifacts",
+                    "meaning"
                   ],
                   "type": "string"
                 },
@@ -5103,7 +5105,8 @@
                 "length_ratio",
                 "untranslated",
                 "glossary",
-                "artifacts"
+                "artifacts",
+                "meaning"
               ],
               "type": "string",
               "title": "Check"
@@ -5199,7 +5202,8 @@
                 "length_ratio",
                 "untranslated",
                 "glossary",
-                "artifacts"
+                "artifacts",
+                "meaning"
               ],
               "type": "string",
               "title": "Check"
@@ -5352,6 +5356,15 @@
             "maxLength": 10000,
             "title": "Style Notes",
             "default": ""
+          },
+          "sampling": {
+            "type": "string",
+            "enum": [
+              "openings",
+              "diverse"
+            ],
+            "title": "Sampling",
+            "default": "openings"
           }
         },
         "additionalProperties": false,
@@ -5766,6 +5779,13 @@
             "minimum": 0.0,
             "title": "Previous Blocks",
             "default": 3
+          },
+          "similar_blocks": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Similar Blocks",
+            "default": 0
           }
         },
         "additionalProperties": false,
@@ -5974,6 +5994,38 @@
           "tokens_done"
         ],
         "title": "DocumentOut"
+      },
+      "EmbeddingsConfig": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "none",
+              "ollama",
+              "onnx",
+              "fake"
+            ],
+            "title": "Provider",
+            "default": "none"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EmbeddingsConfig",
+        "description": "Where embeddings come from (E17): ``none`` (off), the user's ``ollama``, ``onnx`` (in\nprocess, the ``embed`` extra) or ``fake`` (tests and demos). They power the ``meaning``\nQA check, similar passages in the translate context and diverse sampling for the\nanalysis."
       },
       "EngineCapabilities": {
         "properties": {
@@ -6532,7 +6584,8 @@
               "length_ratio",
               "untranslated",
               "glossary",
-              "artifacts"
+              "artifacts",
+              "meaning"
             ],
             "title": "Check"
           },
@@ -7295,6 +7348,32 @@
         "title": "LoginOut",
         "description": "The result of ``POST /api/engines/{id}/login``. The app never sees the window's\noutput; it learns the result from ``GET /api/engines/{id}/health``."
       },
+      "MeaningCheckConfig": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "min_similarity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": -1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Similarity"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MeaningCheckConfig",
+        "description": "The ``meaning`` QA check: sentences omitted from or added to a translation, found by\naligning the sentences of both sides by their embeddings (needs ``embeddings``; E17)."
+      },
       "MetadataSuggestIn": {
         "properties": {
           "replace_edit": {
@@ -7565,12 +7644,14 @@
                 "enabled": false,
                 "max_total_tokens": 24000,
                 "sample_tokens": 600,
+                "sampling": "openings",
                 "style_notes": ""
               },
               "translate": {
                 "chunk_tokens": 2000,
                 "context": {
-                  "previous_blocks": 3
+                  "previous_blocks": 3,
+                  "similar_blocks": 0
                 },
                 "max_retries": 2,
                 "style_prompt": ""
@@ -7584,6 +7665,9 @@
                 },
                 "llm_pass": false,
                 "llm_scope": "findings",
+                "meaning": {
+                  "enabled": true
+                },
                 "min_detect_chars": 40
               }
             }
@@ -7612,6 +7696,12 @@
             "$ref": "#/components/schemas/SegmentationConfig",
             "default": {
               "skip_selectors": []
+            }
+          },
+          "embeddings": {
+            "$ref": "#/components/schemas/EmbeddingsConfig",
+            "default": {
+              "provider": "none"
             }
           }
         },
@@ -8224,6 +8314,12 @@
             "minimum": 1.0,
             "title": "Min Detect Chars",
             "default": 40
+          },
+          "meaning": {
+            "$ref": "#/components/schemas/MeaningCheckConfig",
+            "default": {
+              "enabled": true
+            }
           }
         },
         "additionalProperties": false,
@@ -8568,7 +8664,8 @@
               "enabled": false,
               "sample_tokens": 600,
               "max_total_tokens": 24000,
-              "style_notes": ""
+              "style_notes": "",
+              "sampling": "openings"
             }
           },
           "translate": {
@@ -8577,7 +8674,8 @@
               "chunk_tokens": 2000,
               "max_retries": 2,
               "context": {
-                "previous_blocks": 3
+                "previous_blocks": 3,
+                "similar_blocks": 0
               },
               "style_prompt": ""
             }
@@ -8593,7 +8691,10 @@
                 "min": 0.5,
                 "pairs": {}
               },
-              "min_detect_chars": 40
+              "min_detect_chars": 40,
+              "meaning": {
+                "enabled": true
+              }
             }
           }
         },
@@ -8735,7 +8836,8 @@
           "context": {
             "$ref": "#/components/schemas/ContextConfig",
             "default": {
-              "previous_blocks": 3
+              "previous_blocks": 3,
+              "similar_blocks": 0
             }
           },
           "style_prompt": {

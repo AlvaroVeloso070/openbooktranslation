@@ -18,6 +18,7 @@
 | [0014](0014-translated-title-and-export-file-names.md) | The engine suggests the title and authors in the target language (editable, stored per language); exports are named `<Title> - <Authors>.<ext>` | Accepted |
 | [0015](0015-web-ui-translations.md) | The web UI in English, Portuguese and Spanish: typed message catalogs (no i18n library), the language kept in the browser | Accepted |
 | [0016](0016-built-in-pdf-reader-pypdfium2.md) | Built-in PDF reader with pypdfium2 (core dependency); docling is used when the `pdf` extra is installed, `OBT_PDF_READER` forces one | Accepted |
+| [0017](0017-optional-embeddings-without-pytorch.md) | Optional multilingual embeddings from Ollama or ONNX Runtime (`embed` extra), no PyTorch: `meaning` QA check, similar passages, diverse sampling | Accepted |
 
 ## Format
 
