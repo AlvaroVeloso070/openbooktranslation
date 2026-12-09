@@ -13,9 +13,12 @@ local Ollama never goes through an HTTP proxy. There are no credentials to handl
   (estimated prompt tokens plus room for the answer): the book analysis sends a large
   sample. It never exceeds the model's own context length, read once per model with
   ``POST /api/show``; a request that cannot fit is refused with an actionable message.
+- ``GET /api/tags`` lists the installed models; :meth:`OllamaEngine.chat_models` (the model
+  picker) and ``health()`` leave out the embedding-only ones (``bge-m3``, ``nomic-embed-text``:
+  ``capabilities`` from ``POST /api/show`` without ``completion``), which cannot chat. A model
+  whose capabilities are unknown (an older Ollama) is kept.
 - The book analysis is split into calls of about :data:`ANALYSIS_BATCH_TOKENS` sample tokens
   (``analysis_batch_tokens`` capability): small models find more glossary terms that way.
-- ``GET /api/tags`` lists the installed models (``health()``).
 - ``POST /api/pull`` downloads a model, streaming its progress as JSON lines
   (:meth:`OllamaEngine.pull_model`, E15-5).
 - When Ollama is installed here but not running, ``health()`` says so (``can_start``) and the
@@ -45,7 +48,7 @@ import os
 import sys
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, NamedTuple, cast
 from urllib.parse import urlsplit
 
 import httpx2
@@ -99,6 +102,11 @@ AUTH_HINT = (
     "Ollama refused the request. For Ollama cloud models run `ollama signin`; if Ollama sits "
     "behind a proxy that needs a login, use a local Ollama instead."
 )
+CHAT_MODEL_HINT = (
+    "Embedding models (such as bge-m3 or nomic-embed-text) cannot translate. Pick a chat model "
+    f"(see `ollama list`), or install one with `ollama pull <model>` (e.g. "
+    f"`ollama pull {EXAMPLE_MODEL}`)."
+)
 CONTEXT_HINT = (
     "Lower the analysis sample (stages.analyze.max_total_tokens) or the chunk size "
     "(stages.translate.chunk_tokens), or pick a model with a longer context."
@@ -140,6 +148,45 @@ RECOMMENDED_MODEL_SIZE = "6.6 GB"
 RECOMMENDED_MODEL_DESCRIPTION = (
     "Gemma 4 E4B by Google: a small multilingual model that runs on most computers."
 )
+
+
+class _ModelShow(NamedTuple):
+    """What ``POST /api/show`` says about one model."""
+
+    context_length: int | None
+    capabilities: frozenset[str] | None
+    """``completion``, ``embedding``, ``tools``...; ``None`` when Ollama does not say."""
+
+    def chats(self) -> bool:
+        """Whether the model can answer ``/api/chat`` (assumed when unknown)."""
+        return self.capabilities is None or "completion" in self.capabilities
+
+
+_UNKNOWN_SHOW = _ModelShow(context_length=None, capabilities=None)
+
+
+def _parse_show(response: httpx2.Response) -> _ModelShow:
+    try:
+        data: Any = response.json() if response.status_code == 200 else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return _UNKNOWN_SHOW
+    entry = cast(dict[str, Any], data)
+    length: int | None = None
+    info = entry.get("model_info")
+    if isinstance(info, dict):
+        for key, value in cast(dict[str, Any], info).items():
+            if key.endswith(".context_length") and isinstance(value, int) and value > 0:
+                length = value
+                break
+    raw = entry.get("capabilities")
+    capabilities = (
+        frozenset(item for item in cast(list[Any], raw) if isinstance(item, str))
+        if isinstance(raw, list)
+        else None
+    )
+    return _ModelShow(context_length=length, capabilities=capabilities)
 
 
 class PullProgress(BaseModel):
@@ -308,8 +355,8 @@ class OllamaEngine:
         more; ``None``: never set it (Ollama's own setting applies)."""
         self.temperature = temperature
         """Sampling temperature; ``None``: the model's default."""
-        self._context_lengths: dict[str, int | None] = {}
-        """Model → its context length (``/api/show``), ``None`` when unknown."""
+        self._shown: dict[str, _ModelShow] = {}
+        """Model → what ``/api/show`` said about it (context length, capabilities)."""
         self.timeout = timeout
         self._transport = transport
         self._clock = clock
@@ -361,6 +408,21 @@ class OllamaEngine:
                 message=f"The model {wanted!r} is not installed in Ollama.",
                 hint=f"Run `ollama pull {wanted}`.",
             )
+        chat = await self._only_chat(names)
+        if not chat:
+            return EngineHealth(
+                status=HealthStatus.ERROR,
+                message="Ollama is running, but only embedding models are installed "
+                f"({', '.join(names[:_SHOWN_MODELS])}); translation needs a chat model.",
+                hint=CHAT_MODEL_HINT,
+            )
+        if wanted is not None and not any(_same_model(wanted, name) for name in chat):
+            return EngineHealth(
+                status=HealthStatus.ERROR,
+                message=f"The model {wanted!r} is an embedding model: it cannot translate.",
+                hint=CHAT_MODEL_HINT,
+            )
+        names = chat
         shown = ", ".join(names[:_SHOWN_MODELS])
         if len(names) > _SHOWN_MODELS:
             shown += f", … ({len(names)} models)"
@@ -423,6 +485,17 @@ class OllamaEngine:
             return _model_names(response.json())
         except ValueError:
             raise EngineUnavailable("Ollama sent invalid JSON.") from None
+
+    async def chat_models(self) -> list[str]:
+        """The installed models that can chat (embedding models left out), for the model picker.
+
+        Raises :class:`EngineUnavailable` like :meth:`installed_models`.
+        """
+        return await self._only_chat(await self.installed_models())
+
+    async def _only_chat(self, names: list[str]) -> list[str]:
+        shown = await asyncio.gather(*(self._show(name) for name in names))
+        return [name for name, show in zip(names, shown, strict=True) if show.chats()]
 
     async def pull_model(self, name: str) -> AsyncIterator[PullProgress]:
         """Download ``name`` into Ollama (``POST /api/pull``), yielding its progress.
@@ -532,25 +605,21 @@ class OllamaEngine:
 
     async def _context_length(self, model: str) -> int | None:
         """The model's context length (``POST /api/show``), cached; ``None`` when unknown."""
-        if model in self._context_lengths:
-            return self._context_lengths[model]
-        length: int | None = None
+        return (await self._show(model)).context_length
+
+    async def _show(self, model: str) -> _ModelShow:
+        """What ``POST /api/show`` says about ``model``, cached (unknown when it fails)."""
+        cached = self._shown.get(model)
+        if cached is not None:
+            return cached
         try:
             async with self._client(HEALTH_TIMEOUT_SECONDS) as client:
                 response = await client.post("/api/show", json={"model": model})
         except httpx2.TransportError:
-            return None  # not cached: asked again once Ollama answers
-        try:
-            info = response.json().get("model_info") if response.status_code == 200 else None
-        except (ValueError, AttributeError):
-            info = None
-        if isinstance(info, dict):
-            for key, value in cast(dict[str, Any], info).items():
-                if key.endswith(".context_length") and isinstance(value, int) and value > 0:
-                    length = value
-                    break
-        self._context_lengths[model] = length
-        return length
+            return _UNKNOWN_SHOW  # not cached: asked again once Ollama answers
+        shown = _parse_show(response)
+        self._shown[model] = shown
+        return shown
 
     async def _chat(
         self,
@@ -740,6 +809,11 @@ class OllamaEngine:
             )
         if status >= 500:
             return EngineUnavailable(f"Ollama error ({status}): {detail}")
+        if "does not support chat" in detail.lower():
+            return EngineError(
+                f"The Ollama model {model!r} is an embedding model: it cannot translate. "
+                + CHAT_MODEL_HINT
+            )
         if "context length" in detail.lower():
             return EngineError(f"Ollama error ({status}): {detail}. {CONTEXT_HINT}")
         return EngineError(f"Ollama error ({status}): {detail}")

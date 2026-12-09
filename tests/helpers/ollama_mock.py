@@ -66,7 +66,12 @@ def tags_response(names: list[str]) -> httpx2.Response:
     return httpx2.Response(200, json={"models": models})
 
 
-def show_response(context_length: int, *, family: str = "gemma3") -> httpx2.Response:
+def show_response(
+    context_length: int,
+    *,
+    family: str = "gemma3",
+    capabilities: tuple[str, ...] = ("completion",),
+) -> httpx2.Response:
     """A ``/api/show`` answer with the model's context length in ``model_info``."""
     return httpx2.Response(
         200,
@@ -77,9 +82,27 @@ def show_response(context_length: int, *, family: str = "gemma3") -> httpx2.Resp
                 f"{family}.attention.sliding_window": 1024,
                 f"{family}.context_length": context_length,
             },
-            "capabilities": ["completion"],
+            "capabilities": list(capabilities),
         },
     )
+
+
+EMBEDDING_SHOW = show_response(8192, family="bert", capabilities=("embedding",))
+"""What ``/api/show`` says about an embedding model such as ``bge-m3`` (it cannot chat)."""
+
+
+def show_by_model(
+    answers: dict[str, httpx2.Response],
+) -> Callable[[OllamaMock, httpx2.Request], httpx2.Response]:
+    """A ``/api/show`` answer per model (the request's ``model``); 404 for any other model."""
+
+    def answer(_: OllamaMock, request: httpx2.Request) -> httpx2.Response:
+        found = answers.get(json.loads(request.content)["model"])
+        if found is None:
+            return httpx2.Response(404, json={"error": "model not found"})
+        return httpx2.Response(found.status_code, headers=found.headers, content=found.content)
+
+    return answer
 
 
 def pull_response(events: list[dict[str, Any]], *, trailing: str = "") -> httpx2.Response:

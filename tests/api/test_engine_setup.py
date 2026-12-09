@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import os
 import shlex
 import sys
@@ -608,7 +609,8 @@ async def test_a_model_download_streams_progress_and_drops_the_cached_health(set
     status = (await setup.client.get("/api/engines/ollama/models/pull")).json()
     assert status["status"] == "succeeded"
     assert (await setup.client.get("/api/engines/ollama/health")).json()["cached"] is False
-    assert setup.ollama.bodies()[-1] == {"model": "gemma3:4b", "stream": True}
+    pulls = [r for r in setup.ollama.requests if r.url.path == "/api/pull"]
+    assert [json.loads(r.content) for r in pulls] == [{"model": "gemma3:4b", "stream": True}]
 
 
 async def test_a_failed_download_reports_ollamas_error(setup: Setup) -> None:

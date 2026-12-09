@@ -7,8 +7,9 @@ checked against them.
   is the engine's default model.
 - ``codex-cli`` and ``gemini-cli``: static lists holding the CLI's own default (``default`` for
   Codex, ``auto`` for Gemini) and, for Gemini, the aliases the CLI understands.
-- ``ollama``: the models installed in the user's Ollama (``GET /api/tags``); when Ollama cannot
-  be reached the list is empty and ``unavailable_reason`` says why.
+- ``ollama``: the chat models installed in the user's Ollama (``GET /api/tags``, embedding
+  models left out); when Ollama cannot be reached the list is empty and ``unavailable_reason``
+  says why.
 - ``fake``: one model.
 """
 
@@ -80,7 +81,7 @@ STATIC_MODELS: dict[str, tuple[ModelInfo, ...]] = {
 class ListsInstalledModels(Protocol):
     """An engine whose models are only known at runtime (Ollama)."""
 
-    async def installed_models(self) -> list[str]: ...
+    async def chat_models(self) -> list[str]: ...
 
 
 async def engine_models(info: EngineInfo) -> ModelList:
@@ -96,7 +97,7 @@ async def engine_models(info: EngineInfo) -> ModelList:
     if not isinstance(engine, ListsInstalledModels):
         return ModelList(engine=info.id, models=[])
     try:
-        names = await engine.installed_models()
+        names = await engine.chat_models()
     except EngineError as exc:
         return ModelList(engine=info.id, models=[], unavailable_reason=exc.message)
     default: object = getattr(engine, "default_model", None)

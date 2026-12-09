@@ -33,6 +33,7 @@ from openbooktranslation.engines.locate import LocatedTool
 from openbooktranslation.engines.ollama import (
     ANALYSIS_BATCH_TOKENS,
     AUTH_HINT,
+    CHAT_MODEL_HINT,
     CONTEXT_HINT,
     DEFAULT_NUM_CTX,
     DEFAULT_TEMPERATURE,
@@ -47,8 +48,10 @@ from openbooktranslation.engines.ollama import (
 )
 from openbooktranslation.pipeline.config import AnalyzeStage
 from tests.helpers.ollama_mock import (
+    EMBEDDING_SHOW,
     OllamaMock,
     chat_response,
+    show_by_model,
     show_response,
     tags_response,
     unload_response,
@@ -317,6 +320,31 @@ async def test_without_num_ctx_the_window_is_left_to_ollama() -> None:
     assert "num_ctx" not in mock.bodies()[0]["options"]
 
 
+async def test_an_embedding_model_is_refused_with_what_to_do() -> None:
+    detail = '"bge-m3:latest" does not support chat'
+    mock = OllamaMock(chat=httpx2.Response(400, json={"error": detail}))
+
+    with pytest.raises(EngineError) as info:
+        await engine_for(mock, default_model="bge-m3:latest").translate(REQUEST)
+
+    assert type(info.value) is EngineError
+    assert info.value.message.startswith(
+        "The Ollama model 'bge-m3:latest' is an embedding model: it cannot translate."
+    )
+    assert info.value.message.endswith(CHAT_MODEL_HINT)
+
+
+async def test_the_context_length_and_capabilities_are_read_once_per_model() -> None:
+    mock = OllamaMock(tags=tags_response(["gemma3"]), chat=TERMS, show=show_response(131072))
+    engine = engine_for(mock)
+
+    assert await engine.chat_models() == ["gemma3"]
+    await engine.complete_json("S", BIG_USER, Terms)
+
+    assert paths(mock) == ["/api/tags", "/api/show", "/api/chat"]
+    assert mock.bodies()[-1]["options"]["num_ctx"] == 40960
+
+
 async def test_ollama_context_errors_tell_what_to_change() -> None:
     detail = (
         "the prompt is longer than the context length currently available to the model; "
@@ -450,6 +478,48 @@ async def test_health_tagged_default_model_must_match_exactly() -> None:
     assert (await engine_for(mock, default_model="gemma3:27b").health()).status is (
         HealthStatus.ERROR
     )
+
+
+async def test_health_lists_only_the_chat_models() -> None:
+    mock = OllamaMock(
+        tags=tags_response(["gemma3:latest", "bge-m3:latest"]),
+        show=show_by_model(
+            {"gemma3:latest": show_response(131072), "bge-m3:latest": EMBEDDING_SHOW}
+        ),
+    )
+
+    health = await engine_for(mock).health()
+
+    assert health.status is HealthStatus.OK
+    assert health.message == "Ollama is running. Installed models: gemma3:latest."
+
+
+async def test_health_with_only_embedding_models_asks_for_a_chat_model() -> None:
+    mock = OllamaMock(tags=tags_response(["bge-m3:latest"]), show=EMBEDDING_SHOW)
+
+    health = await engine_for(mock, default_model=None).health()
+
+    assert health.status is HealthStatus.ERROR
+    assert health.message == (
+        "Ollama is running, but only embedding models are installed (bge-m3:latest); "
+        "translation needs a chat model."
+    )
+    assert health.hint == CHAT_MODEL_HINT
+
+
+async def test_health_an_embedding_default_model_cannot_translate() -> None:
+    mock = OllamaMock(
+        tags=tags_response(["gemma3:latest", "bge-m3:latest"]),
+        show=show_by_model(
+            {"gemma3:latest": show_response(131072), "bge-m3:latest": EMBEDDING_SHOW}
+        ),
+    )
+
+    health = await engine_for(mock, default_model="bge-m3").health()
+
+    assert health.status is HealthStatus.ERROR
+    assert health.message == "The model 'bge-m3' is an embedding model: it cannot translate."
+    assert health.hint == CHAT_MODEL_HINT
 
 
 async def test_health_no_models_installed() -> None:
