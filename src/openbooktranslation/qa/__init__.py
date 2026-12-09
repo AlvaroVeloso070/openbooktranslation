@@ -8,7 +8,9 @@ Every check is a pure function ``check(item, context) -> list[Finding]``:
   ``lingua``) to be in the source language;
 - :mod:`.glossary`: a glossary term occurs in the source but its rendering is missing;
 - :mod:`.artifacts`: leftover JSON, code fences or markup in the translation;
-- :mod:`.meaning` (async, needs an embedder; E17): sentences omitted or added.
+- :mod:`.dialogue`: a paragraph of dialogue punctuated against the book's dialogue style;
+- :mod:`.meaning` (async, needs an embedder; E17): sentences omitted or added, and
+  translations shifted to a neighbouring paragraph (``alignment``).
 
 :func:`run_checks` runs the synchronous ones; :func:`~.meaning.check_meaning` runs over a
 batch. Storing findings is the review stage's job.

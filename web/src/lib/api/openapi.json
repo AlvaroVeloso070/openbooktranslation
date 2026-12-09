@@ -3126,7 +3126,9 @@
                     "untranslated",
                     "glossary",
                     "artifacts",
-                    "meaning"
+                    "dialogue",
+                    "meaning",
+                    "alignment"
                   ],
                   "type": "string"
                 },
@@ -5606,7 +5608,9 @@
                     "untranslated",
                     "glossary",
                     "artifacts",
-                    "meaning"
+                    "dialogue",
+                    "meaning",
+                    "alignment"
                   ],
                   "type": "string"
                 },
@@ -5755,7 +5759,9 @@
                 "untranslated",
                 "glossary",
                 "artifacts",
-                "meaning"
+                "dialogue",
+                "meaning",
+                "alignment"
               ],
               "type": "string",
               "title": "Check"
@@ -5852,7 +5858,9 @@
                 "untranslated",
                 "glossary",
                 "artifacts",
-                "meaning"
+                "dialogue",
+                "meaning",
+                "alignment"
               ],
               "type": "string",
               "title": "Check"
@@ -6082,6 +6090,21 @@
             "type": "string",
             "title": "Style Notes"
           },
+          "dialogue": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dashes",
+                  "quotes"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dialogue"
+          },
           "sampled_blocks": {
             "type": "integer",
             "title": "Sampled Blocks"
@@ -6145,6 +6168,21 @@
             "maxLength": 10000,
             "title": "Style Notes",
             "default": ""
+          },
+          "dialogue": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dashes",
+                  "quotes"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dialogue"
           },
           "sampling": {
             "type": "string",
@@ -7501,7 +7539,9 @@
               "untranslated",
               "glossary",
               "artifacts",
-              "meaning"
+              "dialogue",
+              "meaning",
+              "alignment"
             ],
             "title": "Check"
           },

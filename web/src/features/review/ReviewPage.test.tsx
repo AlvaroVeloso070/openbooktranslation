@@ -499,12 +499,26 @@ describe('Review', () => {
     await user.click(screen.getByRole('radio', { name: /Corrected/ }))
     reach(1)
     await waitFor(() => expect(paragraph('0001-00002')).toBeInTheDocument())
-    await user.click(paragraph('0001-00002'))
-    await user.click(screen.getByRole('button', { name: 'Show changes' }))
+    // The changes show in every corrected paragraph, without opening it.
+    const changes = screen.getByRole('switch', { name: 'Show changes' })
+    expect(changes).toBeChecked()
     expect(paragraph('0001-00002').querySelector('del')).toHaveTextContent('viu')
     expect(paragraph('0001-00002').querySelector('ins')).toHaveTextContent('avistou')
+    // A paragraph can hide its own.
+    await user.click(paragraph('0001-00002'))
+    await user.click(within(paragraph('0001-00002')).getByRole('button', { name: 'Hide changes' }))
+    expect(paragraph('0001-00002').querySelector('del')).toBeNull()
+    await user.click(within(paragraph('0001-00002')).getByRole('button', { name: 'Show changes' }))
+    expect(paragraph('0001-00002').querySelector('ins')).toHaveTextContent('avistou')
+    // The switch turns them off for all.
+    await user.click(changes)
+    expect(changes).not.toBeChecked()
+    expect(paragraph('0001-00002').querySelector('del')).toBeNull()
+    expect(paragraph('0001-00002')).toHaveTextContent('avistou')
 
     await user.click(screen.getByRole('radio', { name: 'All' }))
+    // "All" shows the corrected text as it is: the switch is only in the filters about fixes.
+    expect(screen.queryByRole('switch', { name: 'Show changes' })).toBeNull()
     await user.type(screen.getByRole('searchbox', { name: 'Search the text' }), 'correu 4')
     await waitFor(() => expect(paragraph('0001-00004')).toBeInTheDocument())
     expect(paragraph('0000-00004')).toBeInTheDocument()
@@ -514,6 +528,34 @@ describe('Review', () => {
     expect(await screen.findByText('Checked 9 paragraphs: 2 findings in 1.')).toBeInTheDocument()
     expect(server.calls(`POST ${BASE}/qa`)).toHaveLength(1)
     await waitFor(() => expect(server.calls(`GET ${BASE}/findings`)).toHaveLength(2))
+  })
+
+  it('says when a paragraph the review corrected is still flagged', async () => {
+    const revision = {
+      old_text: 'A lebre correu.',
+      new_text: 'A lebre correu muito.',
+      job_id: 1,
+      engine: 'fake',
+      model: 'm',
+      created_at: '2026-12-04T10:00:00Z',
+    }
+    stored[1][3] = block(3, { revision, translation: 'A lebre correu muito.', spans: [], findings: [finding('0001-00003', { check: 'meaning' })] }, 1)
+    serve()
+    const { user } = await openReview()
+    reach(1)
+    await waitFor(() => expect(paragraph('0001-00003')).toBeInTheDocument())
+
+    // The other correction has nothing left to flag.
+    expect(paragraph('0001-00002')).toHaveTextContent('Corrected')
+    expect(paragraph('0001-00002')).not.toHaveTextContent('still flagged')
+    expect(paragraph('0001-00003')).toHaveTextContent('Corrected, still flagged')
+    await user.click(paragraph('0001-00003'))
+    expect(await within(paragraph('0001-00003')).findByText('Corrected by the review, but the checks still flag it')).toBeInTheDocument()
+
+    // "Needs attention" shows what the review changed too, without opening the paragraph.
+    await user.click(screen.getByRole('radio', { name: /Needs attention/ }))
+    reach(1)
+    await waitFor(() => expect(paragraph('0001-00003').querySelector('ins')).toHaveTextContent('muito'))
   })
 
   it('speaks the chosen language, and follows a change while open', async () => {

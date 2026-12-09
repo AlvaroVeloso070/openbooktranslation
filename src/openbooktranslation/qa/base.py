@@ -13,6 +13,7 @@ from openbooktranslation.embeddings.base import Embedder
 from openbooktranslation.model import InlineSpan
 from openbooktranslation.pipeline.config import (
     AUTO_LANGUAGE,
+    DialogueStyle,
     LengthRatioConfig,
     MeaningCheckConfig,
 )
@@ -21,10 +22,17 @@ from openbooktranslation.placeholders import strip_placeholders
 
 Severity = Literal["info", "warning", "error"]
 CheckName = Literal[
-    "placeholders", "length_ratio", "untranslated", "glossary", "artifacts", "meaning"
+    "placeholders",
+    "length_ratio",
+    "untranslated",
+    "glossary",
+    "artifacts",
+    "dialogue",
+    "meaning",
+    "alignment",
 ]
 CHECK_NAMES: tuple[CheckName, ...] = get_args(CheckName)
-EMBEDDING_CHECKS: tuple[CheckName, ...] = ("meaning",)
+EMBEDDING_CHECKS: tuple[CheckName, ...] = ("meaning", "alignment")
 """Checks that need an embedder and run over a batch (not in :data:`~.runner.CHECKS`)."""
 
 _SPACES = re.compile(r"\s+")
@@ -43,8 +51,10 @@ class Finding(BaseModel):
     data: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
     """The facts behind the message, per check: ``glossary`` {term, rendering};
     ``length_ratio`` {ratio, min, max}; ``placeholders`` {missing, extra};
-    ``untranslated`` {detected_language}; ``artifacts`` {match}; ``meaning`` {kind, sentence,
-    similarity, threshold}."""
+    ``untranslated`` {detected_language}; ``artifacts`` {match}; ``dialogue`` {expected,
+    found}; ``meaning`` {kind, sentence,
+    similarity, threshold}; ``alignment`` {direction, similarity, neighbour_similarity,
+    threshold}."""
 
 
 @dataclass(frozen=True)
@@ -57,6 +67,9 @@ class QAInput:
     translation: str
     """Translation with placeholders."""
     spans: Sequence[InlineSpan] = ()
+    position: tuple[int, int] | None = None
+    """``(document index, seq)``: lets the ``meaning`` check compare a block with its
+    neighbours (a translation shifted to the next or previous paragraph)."""
 
 
 @dataclass(frozen=True)
@@ -70,6 +83,8 @@ class QAContext:
     length_ratio: LengthRatioConfig = field(default_factory=LengthRatioConfig)
     min_detect_chars: int = 40
     """Language detection is skipped for translations shorter than this."""
+    dialogue: DialogueStyle | None = None
+    """The book's dialogue punctuation (``stages.analyze.dialogue``); ``None``: not checked."""
     meaning: MeaningCheckConfig = field(default_factory=MeaningCheckConfig)
     embedder: Embedder | None = None
     """Runs the ``meaning`` check (E17) when set and ``meaning.enabled``."""

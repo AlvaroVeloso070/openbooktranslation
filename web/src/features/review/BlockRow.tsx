@@ -40,7 +40,8 @@ export interface RowActions {
   save: (b: BlockOut, text: string) => Promise<PlaceholderProblem[] | null>
   retranslate: (b: BlockOut, request: RetranslateRequest) => void
   ask: (id: string, open: boolean) => void
-  diff: (id: string) => void
+  /** Show or hide what the review pass changed in this paragraph. */
+  diff: (id: string, show: boolean) => void
   dismiss: (b: BlockOut, f: FindingOut) => void
   undismiss: (b: BlockOut, f: FindingOut) => void
 }
@@ -147,7 +148,7 @@ function Tags({ b, findings }: { b: BlockOut; findings: FindingOut[] }) {
   if (b.revision)
     tags.push(
       <span key="rev" className="text-muted-foreground">
-        <Sparkles /> {t.corrected}
+        <Sparkles /> {findings.length > 0 ? t.correctedFlagged : t.corrected}
       </span>,
     )
   if (b.findings.some((f) => f.dismissed && f.dismissal?.by === 'review'))
@@ -225,9 +226,9 @@ function Details(props: RowProps & { findings: FindingOut[] }) {
       {b.revision && (
         <Note
           icon={<Sparkles className="text-muted-foreground" />}
-          label={t.correctedByReview}
+          label={findings.length > 0 ? t.correctedByReviewFlagged : t.correctedByReview}
           action={
-            <Button variant="ghost" size="xs" onClick={() => actions.diff(b.id)} aria-pressed={diff}>
+            <Button variant="ghost" size="xs" onClick={() => actions.diff(b.id, !diff)} aria-pressed={diff}>
               {diff ? t.hideChanges : t.showChanges}
             </Button>
           }

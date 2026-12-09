@@ -436,6 +436,7 @@ def analysis(_system: str, _user: str, _schema: object) -> dict[str, Any]:
             {"term": "Crow", "translation": "Corvo", "kind": "term"},
         ],
         "style_notes": "Plain fable prose.",
+        "dialogue": "dashes",
     }
 
 
@@ -458,6 +459,7 @@ def test_analyze_command_fills_the_glossary(
     assert "  + Fox -> Raposa (name)\n" in result.stdout
     assert "  + Crow -> Corvo (term)\n" in result.stdout
     assert "Style notes: Plain fable prose." in result.stdout
+    assert "Dialogue: dashes" in result.stdout
     assert "glossary.yaml" in result.stdout
     glossary = yaml.safe_load((project_dir(data_dir) / "glossary.yaml").read_text("utf-8"))
     assert {"term": "Fox", "translation": "Raposa", "kind": "name", "source": "analyze"} in glossary

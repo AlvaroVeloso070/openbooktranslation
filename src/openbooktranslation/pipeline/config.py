@@ -112,6 +112,9 @@ class EngineConfig(_Section):
 
 MAX_STYLE_NOTES_CHARS = 10_000
 
+DialogueStyle = Literal["dashes", "quotes"]
+"""How a translation punctuates dialogue: lines opened with a dash (—), or quotation marks."""
+
 
 class AnalyzeStage(_Section):
     """Glossary and style analysis before translating (E07)."""
@@ -128,6 +131,10 @@ class AnalyzeStage(_Section):
     ``None``: the engine's own choice (Ollama splits, the others send one call)."""
     style_notes: str = Field(default="", max_length=MAX_STYLE_NOTES_CHARS)
     """Style notes written by the analysis (editable); the translate prompt includes them."""
+    dialogue: DialogueStyle | None = None
+    """The dialogue punctuation of the whole translation, chosen by the analysis (editable):
+    the translate and review prompts require it and the ``dialogue`` check flags the
+    paragraphs that do not follow it. ``None``: no rule."""
     sampling: Literal["openings", "diverse"] = "openings"
     """``openings``: headings and the start of each chapter. ``diverse`` (needs
     ``embeddings``): the same openings, then varied passages from anywhere in the book up to

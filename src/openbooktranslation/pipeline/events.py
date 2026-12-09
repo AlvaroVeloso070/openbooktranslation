@@ -40,8 +40,9 @@ EventType = Literal[
 ]
 """``stage.*`` report the analyze and review stages of a job (E07) and its title and authors
 suggestion (E16, ``metadata``) in ``data.stage``; ``chunk.revised`` lists the blocks the LLM
-review pass corrected; ``review.progress`` follows that pass: ``done`` of ``total`` blocks sent,
-``blocks`` in the last chunk (0 at the start) and ``corrected`` so far."""
+review pass corrected; ``review.progress`` follows that pass: ``done`` of ``total`` blocks sent
+(the follow-up round adds its blocks to ``total``), ``blocks`` in the last chunk (0 at the start
+of a round) and ``corrected`` blocks so far."""
 
 PROGRESS_EVENTS: frozenset[EventType] = frozenset(
     {"job.progress", "chunk.completed", "chunk.failed", "chunk.revised", "review.progress"}

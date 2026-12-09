@@ -952,7 +952,9 @@ class JobManager:
             added=len(result.added),
             proposed=result.proposed,
         )
-        analyze = config.stages.analyze.model_copy(update={"style_notes": result.style_notes})
+        analyze = config.stages.analyze.model_copy(
+            update={"style_notes": result.style_notes, "dialogue": result.dialogue}
+        )
         stages = config.stages.model_copy(update={"analyze": analyze})
         return config.model_copy(update={"stages": stages})
 
@@ -1027,6 +1029,8 @@ class JobManager:
             revised=len(result.revised),
             confirmed=len(result.confirmed),
             discarded=len(result.discarded),
+            followup=result.followup_sent,
+            unresolved=len(result.unresolved),
         )
         return "stopped" if result.stopped else "completed"
 

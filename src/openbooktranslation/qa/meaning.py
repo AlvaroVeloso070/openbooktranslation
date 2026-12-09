@@ -1,4 +1,5 @@
-"""The ``meaning`` check: sentences omitted from, or added to, a translation (E17).
+"""The ``meaning`` check: sentences omitted from, or added to, a translation (E17); and the
+``alignment`` check: translations that belong to a neighbouring block.
 
 Unlike the other checks it needs an embedder, so it is async and runs over a batch of blocks
 (:func:`check_meaning`), embedding all their sentences in one go.
@@ -24,6 +25,17 @@ sentence an **addition**, and a source and a translation sentence left out at th
 are a **mismatch**. Unpaired sentences shorter than :data:`MIN_SENTENCE_CHARS` are not
 reported.
 
+**Shifted blocks.** A model that drifts while translating a chunk can give each block the
+translation of its neighbour (every id answered, so nothing else notices). Each block, short
+ones included, is also compared as a whole (the mean of its sentence vectors) with the source of
+the blocks next to it in the same document. When a neighbour's source is above the threshold
+and matches the translation better than the block's own source by a margin (per model,
+:func:`resolve_shift_margin`), and the
+next or the previous block leans the same way (a shift moves a run of blocks; one block alone
+is more likely an odd rendering), the block gets one ``alignment`` finding, an error, instead of
+its sentence findings: it should be retranslated. It is a check of its own so that a ``meaning``
+finding marked as fine (by the user or the review) does not hide it.
+
 The threshold is per model (:data:`MODEL_THRESHOLDS`). It is measured by the E17-0 spike
 (``scripts/embedding_spike.py``) for the models the spike names, estimated for the others, and
 can be overridden with ``stages.review.meaning.min_similarity``.
@@ -36,7 +48,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from openbooktranslation.embeddings.base import Embedder, Vector, cosine
+from openbooktranslation.embeddings.base import Embedder, Vector, cosine, mean_vector
 from openbooktranslation.pipeline.config import MeaningCheckConfig
 from openbooktranslation.qa.base import Finding, QAInput, plain_text
 from openbooktranslation.qa.sentences import MIN_SENTENCE_CHARS, split_sentences
@@ -45,8 +57,19 @@ MIN_SOURCE_CHARS = 20
 """Blocks whose plain source is shorter than this are not checked (headings, labels)."""
 MAX_FINDINGS_PER_BLOCK = 3
 MAX_QUOTE_CHARS = 160
+SHIFT_MARGIN = 0.10
+"""How much better a neighbour's source must match a translation than its own source (MiniLM
+on a real shifted chapter: own 0.1-0.7, neighbour 0.6-0.95)."""
+MODEL_SHIFT_MARGINS: dict[str, float] = {
+    # E5 squeezes every similarity into a narrow, high band: at 0.10 it found 4 of the 29
+    # shifted blocks of that chapter, at 0.03 28 (no false alarm in it nor in a whole
+    # unshifted novel; MiniLM and bge-m3 find all 29 at any margin from 0.02 to 0.10).
+    "onnx:multilingual-e5-small": 0.03,
+}
+"""Shift margins that differ from :data:`SHIFT_MARGIN`, per model family."""
 
 Kind = Literal["omission", "addition", "mismatch"]
+Direction = Literal["next", "previous"]
 
 MODEL_THRESHOLDS: dict[str, float] = {
     # Measured (E17-0, en->pt/es, 2026-12-08): midway between the edited sentences' median
@@ -71,6 +94,11 @@ def _family(model_id: str) -> str:
     if provider == "ollama":
         name = name.split(":", 1)[0]
     return f"{provider}:{name}" if provider != "fake" else "fake"
+
+
+def resolve_shift_margin(model_id: str) -> float:
+    """The margin by which a neighbour must beat a block's own source (``alignment``)."""
+    return MODEL_SHIFT_MARGINS.get(_family(model_id), SHIFT_MARGIN)
 
 
 def resolve_threshold(model_id: str, config: MeaningCheckConfig) -> float:
@@ -99,6 +127,79 @@ def _prepare(item: QAInput) -> _Prepared | None:
     if len(source) < MIN_SOURCE_CHARS or not translation or source == translation:
         return None
     return _Prepared(item.block_id, split_sentences(source), split_sentences(translation))
+
+
+@dataclass(frozen=True)
+class Shift:
+    """A translation that matches a neighbouring block's source better than its own."""
+
+    direction: Direction
+    similarity: float
+    """Of the translation to its own source."""
+    neighbour_similarity: float
+    """Of the translation to the neighbour's source."""
+
+
+@dataclass(frozen=True)
+class _Positioned:
+    """A block as the alignment check sees it: short ones included (a heading or a short
+    line can be part of a shifted run, or be where a shifted translation belongs)."""
+
+    block_id: str
+    source: list[str]
+    translation: list[str]
+    """Empty when the block has no translation of its own to judge."""
+
+
+def _positioned(items: Sequence[QAInput]) -> dict[tuple[int, int], _Positioned]:
+    blocks: dict[tuple[int, int], _Positioned] = {}
+    for item in items:
+        source = plain_text(item.source)
+        if item.position is None or not source:
+            continue
+        translation = plain_text(item.translation)
+        judged = translation and translation != source
+        blocks[item.position] = _Positioned(
+            item.block_id,
+            split_sentences(source) or [source],
+            (split_sentences(translation) or [translation]) if judged else [],
+        )
+    return blocks
+
+
+def find_shifts(
+    blocks: dict[tuple[int, int], _Positioned],
+    vectors: dict[str, Vector],
+    threshold: float,
+    margin: float = SHIFT_MARGIN,
+) -> dict[str, Shift]:
+    """The blocks whose translation belongs to a neighbour (see the module docstring)."""
+    sources = {
+        position: mean_vector([vectors[sentence] for sentence in block.source])
+        for position, block in blocks.items()
+    }
+    leaning: dict[tuple[int, int], tuple[str, Shift]] = {}
+    for (document, seq), block in blocks.items():
+        if not block.translation:
+            continue
+        translation = mean_vector([vectors[sentence] for sentence in block.translation])
+        own = cosine(translation, sources[document, seq])
+        best: Shift | None = None
+        sides: tuple[tuple[Direction, int], ...] = (("next", seq + 1), ("previous", seq - 1))
+        for direction, neighbour in sides:
+            vector = sources.get((document, neighbour))
+            similarity = -1.0 if vector is None else cosine(translation, vector)
+            leans = similarity >= threshold and similarity - own >= margin
+            if leans and (best is None or similarity > best.neighbour_similarity):
+                best = Shift(direction, own, similarity)
+        if best is not None:
+            leaning[document, seq] = (block.block_id, best)
+    shifts: dict[str, Shift] = {}
+    for (document, seq), (block_id, shift) in leaning.items():
+        neighbours = (leaning.get((document, seq - 1)), leaning.get((document, seq + 1)))
+        if any(other is not None and other[1].direction == shift.direction for other in neighbours):
+            shifts[block_id] = shift
+    return shifts
 
 
 @dataclass(frozen=True)
@@ -182,6 +283,13 @@ def _quote(sentence: str) -> str:
     return sentence[: MAX_QUOTE_CHARS - 1].rstrip() + "…"
 
 
+def _shift_message(shift: Shift) -> str:
+    return (
+        f"This translation seems to belong to the {shift.direction} paragraph of the original, "
+        "not to this one: the paragraphs around it may be misaligned. Retranslate it."
+    )
+
+
 def _message(entry: Unpaired) -> str:
     quote = _quote(entry.sentence)
     match entry.kind:
@@ -202,37 +310,69 @@ async def check_meaning(
     embedder: Embedder,
     config: MeaningCheckConfig,
 ) -> list[Finding]:
-    """The ``meaning`` findings of ``items``, block by block in the given order. Raises
-    :class:`~openbooktranslation.embeddings.errors.EmbeddingError` when embedding fails."""
-    prepared = [entry for entry in map(_prepare, items) if entry is not None]
+    """The ``meaning`` and ``alignment`` findings of ``items``, block by block in the given
+    order. Raises :class:`~openbooktranslation.embeddings.errors.EmbeddingError` when
+    embedding fails."""
+    prepared = {entry.block_id: entry for entry in map(_prepare, items) if entry is not None}
+    positioned = _positioned(items)
     texts = list(
         dict.fromkeys(
-            text
-            for entry in prepared
-            for text in (*_units(entry.source), *_units(entry.translation))
+            [
+                *(
+                    text
+                    for entry in prepared.values()
+                    for text in (*_units(entry.source), *_units(entry.translation))
+                ),
+                *(
+                    sentence
+                    for block in positioned.values()
+                    for sentence in (*block.source, *block.translation)
+                ),
+            ]
         )
     )
-    if not texts:
+    if not texts or not (prepared or any(b.translation for b in positioned.values())):
         return []
     vectors = dict(zip(texts, await embedder.embed(texts), strict=True))
     threshold = resolve_threshold(embedder.model_id, config)
+    shifts = find_shifts(positioned, vectors, threshold, resolve_shift_margin(embedder.model_id))
     findings: list[Finding] = []
-    for entry in prepared:
+    for item in items:
+        shift = shifts.get(item.block_id)
+        if shift is not None:
+            findings.append(
+                Finding(
+                    block_id=item.block_id,
+                    check="alignment",
+                    severity="error",
+                    message=_shift_message(shift),
+                    data={
+                        "direction": shift.direction,
+                        "similarity": round(shift.similarity, 3),
+                        "neighbour_similarity": round(shift.neighbour_similarity, 3),
+                        "threshold": round(threshold, 3),
+                    },
+                )
+            )
+            continue
+        entry = prepared.get(item.block_id)
+        if entry is None:
+            continue
         unpaired = align(entry.source, entry.translation, vectors, threshold)
-        worst = sorted(unpaired, key=lambda item: item.similarity)[:MAX_FINDINGS_PER_BLOCK]
+        worst = sorted(unpaired, key=lambda u: u.similarity)[:MAX_FINDINGS_PER_BLOCK]
         findings.extend(
             Finding(
                 block_id=entry.block_id,
                 check="meaning",
                 severity="warning",
-                message=_message(item),
+                message=_message(unpaired_item),
                 data={
-                    "kind": item.kind,
-                    "sentence": item.sentence,
-                    "similarity": round(item.similarity, 3),
+                    "kind": unpaired_item.kind,
+                    "sentence": unpaired_item.sentence,
+                    "similarity": round(unpaired_item.similarity, 3),
                     "threshold": round(threshold, 3),
                 },
             )
-            for item in worst
+            for unpaired_item in worst
         )
     return findings

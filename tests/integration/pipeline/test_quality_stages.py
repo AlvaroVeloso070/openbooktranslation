@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -34,7 +35,7 @@ from openbooktranslation.pipeline.stages.review import (
     qa_context,
     run_qa,
 )
-from openbooktranslation.storage.project import Project
+from openbooktranslation.storage.project import Project, ProjectStore
 from openbooktranslation.storage.repository import JobStatus, TranslationStatus
 from tests.helpers.engines import JsonEngine
 
@@ -99,6 +100,7 @@ ANALYSIS = {
         {"term": "Gamma", "translation": "Gama", "kind": "place"},
     ],
     "style_notes": "  Dry, formal narrator.  ",
+    "dialogue": "dashes",
 }
 TITLE = {"title": "Um e Dois", "authors": []}
 """The title suggestion (E16) a job asks for after the analysis."""
@@ -138,6 +140,40 @@ async def test_analysis_merges_terms_and_stores_style_notes(md_project: Project)
     assert "Alpha bold word." in payload["chapters"][0]["text"]
     system = engine.json_calls[0][0]
     assert "into pt-BR" in system
+
+
+async def test_analysis_stores_the_dialogue_style_and_base_form_renderings(
+    md_project: Project,
+) -> None:
+    answer = {
+        "terms": [
+            {"term": "Gamma", "translation": "O Gama", "kind": "place"},
+            {"term": "Beta", "translation": "Padre Beta", "note": "A priest.", "kind": "name"},
+        ],
+        "style_notes": "",
+        "dialogue": "dashes",
+    }
+
+    outcome = await run_analysis(md_project, scripted(answer), md_project.load_pipeline())
+
+    glossary = md_project.load_glossary()
+    assert [(e.term, e.translation) for e in glossary] == [("Gamma", "Gama"), ("Beta", "Beta")]
+    assert glossary[1].note.startswith("A priest. Proposed as \u201cPadre Beta\u201d")
+    assert outcome.dialogue == "dashes"
+    assert md_project.load_pipeline().stages.analyze.dialogue == "dashes"
+
+
+async def test_an_analysis_without_a_dialogue_style_keeps_the_existing_one(
+    md_project: Project,
+) -> None:
+    set_stages(md_project, analyze={"dialogue": "quotes"})
+
+    outcome = await run_analysis(
+        md_project, scripted({"terms": [], "style_notes": ""}), md_project.load_pipeline()
+    )
+
+    assert outcome.dialogue == "quotes"
+    assert md_project.load_pipeline().stages.analyze.dialogue == "quotes"
 
 
 async def test_empty_style_notes_keep_the_existing_ones(md_project: Project) -> None:
@@ -487,6 +523,7 @@ async def test_a_job_analyzes_first_once_and_uses_the_style_notes(
     assert [schema for _, _, schema in engine.json_log] == [AnalysisResult, BookMetadataResult]
     # The translate requests carry the new style notes and the analysis' glossary.
     assert all("Dry, formal narrator." in req.system for req in engine.log)
+    assert all("open each line of dialogue with an em dash" in req.system for req in engine.log)
     assert any("- Beta → Bê (a person)" in req.system for req in engine.log)
 
     await md_project.repo.requeue([BETA])
@@ -571,6 +608,33 @@ async def test_qa_context_falls_back_to_the_book_language(epub_project: Project)
     assert context.target_language == "pt-BR"
 
 
+async def test_qa_flags_dialogue_against_the_books_style(
+    store: ProjectStore, tmp_path: Path
+) -> None:
+    source = tmp_path / "in" / "talk.md"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        "# One\n\n\u201cYes,\u201d she said.\n\n\u201cNo,\u201d he said.\n", encoding="utf-8"
+    )
+    project = await store.create_project(source, "pt-BR")
+    set_stages(project, analyze={"dialogue": "dashes"})
+    await translate_all(
+        project,
+        {
+            "0000-00001": "\u2014 Sim \u2014 disse ela.",
+            "0000-00002": "\u201cN\u00e3o\u201d, disse ele.",
+        },
+    )
+    context = await review_context(project)
+
+    await run_qa(project.repo, context)
+
+    assert context.dialogue == "dashes"
+    findings = await project.repo.findings_for(["0000-00001", "0000-00002"])
+    assert "0000-00001" not in findings  # the dash follows the style
+    assert [f.check for f in findings["0000-00002"]] == ["dialogue"]
+
+
 async def test_qa_flags_untranslated_english(epub_project: Project) -> None:
     await translate_all(epub_project)
 
@@ -642,6 +706,17 @@ async def test_only_blocks_with_findings_are_sent(md_project: Project) -> None:
     assert revisions[BETA][0].new_text == "[pt] Bê parágrafo."
     assert revisions[BETA][0].job_id == job
     assert (await md_project.repo.get_block(BETA)).translation == "[pt] Bê parágrafo."
+
+
+async def test_the_review_requires_the_books_dialogue_style(md_project: Project) -> None:
+    await flagged_project(md_project)
+    set_stages(md_project, analyze={"dialogue": "quotes"})
+    engine = JsonEngine(lambda system, user, schema: {"translations": []})
+
+    await reviewer(md_project, engine).run(None, ReviewOutcome())
+
+    assert engine.json_log
+    assert all("never open a line of dialogue with a dash" in s for s, _, _ in engine.json_log)
 
 
 async def test_dismissed_findings_are_not_counted_nor_sent(md_project: Project) -> None:
@@ -945,6 +1020,218 @@ async def test_review_pass_rechecks_revised_blocks(md_project: Project) -> None:
     assert [f.check for f in findings[DELTA]] == ["artifacts"]
 
 
+# ---------------------------------------------------------------- split and follow-up round
+
+
+async def review_pass(
+    project: Project, engine: FakeEngine | JsonEngine, **kwargs: Any
+) -> ReviewPass:
+    config = set_stages(project, review={"enabled": True, "llm_pass": True, **kwargs})
+    return ReviewPass(
+        repo=project.repo,
+        engine=engine,
+        config=config,
+        glossary=project.load_glossary(),
+        context=await review_context(project),
+        job_id=None,
+        emit=lambda type, data: None,
+    )
+
+
+def sent_ids(engine: JsonEngine) -> list[list[str]]:
+    return [
+        [b["id"] for b in payload["blocks"]]
+        for _, payload, schema in engine.json_log
+        if schema is ReviewResult
+    ]
+
+
+def is_followup(system: str) -> bool:
+    return "second look" in system
+
+
+async def test_a_chunk_with_invalid_output_is_split_in_halves(md_project: Project) -> None:
+    await flagged_project(md_project)
+
+    def answers(system: str, user: str, schema: type[BaseModel]) -> Any:
+        blocks = json.loads(user)["blocks"]
+        if len(blocks) > 1:
+            return InvalidOutput(InvalidOutputReason.TRUNCATED, "the answer hit the length limit")
+        return {"translations": [{"id": b["id"], "text": b["translation"] + "!"} for b in blocks]}
+
+    engine = JsonEngine(answers)
+    stage = await review_pass(md_project, engine, llm_scope="all")
+
+    outcome = await stage.run()
+
+    # Each chunk is split until single blocks get through (document 1 has 3 blocks: 1 + 2).
+    assert sent_ids(engine) == [
+        ["0000-00000", ALPHA, BETA, GAMMA],
+        ["0000-00000", ALPHA],
+        ["0000-00000"],
+        [ALPHA],
+        [BETA, GAMMA],
+        [BETA],
+        [GAMMA],
+        ["0001-00000", DELTA, EPSILON],
+        ["0001-00000"],
+        [DELTA, EPSILON],
+        [DELTA],
+        [EPSILON],
+        # The follow-up round: "!" did not apply the glossary to Beta and Delta.
+        [BETA],
+        [DELTA],
+    ]
+    assert outcome.sent == 7  # each block counted once, however often it was split
+    assert outcome.followup_sent == 2
+    assert outcome.discarded == []
+    assert sorted(outcome.revised) == sorted(
+        ["0000-00000", ALPHA, BETA, GAMMA, "0001-00000", DELTA, EPSILON]
+    )
+
+
+async def test_only_the_block_that_keeps_failing_is_discarded(md_project: Project) -> None:
+    await flagged_project(md_project)
+
+    def answers(system: str, user: str, schema: type[BaseModel]) -> Any:
+        blocks = json.loads(user)["blocks"]
+        if any(b["id"] == GAMMA for b in blocks):
+            return InvalidOutput(InvalidOutputReason.BAD_SHAPE, "broken")
+        return {"translations": [{"id": b["id"], "text": b["translation"] + "!"} for b in blocks]}
+
+    engine = JsonEngine(answers)
+    outcome = await (await review_pass(md_project, engine, llm_scope="all")).run()
+
+    assert outcome.discarded == [GAMMA]
+    assert GAMMA not in outcome.revised
+    assert {ALPHA, BETA, DELTA} <= set(outcome.revised)
+    assert (await md_project.repo.get_block(GAMMA)).translation == "[pt] Gamma paragraph."
+
+
+def first_keeps_then_judges(system: str, user: str, schema: type[BaseModel]) -> Any:
+    """Keeps every translation without a word, then lists the findings on the second look."""
+    blocks = json.loads(user)["blocks"]
+    return {
+        "translations": [
+            {
+                "id": b["id"],
+                "text": b["translation"],
+                "false_alarms": [
+                    {"check": f["check"], "reason": "fine here"} for f in b["findings"]
+                ]
+                if is_followup(system)
+                else [],
+            }
+            for b in blocks
+        ]
+    }
+
+
+async def test_findings_left_unanswered_get_a_follow_up_round(md_project: Project) -> None:
+    await flagged_project(md_project)
+    engine = JsonEngine(first_keeps_then_judges)
+
+    outcome = await (await review_pass(md_project, engine)).run()
+
+    assert sent_ids(engine) == [[BETA], [DELTA], [BETA], [DELTA]]
+    systems = [system for system, _, schema in engine.json_log if schema is ReviewResult]
+    assert [is_followup(system) for system in systems] == [False, False, True, True]
+    assert (outcome.sent, outcome.followup_sent) == (2, 2)
+    assert (outcome.revised, outcome.confirmed, outcome.unresolved) == ([], [BETA, DELTA], [])
+    findings = await md_project.repo.findings_for([BETA, DELTA])
+    for records in findings.values():
+        assert [(f.dismissal.by, f.dismissal.reason) for f in records if f.dismissal] == [
+            ("review", "fine here")
+        ]
+
+
+async def test_a_correction_the_check_still_flags_gets_a_follow_up_round(
+    md_project: Project,
+) -> None:
+    await flagged_project(md_project)
+
+    def answers(system: str, user: str, schema: type[BaseModel]) -> Any:
+        if is_followup(system):
+            return first_keeps_then_judges(system, user, schema)
+        blocks = json.loads(user)["blocks"]
+        # A cosmetic change: the glossary term is still not applied.
+        return {"translations": [{"id": b["id"], "text": b["translation"] + "."} for b in blocks]}
+
+    engine = JsonEngine(answers)
+    outcome = await (await review_pass(md_project, engine)).run()
+
+    assert sent_ids(engine) == [[BETA], [DELTA], [BETA], [DELTA]]
+    followup = [payload for system, payload, _ in engine.json_log if is_followup(system)]
+    assert followup[0]["blocks"][0]["translation"] == "[pt] Beta paragraph.."  # the new text
+    assert outcome.revised == [BETA, DELTA]
+    assert outcome.confirmed == [BETA, DELTA]
+    assert outcome.unresolved == []
+    assert (await md_project.repo.finding_summary()).total == 0
+
+
+async def test_the_follow_up_round_happens_once_and_reports_what_is_left(
+    md_project: Project,
+) -> None:
+    await flagged_project(md_project)
+
+    def answers(system: str, user: str, schema: type[BaseModel]) -> Any:
+        blocks = json.loads(user)["blocks"]
+        return {"translations": [{"id": b["id"], "text": b["translation"]} for b in blocks]}
+
+    engine = JsonEngine(answers)
+    outcome = await (await review_pass(md_project, engine)).run()
+
+    assert sent_ids(engine) == [[BETA], [DELTA], [BETA], [DELTA]]
+    assert outcome.unresolved == [BETA, DELTA]
+
+
+async def test_no_follow_up_for_answered_discarded_or_new_findings(md_project: Project) -> None:
+    await flagged_project(md_project)
+
+    def answers(system: str, user: str, schema: type[BaseModel]) -> Any:
+        [block] = json.loads(user)["blocks"]
+        if block["id"] == BETA:  # fixed, but the fix brings a finding of another check
+            return {"translations": [{"id": BETA, "text": '{"text": "Bê"}'}]}
+        return InvalidOutput(InvalidOutputReason.BAD_SHAPE, "broken")  # Delta: discarded
+
+    engine = JsonEngine(answers)
+    outcome = await (await review_pass(md_project, engine)).run()
+
+    assert sent_ids(engine) == [[BETA], [DELTA]]
+    assert (outcome.revised, outcome.discarded) == ([BETA], [DELTA])
+    assert (outcome.followup_sent, outcome.unresolved) == (0, [])
+    assert [f.check for f in (await md_project.repo.findings_for([BETA]))[BETA]] == ["artifacts"]
+
+
+async def test_no_follow_up_after_a_stop_request(md_project: Project) -> None:
+    await flagged_project(md_project)
+    config = set_stages(md_project, review={"enabled": True, "llm_pass": True})
+    engine = scripted(*[{"translations": []}])
+    calls = 0
+
+    def stop() -> bool:
+        nonlocal calls
+        calls += 1
+        return calls > 1
+
+    stage = ReviewPass(
+        repo=md_project.repo,
+        engine=engine,
+        config=config,
+        glossary=md_project.load_glossary(),
+        context=await review_context(md_project),
+        job_id=None,
+        emit=lambda type, data: None,
+        should_stop=stop,
+    )
+
+    outcome = await stage.run()
+
+    assert outcome.stopped
+    assert len(engine.json_calls) == 1
+    assert outcome.followup_sent == 0
+
+
 # ---------------------------------------------------------------- jobs
 
 
@@ -987,13 +1274,14 @@ async def test_a_job_runs_qa_and_the_llm_pass_after_translating(
     )
     assert review_start > types.index("job.progress")
     assert types[-1] == "job.completed"
+    # " (rev)" does not apply the glossary: the follow-up round sends both blocks again.
     revised = [e for e in events if e.type == "chunk.revised"]
-    assert sorted(i for e in revised for i in e.data["block_ids"]) == [BETA, DELTA]
+    assert sorted(i for e in revised for i in e.data["block_ids"]) == [BETA, BETA, DELTA, DELTA]
     progress = [i for i, e in enumerate(events) if e.type == "review.progress"]
     assert review_start < progress[0] < progress[-1] < types.index("stage.completed", review_start)
     counts = [(events[i].data["done"], events[i].data["total"]) for i in progress]
-    assert counts == [(0, 2), (1, 2), (2, 2)]
-    assert events[progress[-1]].data["corrected"] == 2
+    assert counts == [(0, 2), (1, 2), (2, 2), (2, 4), (3, 4), (4, 4)]  # the total grows
+    assert events[progress[-1]].data["corrected"] == 2  # blocks, not corrections
     completed = next(
         e for e in events if e.type == "stage.completed" and e.data["stage"] == "review"
     )
@@ -1001,9 +1289,12 @@ async def test_a_job_runs_qa_and_the_llm_pass_after_translating(
     assert (completed.data["checked"], completed.data["revised"]) == (7, 2)
     assert completed.data["confirmed"] == 0
     assert completed.data["findings"] == 2  # the revisions did not fix the glossary terms
+    assert (completed.data["followup"], completed.data["unresolved"]) == (2, 2)
     revisions = await md_project.repo.revisions_for([BETA, DELTA])
-    assert {r[0].job_id for r in revisions.values()} == {job.id}
-    assert (await md_project.repo.get_block(BETA)).translation == "[xx] Beta paragraph. (rev)"
+    assert {r.job_id for rs in revisions.values() for r in rs} == {job.id}
+    assert (await md_project.repo.get_block(BETA)).translation == "[xx] Beta paragraph. (rev) (rev)"
+    prompts = [system for system, _, schema in engine.json_log if schema is ReviewResult]
+    assert ["second look" in system for system in prompts] == [False, False, True, True]
 
 
 async def test_a_job_reports_the_findings_the_review_marked_as_fine(
@@ -1098,9 +1389,10 @@ async def test_a_rate_limit_in_the_review_pauses_and_resume_skips_revised_blocks
         done = await manager.wait(md_project)
         events = drain(sub)
 
-    # The resumed pass counts only what is left: Delta.
+    # The resumed pass counts only what is left: Delta, then Delta's follow-up (" (rev)" did
+    # not apply the glossary). The paused pass had no follow-up round.
     progress = [(e.data["done"], e.data["total"]) for e in events if e.type == "review.progress"]
-    assert progress == [(0, 2), (1, 2), (0, 1), (1, 1)]
+    assert progress == [(0, 2), (1, 2), (0, 1), (1, 1), (1, 2), (2, 2)]
 
     assert done is not None
 
@@ -1112,13 +1404,14 @@ async def test_a_rate_limit_in_the_review_pauses_and_resume_skips_revised_blocks
         ReviewResult,
         BookMetadataResult,
         ReviewResult,
+        ReviewResult,
     ]
     sent = [
         [b["id"] for b in payload["blocks"]]
         for _, payload, schema in engine.json_log
         if schema is ReviewResult
     ]
-    assert sent == [[BETA], [DELTA], [DELTA]]  # Beta was not sent again
+    assert sent == [[BETA], [DELTA], [DELTA], [DELTA]]  # Beta was not sent again
 
 
 async def test_manager_runs_qa_on_demand(md_project: Project, make_manager: ManagerFactory) -> None:

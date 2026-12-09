@@ -981,9 +981,11 @@ def analyze(
         typer.echo(f"  + {entry.term} -> {entry.translation}{kind}")
     if outcome.style_notes:
         typer.echo(f"Style notes: {outcome.style_notes}")
+    if outcome.dialogue:
+        typer.echo(f"Dialogue: {outcome.dialogue}")
     typer.echo(
         f"Review them in {project.paths.glossary} and {project.paths.pipeline}"
-        " (stages.analyze.style_notes) before translating."
+        " (stages.analyze.style_notes, stages.analyze.dialogue) before translating."
     )
 
 

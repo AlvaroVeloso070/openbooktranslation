@@ -7,6 +7,7 @@ Snapshots live in ``snapshots/``. After an intentional template change, regenera
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -153,3 +154,43 @@ def test_snapshot_review() -> None:
     )
     assert '"false_alarms"' in text
     assert_snapshot("review.txt", text)
+
+
+def test_snapshot_review_followup() -> None:
+    """The follow-up round asks for every finding to be fixed or listed."""
+    text = render_review_system(
+        source_language="en",
+        target_language="pt-BR",
+        glossary=filter_glossary(GLOSSARY, CHUNK),
+        followup=True,
+    )
+    assert "second look" in text
+    assert "second look" not in render_review_system(source_language="en", target_language="pt-BR")
+    assert_snapshot("review_followup.txt", text)
+
+
+@pytest.mark.parametrize("render", [render_translate_system, render_review_system])
+def test_the_dialogue_style_is_required_when_set(render: Callable[..., str]) -> None:
+    dashes = render(source_language="en", target_language="pt-BR", dialogue="dashes")
+    quotes = render(source_language="en", target_language="pt-BR", dialogue="quotes")
+    unset = render(source_language="en", target_language="pt-BR")
+
+    assert "open each line of dialogue with an em dash (—)" in dashes
+    assert "never put dialogue between quotation marks" in dashes
+    assert "quotation marks usual in pt-BR" in quotes
+    assert "never open a line of dialogue with a dash" in quotes
+    assert "Dialogue:" not in unset
+
+
+@pytest.mark.parametrize("render", [render_translate_system, render_review_system])
+def test_foreign_passages_and_base_form_renderings(render: Callable[..., str]) -> None:
+    text = render(source_language="en", target_language="pt-BR", glossary=GLOSSARY[:1])
+
+    assert "in a language other than its own (a song, a quotation" in text
+    assert "they are base forms: inflect them and add the articles or contractions" in text
+
+
+def test_the_review_lists_untranslated_foreign_passages_as_false_alarms() -> None:
+    text = render_review_system(source_language="en", target_language="pt-BR")
+
+    assert 'list an "untranslated" finding about one as a false alarm' in text

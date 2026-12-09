@@ -13,7 +13,7 @@ from openbooktranslation.engines.base import MAX_NOTE_CHARS, EngineCapabilities,
 from openbooktranslation.engines.install.plan import InstallPlan
 from openbooktranslation.engines.install.recipes import InstallRecipe
 from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
-from openbooktranslation.pipeline.config import OutputFormat
+from openbooktranslation.pipeline.config import DialogueStyle, OutputFormat
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.stages.metadata import (
@@ -423,6 +423,8 @@ class AnalyzeOut(BaseModel):
     """Terms the engine proposed (terms already in the glossary are not added again)."""
     style_notes: str
     """Saved as ``stages.analyze.style_notes`` when not empty."""
+    dialogue: DialogueStyle | None = None
+    """Saved as ``stages.analyze.dialogue`` when the analysis chose one."""
     sampled_blocks: int
     sampled_tokens: int
     batches: int
@@ -434,6 +436,7 @@ class AnalyzeOut(BaseModel):
             added=list(outcome.added),
             proposed=outcome.proposed,
             style_notes=outcome.style_notes,
+            dialogue=outcome.dialogue,
             sampled_blocks=outcome.sampled_blocks,
             sampled_tokens=outcome.sampled_tokens,
             batches=outcome.batches,

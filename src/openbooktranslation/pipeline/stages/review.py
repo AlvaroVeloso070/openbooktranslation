@@ -17,11 +17,19 @@ translation and findings; the engine answers ``{"translations": [{id, text, fals
 
 Each applied correction is recorded as a revision; the revised blocks are checked again.
 
+**Follow-up round**: a block can come back with its finding unanswered: its text unchanged and
+the finding not listed as a false alarm, or corrected and the same check still firing on the
+new text. Once the first round is over, the blocks that still have a finding of a check they
+were sent get one second look, in smaller chunks and with a prompt that asks for each finding
+to be fixed or listed. Blocks still flagged after it are reported as ``unresolved``.
+
 A false alarm (``{check, reason}``) marks the block's finding of that check as fine, recorded
 with the reason, engine, model and job (:meth:`Repository.review_dismissals`). Only checks the
 block was sent a finding of count. For a block the reviewer also corrected, the alarm applies
 after the new text is checked, and only if the finding is still there.
-Invalid output discards the chunk's corrections; other engine errors skip the chunk;
+Invalid output splits the chunk in halves, reviewed one after the other, down to single blocks
+whose invalid output is discarded (a long chunk can hit the model's length limit); other
+engine errors skip the chunk;
 :class:`RateLimited` and :class:`AuthRequired` propagate (the job pauses). On resume, blocks
 already revised by the same job are not sent again.
 """
@@ -105,6 +113,7 @@ class ReviewOutcome:
     sent: int = 0
     """Blocks sent to the LLM review pass."""
     revised: list[str] = field(default_factory=list[str])
+    """Blocks corrected (each once, even when both rounds corrected it)."""
     confirmed: list[str] = field(default_factory=list[str])
     """Blocks with findings the reviewer marked as false alarms."""
     discarded: list[str] = field(default_factory=list[str])
@@ -113,6 +122,11 @@ class ReviewOutcome:
     """Chunks skipped after an engine error."""
     stopped: bool = False
     """A pause or cancel request ended the LLM pass early."""
+    followup_sent: int = 0
+    """Blocks sent again in the follow-up round."""
+    unresolved: list[str] = field(default_factory=list[str])
+    """Blocks of the follow-up round still flagged by a check they were sent (neither fixed
+    nor marked as a false alarm)."""
 
 
 def qa_context(
@@ -133,6 +147,7 @@ def qa_context(
         glossary=list(glossary),
         length_ratio=config.stages.review.length_ratio,
         min_detect_chars=config.stages.review.min_detect_chars,
+        dialogue=config.stages.analyze.dialogue,
         meaning=config.stages.review.meaning,
         embedder=embedder,
     )
@@ -161,7 +176,10 @@ async def run_qa(
 ) -> QASummary:
     """Check every translated block in ``scope`` (and/or ``block_ids``); store the findings."""
     blocks = await repo.translated_blocks(scope, block_ids)
-    items = [QAInput(b.id, b.source, b.translation or "", b.spans) for b in blocks]
+    items = [
+        QAInput(b.id, b.source, b.translation or "", b.spans, (b.document_idx, b.seq))
+        for b in blocks
+    ]
     # Language detection is CPU-bound: keep it off the event loop.
     findings = await asyncio.to_thread(run_checks, items, context)
     findings += await _meaning_findings(repo, context, items)
@@ -220,6 +238,16 @@ class LLMReviewer:
         self.pending_alarms: dict[str, tuple[str, dict[str, str]]] = {}
         """False alarms of corrected blocks (``id → (new text, {check: reason})``): applied
         once their new text is checked."""
+        self.sent_checks: dict[str, set[str]] = {}
+        """The checks each block was sent findings of in the first round."""
+        self.skipped: set[str] = set()
+        """Blocks whose answer was unusable (discarded, or their chunk failed)."""
+        self.round_revised: list[str] = []
+        """Blocks corrected in the current round, to be checked again."""
+        self.followed_up: list[str] = []
+        """Blocks sent in the follow-up round."""
+        self._done = 0
+        self._total = 0
 
     async def candidates(self, scope: Iterable[int] | None) -> list[BlockRecord]:
         """The ``done`` blocks to send: those with findings the user did not dismiss (or
@@ -243,39 +271,102 @@ class LLMReviewer:
         return blocks
 
     async def run(self, scope: Iterable[int] | None, outcome: ReviewOutcome) -> None:
+        """The first round."""
         blocks = await self.candidates(scope)
         # The request carries the source and the translation: about twice the source tokens.
         budget = max(1, self.config.stages.translate.chunk_tokens // 2)
         chunks = make_chunks(blocks, budget)
         logger.info("LLM review: %d block(s) in %d chunk(s)", len(blocks), len(chunks))
-        done = 0
-        self._progress(done, len(blocks), 0, outcome)
+        await self._run_chunks(chunks, outcome, followup=False)
+
+    async def followup_candidates(self) -> list[BlockRecord]:
+        """The blocks of the first round still ``done`` and still flagged (not dismissed) by
+        a check they were sent a finding of."""
+        ids = [block_id for block_id in self.sent_checks if block_id not in self.skipped]
+        flagged = await self._still_flagged(ids)
+        blocks = await self.repo.translated_blocks(None, flagged)
+        return [block for block in blocks if block.status is TranslationStatus.DONE]
+
+    async def followup(self, outcome: ReviewOutcome) -> None:
+        """The follow-up round: one more look at the blocks whose findings are unanswered,
+        in smaller chunks (a small model follows the instructions better)."""
+        blocks = await self.followup_candidates()
+        if not blocks:
+            return
+        budget = max(1, self.config.stages.translate.chunk_tokens // 4)
+        chunks = make_chunks(blocks, budget)
+        logger.info(
+            "LLM review, follow-up: %d block(s) with unanswered findings in %d chunk(s)",
+            len(blocks),
+            len(chunks),
+        )
+        self.followed_up = [block.id for block in blocks]
+        await self._run_chunks(chunks, outcome, followup=True)
+
+    async def unresolved(self) -> list[str]:
+        """The blocks of the follow-up round still flagged by a check they were sent."""
+        return await self._still_flagged(self.followed_up)
+
+    async def _still_flagged(self, ids: Sequence[str]) -> list[str]:
+        stored = await self.repo.findings_for(ids)
+        return [
+            block_id
+            for block_id in ids
+            if any(
+                not record.dismissed and record.check in self.sent_checks.get(block_id, ())
+                for record in stored.get(block_id, [])
+            )
+        ]
+
+    async def _run_chunks(
+        self, chunks: Sequence[Chunk[BlockRecord]], outcome: ReviewOutcome, *, followup: bool
+    ) -> None:
+        # The follow-up round extends the total, so the progress never goes back.
+        self._total += sum(len(chunk.blocks) for chunk in chunks)
+        self._progress(0, outcome)
         for chunk in chunks:
             if self._should_stop():
                 outcome.stopped = True
                 return
-            await self._review(chunk, outcome)
-            done += len(chunk.blocks)
-            self._progress(done, len(blocks), len(chunk.blocks), outcome)
+            if followup:
+                outcome.followup_sent += len(chunk.blocks)
+            else:
+                outcome.sent += len(chunk.blocks)
+            await self._review(chunk, outcome, followup=followup)
+            self._done += len(chunk.blocks)
+            self._progress(len(chunk.blocks), outcome)
 
-    def _progress(self, done: int, total: int, blocks: int, outcome: ReviewOutcome) -> None:
+    def _progress(self, blocks: int, outcome: ReviewOutcome) -> None:
         """``review.progress``: sent after every chunk, whatever came of it."""
         self._emit(
             "review.progress",
-            {"done": done, "total": total, "blocks": blocks, "corrected": len(outcome.revised)},
+            {
+                "done": self._done,
+                "total": self._total,
+                "blocks": blocks,
+                "corrected": len(outcome.revised),
+            },
         )
 
-    async def _review(self, chunk: Chunk[BlockRecord], outcome: ReviewOutcome) -> None:
+    async def _review(
+        self, chunk: Chunk[BlockRecord], outcome: ReviewOutcome, *, followup: bool
+    ) -> None:
         blocks = list(chunk.blocks)
         findings = await self.repo.findings_for(chunk.ids)
+        if not followup:
+            for block in blocks:
+                self.sent_checks[block.id] = {
+                    f.check for f in findings.get(block.id, []) if not f.dismissed
+                }
         system = render_review_system(
             source_language=self.config.source_language,
             target_language=self.config.target_language,
             style_prompt=self.config.stages.translate.style_prompt,
             style_notes=self.config.stages.analyze.style_notes,
             glossary=filter_glossary(self.glossary, [block.source for block in blocks]),
+            followup=followup,
+            dialogue=self.config.stages.analyze.dialogue,
         )
-        outcome.sent += len(blocks)
         try:
             result = await self.engine.complete_json(
                 system,
@@ -285,16 +376,29 @@ class LLMReviewer:
                 effort=self.config.engine.effort,
             )
         except InvalidOutput as exc:
+            if len(blocks) > 1:
+                middle = len(blocks) // 2
+                logger.info(
+                    "LLM review of %s..%s: invalid output (%s); retrying as two halves",
+                    chunk.ids[0],
+                    chunk.ids[-1],
+                    exc,
+                )
+                for half in (blocks[:middle], blocks[middle:]):
+                    await self._review(Chunk(tuple(half)), outcome, followup=followup)
+                return
             logger.info(
                 "LLM review of %s..%s: invalid output (%s)", chunk.ids[0], chunk.ids[-1], exc
             )
             outcome.discarded.extend(chunk.ids)
+            self.skipped.update(chunk.ids)
             return
         except (RateLimited, AuthRequired):
             raise
         except EngineError as exc:
             logger.warning("LLM review of %s..%s failed: %s", chunk.ids[0], chunk.ids[-1], exc)
             outcome.failed_chunks += 1
+            self.skipped.update(chunk.ids)
             return
 
         by_id = {block.id: block for block in blocks}
@@ -315,6 +419,7 @@ class LLMReviewer:
             if validate(item.text, block.spans):
                 logger.info("LLM review of %s: correction breaks placeholders", item.id)
                 outcome.discarded.append(item.id)
+                self.skipped.add(item.id)
                 continue
             changes[item.id] = (block.translation, item.text)
             if reasons:
@@ -326,7 +431,8 @@ class LLMReviewer:
             return
         model = self.config.engine.model
         revised = await self.repo.revise_translations(changes, self.engine.id, model, self.job_id)
-        outcome.revised.extend(revised)
+        outcome.revised.extend(block_id for block_id in revised if block_id not in outcome.revised)
+        self.round_revised.extend(revised)
         for block_id in changes:
             if block_id not in revised:
                 self.pending_alarms.pop(block_id, None)
@@ -340,7 +446,9 @@ class LLMReviewer:
         confirmed = await self.repo.review_dismissals(
             alarms, self.engine.id, self.config.engine.model, self.job_id
         )
-        outcome.confirmed.extend(confirmed)
+        outcome.confirmed.extend(
+            block_id for block_id in confirmed if block_id not in outcome.confirmed
+        )
 
     async def confirm_pending(self, outcome: ReviewOutcome) -> None:
         """Apply the false alarms of corrected blocks (their new text was checked again)."""
@@ -350,7 +458,8 @@ class LLMReviewer:
 
 
 class ReviewPass:
-    """QA checks, then the LLM pass when ``stages.review.llm_pass`` is on."""
+    """QA checks, then the LLM pass when ``stages.review.llm_pass`` is on: a first round,
+    then a follow-up round for the findings left unanswered."""
 
     def __init__(
         self,
@@ -380,12 +489,32 @@ class ReviewPass:
     async def run(self, scope: Iterable[int] | None = None) -> ReviewOutcome:
         scope_list = None if scope is None else list(scope)
         outcome = ReviewOutcome(qa=await run_qa(self.repo, self.context, scope=scope_list))
-        if self.config.stages.review.llm_pass:
-            try:
-                await self._reviewer.run(scope_list, outcome)
-            finally:
-                if outcome.revised:
-                    # Check the corrected blocks again (also when a pause interrupted the pass).
-                    await run_qa(self.repo, self.context, block_ids=outcome.revised)
-                    await self._reviewer.confirm_pending(outcome)
+        if not self.config.stages.review.llm_pass:
+            return outcome
+        reviewer = self._reviewer
+        try:
+            await reviewer.run(scope_list, outcome)
+        finally:
+            # Check the corrected blocks again (also when a pause interrupted the pass).
+            await self._recheck(outcome)
+        if outcome.stopped:
+            return outcome
+        try:
+            await reviewer.followup(outcome)
+        finally:
+            await self._recheck(outcome)
+        outcome.unresolved = await reviewer.unresolved()
+        if outcome.followup_sent:
+            logger.info(
+                "LLM review, follow-up: %d block(s) sent, %d still flagged",
+                outcome.followup_sent,
+                len(outcome.unresolved),
+            )
         return outcome
+
+    async def _recheck(self, outcome: ReviewOutcome) -> None:
+        """Check the blocks the last round corrected, then apply their pending false alarms."""
+        revised, self._reviewer.round_revised = self._reviewer.round_revised, []
+        if revised:
+            await run_qa(self.repo, self.context, block_ids=revised)
+            await self._reviewer.confirm_pending(outcome)

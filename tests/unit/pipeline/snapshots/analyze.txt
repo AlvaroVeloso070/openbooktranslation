@@ -4,15 +4,16 @@ You receive samples of the book: the headings and the opening passages of each c
 
 1. Terms: the names of people, places and other proper nouns, and the key terms of the book (invented words, titles, recurring concepts) that must be translated the same way everywhere. For each one, give:
    - "term": exactly as written in the book;
-   - "translation": how to render it in pt-BR (repeat the term when it should stay as it is);
+   - "translation": how to render it in pt-BR (repeat the term when it should stay as it is), as a base form that can replace the term in any sentence: no article unless the term has one, and no word the term does not have (a title such as "Father", or "the river" before a river's name, goes in the note);
    - "note": a short hint for the translator (gender, register, why this rendering), or "";
    - "kind": "name" for people and other beings, "place" for places, "term" for everything else.
    Leave out ordinary words, and the terms listed under "known_terms" in the input: the glossary already has them.
 2. Style notes: a few sentences (at most about 150 words) describing the book's tone, register, narrative voice and period, with concrete advice for translating it into pt-BR (forms of address, dialogue punctuation, archaisms, wordplay).
+3. Dialogue: how the whole translation should punctuate dialogue, as published fiction in pt-BR usually does: "dashes" (each line of dialogue opens with a dash) or "quotes" (dialogue goes between quotation marks). Leave it out when the book has no dialogue.
 
 The user's style instructions, which take precedence:
 Keep it archaic.
 
 Output:
-- Reply with JSON only, without commentary or code fences, in the form {"terms": [{"term": "...", "translation": "...", "note": "...", "kind": "name"}], "style_notes": "..."}.
+- Reply with JSON only, without commentary or code fences, in the form {"terms": [{"term": "...", "translation": "...", "note": "...", "kind": "name"}], "style_notes": "...", "dialogue": "dashes"}.
 - List each term once, most important first, at most 150 terms.

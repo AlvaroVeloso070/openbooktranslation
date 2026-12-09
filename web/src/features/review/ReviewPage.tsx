@@ -19,6 +19,7 @@ import { bookPath } from '@/app/routes'
 import { Segmented } from '@/components/Segmented'
 import { Toolbar } from '@/components/Toolbar'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useBook } from '@/features/book/useBook'
 import { getT, useT } from '@/i18n'
@@ -27,7 +28,7 @@ import type { BlockOut, DocumentOut, FindingOut, PlaceholderProblem, ProjectOut 
 import { shownTitle } from '@/lib/bookTitle'
 import { langName } from '@/lib/format'
 import { CHECK_LABELS } from '@/lib/quality'
-import { chapterIssues, chapterMayMatch, matchesFilter, matchesQuery, nextIssue, step, type ReviewFilter } from '@/lib/reviewFilter'
+import { chapterIssues, chapterMayMatch, matchesFilter, matchesQuery, nextIssue, showsChanges, step, type ReviewFilter } from '@/lib/reviewFilter'
 import { BlockRow, type RetranslateRequest, type RowActions } from './BlockRow'
 import { ChapterRail } from './ChapterRail'
 import { Kbd } from './Kbd'
@@ -101,10 +102,12 @@ function NothingToReview({ book }: { book: ProjectOut }) {
 // ------------------------------------------------------------------ toolbar
 
 function ReviewTools({ book, reload }: { book: ProjectOut; reload: () => Promise<ProjectOut | null> }) {
-  const { filter, query, issues } = useReviewStore(useShallow((s) => ({ filter: s.filter, query: s.query, issues: s.issues })))
+  const { filter, query, issues, showChanges } = useReviewStore(
+    useShallow((s) => ({ filter: s.filter, query: s.query, issues: s.issues, showChanges: s.showChanges })),
+  )
   const [checking, setChecking] = useState(false)
   const t = useT().review
-  const { setFilter, setQuery } = useReviewStore.getState()
+  const { setFilter, setQuery, setShowChanges } = useReviewStore.getState()
   const attention = issues ? book.documents.reduce((n, d) => n + chapterIssues(d, issues), 0) : book.progress.failed + book.findings.blocks
   const { edited, failed } = book.progress
 
@@ -156,6 +159,17 @@ function ReviewTools({ book, reload }: { book: ProjectOut; reload: () => Promise
   return (
     <>
       <Segmented aria-label={t.show} value={filter} onValueChange={setFilter} items={items} />
+      {showsChanges(filter) && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <label className="ml-1.5 flex cursor-pointer items-center gap-1.5 text-[0.85rem] text-muted-foreground">
+              <Switch size="sm" checked={showChanges} onCheckedChange={setShowChanges} />
+              {t.showChanges}
+            </label>
+          </TooltipTrigger>
+          <TooltipContent>{t.showChangesHint}</TooltipContent>
+        </Tooltip>
+      )}
       <label className="relative ml-1.5 flex items-center">
         <Search className="pointer-events-none absolute left-2 size-3.5 text-faint" />
         <input
@@ -205,8 +219,16 @@ interface Group {
 
 function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<ProjectOut | null> }) {
   const slug = book.slug
-  const { filter, query, chapters, issues, busy, generation } = useReviewStore(
-    useShallow((s) => ({ filter: s.filter, query: s.query, chapters: s.chapters, issues: s.issues, busy: s.busy, generation: s.generation })),
+  const { filter, query, chapters, issues, busy, generation, showChanges } = useReviewStore(
+    useShallow((s) => ({
+      filter: s.filter,
+      query: s.query,
+      chapters: s.chapters,
+      issues: s.issues,
+      busy: s.busy,
+      generation: s.generation,
+      showChanges: s.showChanges,
+    })),
   )
   const running = book.latest_job?.status === 'running'
   const engine = useEngineModels(book.engine.id)
@@ -217,7 +239,12 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
 
   const [selected, setSelected] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
-  const [diffFor, setDiffFor] = useState<string | null>(null)
+  // Corrected paragraphs show their changes when the switch is on (in the filters that have it);
+  // a paragraph's own "Show/Hide changes" overrides that, until the switch or the filter changes.
+  const allChanges = showChanges && showsChanges(filter)
+  const [diffs, setDiffs] = useState<{ all: boolean; shown: Record<string, boolean> }>({ all: allChanges, shown: {} })
+  if (diffs.all !== allChanges) setDiffs({ all: allChanges, shown: {} })
+  const diffFor = (id: string) => diffs.shown[id] ?? allChanges
   const [askFor, setAskFor] = useState<string | null>(null)
   const [activeChapter, setActiveChapter] = useState(() => book.documents.find((d) => d.blocks > 0)?.idx ?? 0)
   const scroller = useRef<HTMLDivElement>(null)
@@ -391,7 +418,7 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
       save,
       retranslate: (b, request) => void retranslate(b, request),
       ask: (id, open) => setAskFor(open ? id : null),
-      diff: (id) => setDiffFor((current) => (current === id ? null : id)),
+      diff: (id, show) => setDiffs((d) => ({ ...d, shown: { ...d.shown, [id]: show } })),
       dismiss: (b, f) => void dismiss(b, f),
       undismiss: (b, f) => void undismiss(b, f),
     }),
@@ -559,7 +586,7 @@ function Review({ book, reload }: { book: ProjectOut; reload: () => Promise<Proj
                     selected={selected === b.id}
                     editing={editing === b.id}
                     busy={busy[b.id] ?? false}
-                    diff={diffFor === b.id}
+                    diff={b.revision != null && diffFor(b.id)}
                     asking={askFor === b.id}
                     running={running}
                     engine={engine}

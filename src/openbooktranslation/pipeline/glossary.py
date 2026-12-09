@@ -1,10 +1,16 @@
 """The project glossary (``glossary.yaml``): a list of ``{term, translation, note}``.
 
 Entries found by the analyze stage (E07) also carry ``kind`` and ``source: analyze``.
+
+A rendering is a base form: the translator inflects it and adds the articles and contractions
+the sentence needs. :func:`bare_rendering` turns an analysis proposal into one ("O Outro" for
+"Anderer" becomes "Outro", "Padre Peiper" for "Peiper" becomes "Peiper"), and
+:func:`without_article` lets the glossary check find "ao Outro" for "O Outro".
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -40,6 +46,67 @@ class GlossaryEntry(BaseModel):
 
 
 _ENTRIES = TypeAdapter(list[GlossaryEntry])
+
+ARTICLES: dict[str, tuple[str, ...]] = {
+    "ca": ("el", "la", "els", "les", "l'"),
+    "de": ("der", "die", "das", "den", "dem", "des"),
+    "en": ("the",),
+    "es": ("el", "la", "los", "las", "lo"),
+    "fr": ("le", "la", "les", "l'"),
+    "it": ("il", "lo", "la", "i", "gli", "le", "l'"),
+    "nl": ("de", "het"),
+    "pt": ("o", "a", "os", "as"),
+}
+"""Definite articles by language (primary subtag); ``l'`` elides before the next word."""
+_ANY_ARTICLE = frozenset(article for articles in ARTICLES.values() for article in articles)
+_APOSTROPHES = str.maketrans({"\u2019": "'", "\u02bc": "'"})
+
+
+def _leading_article(text: str, articles: Sequence[str]) -> str | None:
+    """The article ``text`` starts with (as written), when one of ``articles`` is followed by
+    more text."""
+    normalized = text.translate(_APOSTROPHES).casefold()
+    for article in articles:
+        if article.endswith("'"):
+            if normalized.startswith(article) and len(text) > len(article):
+                return text[: len(article)]
+        elif re.match(rf"{re.escape(article)}\s+\S", normalized):
+            return text[: len(article)]
+    return None
+
+
+def without_article(text: str, language: str) -> str:
+    """``text`` without a leading definite article of ``language`` (BCP 47), if it has one."""
+    articles = ARTICLES.get(language.split("-", 1)[0].lower(), ())
+    article = _leading_article(text, articles)
+    return text[len(article) :].lstrip() if article else text
+
+
+def _word_pattern(word: str) -> re.Pattern[str]:
+    before = r"(?<!\w)" if word[0].isalnum() else ""
+    after = r"(?!\w)" if word[-1].isalnum() else ""
+    return re.compile(before + re.escape(word) + after, re.IGNORECASE)
+
+
+def bare_rendering(term: str, translation: str, language: str) -> str:
+    """The base form of an analysis proposal for ``term`` in ``language`` (BCP 47).
+
+    - A rendering that keeps the term and adds words to it ("Padre Peiper" or "Rio Staubi"
+      for "Peiper" and "Staubi") becomes the term: the additions are not in the original.
+    - A leading definite article is dropped ("O Outro" becomes "Outro") unless the term
+      starts with an article of its own ("Die Keinauge", "The Other").
+
+    Anything else is returned unchanged.
+    """
+    term, translation = term.strip(), translation.strip()
+    if not term or not translation or term.casefold() == translation.casefold():
+        return translation
+    kept = _word_pattern(term).search(translation)
+    if kept:
+        return kept.group(0)
+    if _leading_article(term, sorted(_ANY_ARTICLE)):
+        return translation
+    return without_article(translation, language)
 
 
 def load_glossary(path: Path) -> list[GlossaryEntry]:

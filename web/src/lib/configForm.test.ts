@@ -80,11 +80,13 @@ describe('presets', () => {
     expect(matchingPreset(next, [withDefault])).toBe('fast')
   })
 
-  it("keep the analysis's style notes", () => {
+  it("keep the analysis's style notes and dialogue style", () => {
     const current = config()
     current.stages.analyze.style_notes = 'A wry narrator.'
+    current.stages.analyze.dialogue = 'dashes'
     const next = applyPreset(current, fast)
     expect(next.stages.analyze.style_notes).toBe('A wry narrator.')
+    expect(next.stages.analyze.dialogue).toBe('dashes')
     expect(next.stages.analyze.enabled).toBe(false)
     expect(matchingPreset(next, [fast])).toBe('fast')
   })

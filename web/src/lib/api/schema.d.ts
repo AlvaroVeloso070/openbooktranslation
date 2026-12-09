@@ -1271,6 +1271,8 @@ export interface components {
             proposed: number;
             /** Style Notes */
             style_notes: string;
+            /** Dialogue */
+            dialogue?: ("dashes" | "quotes") | null;
             /** Sampled Blocks */
             sampled_blocks: number;
             /** Sampled Tokens */
@@ -1305,6 +1307,8 @@ export interface components {
              * @default
              */
             style_notes: string;
+            /** Dialogue */
+            dialogue?: ("dashes" | "quotes") | null;
             /**
              * Sampling
              * @default openings
@@ -1825,7 +1829,7 @@ export interface components {
              * Check
              * @enum {string}
              */
-            check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning";
+            check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "dialogue" | "meaning" | "alignment";
             /**
              * Severity
              * @enum {string}
@@ -5654,7 +5658,7 @@ export interface operations {
         parameters: {
             query?: {
                 status?: components["schemas"]["TranslationStatus"] | null;
-                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning") | "any" | null;
+                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "dialogue" | "meaning" | "alignment") | "any" | null;
                 revised?: boolean | null;
                 offset?: number;
                 limit?: number;
@@ -7439,7 +7443,7 @@ export interface operations {
         parameters: {
             query?: {
                 document?: number | null;
-                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning") | null;
+                check?: ("placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "dialogue" | "meaning" | "alignment") | null;
                 severity?: ("info" | "warning" | "error") | null;
                 offset?: number;
                 limit?: number;
@@ -7506,7 +7510,7 @@ export interface operations {
             header?: never;
             path: {
                 block_id: string;
-                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning";
+                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "dialogue" | "meaning" | "alignment";
                 slug: string;
             };
             cookie?: never;
@@ -7566,7 +7570,7 @@ export interface operations {
             header?: never;
             path: {
                 block_id: string;
-                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "meaning";
+                check: "placeholders" | "length_ratio" | "untranslated" | "glossary" | "artifacts" | "dialogue" | "meaning" | "alignment";
                 slug: string;
             };
             cookie?: never;

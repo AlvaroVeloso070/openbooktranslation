@@ -65,3 +65,12 @@ def test_entries_without_a_rendering_are_ignored() -> None:
 
 def test_empty_glossary() -> None:
     assert check_glossary(item("Mr. Fox", "Sr. Raposa"), context([])) == []
+
+
+def test_a_leading_article_of_the_rendering_is_not_required() -> None:
+    glossary = [GlossaryEntry(term="Anderer", translation="El Otro")]
+    ctx = QAContext(target_language="es", source_language="en", glossary=glossary)
+
+    assert check_glossary(item("He spoke to the Anderer.", "Habló al Otro."), ctx) == []
+    missing = check_glossary(item("He spoke to the Anderer.", "Habló al extranjero."), ctx)
+    assert [f.data["rendering"] for f in missing] == ["El Otro"]

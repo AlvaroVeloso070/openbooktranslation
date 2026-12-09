@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -223,7 +224,7 @@ def test_proposed_terms_become_analyze_entries() -> None:
         }
     )
 
-    entries = to_entries(result)
+    entries = to_entries(result, "pt-BR")
 
     assert len(entries) == MAX_TERMS
     assert (entries[0].term, entries[0].kind, entries[0].source, entries[0].note) == (
@@ -232,6 +233,50 @@ def test_proposed_terms_become_analyze_entries() -> None:
         "analyze",
         "",
     )
+
+
+def test_proposed_renderings_become_base_forms_and_the_note_keeps_the_proposal() -> None:
+    result = AnalysisResult.model_validate(
+        {
+            "terms": [
+                {
+                    "term": "Anderer",
+                    "translation": "O Outro",
+                    "note": "The stranger.",
+                    "kind": "name",
+                },
+                {"term": "Peiper", "translation": "Padre Peiper", "kind": "name"},
+                {"term": "Die Keinauge", "translation": "A Sem-Olhos", "kind": "name"},
+                {"term": "Amelia", "translation": "Amelia", "kind": "name"},
+            ],
+            "style_notes": "",
+        }
+    )
+
+    entries = to_entries(result, "pt-BR")
+
+    assert [(e.term, e.translation) for e in entries] == [
+        ("Anderer", "Outro"),
+        ("Peiper", "Peiper"),
+        ("Die Keinauge", "A Sem-Olhos"),
+        ("Amelia", "Amelia"),
+    ]
+    assert entries[0].note == (
+        "The stranger. Proposed as \u201cO Outro\u201d: add articles or titles only where the "
+        "sentence or the original calls for them."
+    )
+    assert entries[1].note.startswith("Proposed as \u201cPadre Peiper\u201d")
+    assert entries[2].note == entries[3].note == ""
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("dashes", "dashes"), ("quotes", "quotes"), ("none", None), (3, None)]
+)
+def test_the_dialogue_style_is_read_leniently(value: object, expected: str | None) -> None:
+    result = AnalysisResult.model_validate({"terms": [], "style_notes": "", "dialogue": value})
+
+    assert result.dialogue == expected
+    assert AnalysisResult.model_validate({"terms": []}).dialogue is None
 
 
 def test_glossary_file_format_is_unchanged_for_user_entries() -> None:

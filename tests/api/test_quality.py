@@ -45,6 +45,7 @@ class Answers:
                 {"term": "Beta", "translation": "Beta", "kind": "term"},
             ],
             "style_notes": "Short, plain sentences.",
+            "dialogue": "quotes",
         }
         self.review_suffix = " (revisto)"
         self.book_metadata: Any = {}
@@ -56,6 +57,20 @@ class Answers:
         if schema is BookMetadataResult:
             return self.book_metadata
         blocks = json.loads(user)["blocks"]
+        if "second look" in _system:
+            # The follow-up round: the findings left are judged false alarms.
+            return {
+                "translations": [
+                    {
+                        "id": block["id"],
+                        "text": block["translation"],
+                        "false_alarms": [
+                            {"check": f["check"], "reason": "ok"} for f in block["findings"]
+                        ],
+                    }
+                    for block in blocks
+                ]
+            }
         return {
             "translations": [
                 {"id": block["id"], "text": block["translation"] + self.review_suffix}
@@ -137,6 +152,7 @@ async def test_analyze_adds_glossary_entries_and_style_notes(api: Api, tmp_path:
     ]
     assert body["proposed"] == 2
     assert body["style_notes"] == "Short, plain sentences."
+    assert body["dialogue"] == "quotes"
     assert body["sampled_blocks"] > 0
     assert body["sampled_tokens"] > 0
     assert body["batches"] == 1
@@ -144,6 +160,7 @@ async def test_analyze_adds_glossary_entries_and_style_notes(api: Api, tmp_path:
     assert [(e["term"], e["source"]) for e in glossary] == [("beta", "user"), ("Alpha", "analyze")]
     config = (await api.client.get(url(project, "/pipeline"))).json()
     assert config["stages"]["analyze"]["style_notes"] == "Short, plain sentences."
+    assert config["stages"]["analyze"]["dialogue"] == "quotes"
     details = (await api.client.get(url(project))).json()
     assert details["analyzed_at"] == "2026-12-04T12:00:00Z"
     assert details["analysis"] == run
@@ -452,3 +469,8 @@ async def test_a_quality_job_analyzes_translates_reviews_and_records_revisions(
     assert revision["new_text"] == block["translation"]
     assert revision["job_id"] == details["latest_job"]["id"]
     assert revision["engine"] == "fake"
+    # "(revisto)" did not apply the glossary ("Alfa"): the follow-up round looked again and
+    # marked the finding as fine, so the block is corrected and no longer flagged.
+    findings = block["findings"]
+    assert [(f["check"], f["dismissed"]) for f in findings] == [("glossary", True)]
+    assert findings[0]["dismissal"]["by"] == "review"

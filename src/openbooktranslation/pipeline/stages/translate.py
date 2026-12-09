@@ -217,6 +217,7 @@ class TranslateStage:
             style_notes=self.config.stages.analyze.style_notes,
             glossary=filter_glossary(self.glossary, texts),
             similar_passages=bool(similar),
+            dialogue=self.config.stages.analyze.dialogue,
         )
         context = similar + context
         folded = {block.id: collapse_nested(block.source) for block in blocks}

@@ -10,10 +10,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Website:** OpenBookTranslation now has a website, [openbooktranslation.app](https://openbooktranslation.app), in English, Portuguese and Spanish. **Settings → About** links to it next to the source code, and it is the project's homepage on PyPI and GitHub.
 - **Support the project:** **Settings → About** and the README have a **Buy me a coffee** button for anyone who wants to support the creator. It is a plain link; the app loads nothing from Buy Me a Coffee.
+- **See every correction at once:** in Review, **Needs attention** and **Corrected** have a **Show changes** switch, on by default, that marks what the review pass changed in every corrected paragraph, without opening them one by one. A paragraph's own **Hide changes** still works.
+- **Misaligned paragraphs:** when a model drifts while translating, each paragraph can end up with the translation of the next one, and nothing noticed it because every paragraph got an answer. With the meaning checks on, the checks now flag a run of paragraphs whose translations belong to their neighbours as **Misaligned**, an error that says to retranslate them.
+- **One dialogue style for the whole book:** a translation could open some lines of dialogue with a dash and put others between quotation marks, even in the same chapter. The analysis now chooses the style published fiction in the target language uses, and **Glossary and style** lets you change it (dashes, quotation marks or no rule). The translation and the review follow it, and the checks flag paragraphs of dialogue that do not (**Dialogue** in Review), so the review corrects them.
 
 ### Changed
 
 - **No more commands to type:** when the in-app meaning checks need the `embed` add-on, **Settings → Quality → Meaning checks** now has an **Install add-on** button. The app closes, installs it and opens again, and says whether it worked. The setup assistant installs it once you finish it, so the app restarts only once. A PDF import that needs the `pdf` add-on offers the same button. Both work for an app installed with the installer; any other install gets a sentence instead of a command. **Settings → Advanced** gets **Restart now** for a change that needs a restart, and the screen after **Quit** no longer suggests a terminal command ([ADR 0019](docs/adr/0019-no-shell-commands-in-the-ui.md)).
+
+### Fixed
+
+- **The review answers every warning it is shown:** a small model often kept a paragraph as it was without saying whether the warning was wrong, or made a cosmetic change ("toward" → "to") that did not address it, so the paragraph showed **Corrected** with the same warning still there. The review now asks for each warning to be fixed or marked as a false alarm, and gives the paragraphs whose warnings are still unanswered a second look. In Review, a paragraph the review corrected but the checks still flag says **Corrected, still flagged**.
+- **Glossary entries no longer add words to the text:** the analysis could propose "O Outro" for "Anderer" or "Padre Peiper" for "Peiper", and the translation then wrote "a O Outro" instead of "ao Outro", and "Padre" where the original has no title. New entries now keep the bare form ("Outro", "Peiper", with the proposal in the note), every request says to add the articles and contractions each sentence needs, and the glossary check accepts "ao Outro" for "O Outro".
+- **Passages the original keeps in another language stay in it:** the checks flagged a song the original leaves in German as untranslated, and the review then translated it, so the song appeared twice in Portuguese. The translation and the review now keep such passages (a song, a quotation, dialect) as they are, and the review marks that warning as a false alarm.
+- **A long review request that hits the model's limit is no longer skipped:** the review split nothing, so a chapter with many warnings could hit the length limit of a local model and was left unreviewed, job after job. It is now split in halves until the parts get through.
 
 ## [0.3.0] - 2026-12-08
 

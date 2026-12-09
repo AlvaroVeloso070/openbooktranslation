@@ -9,12 +9,15 @@
    (default: the engine's ``analysis_batch_tokens``; ``None``: one batch). Small local models
    find many more terms in several short prompts than in one long one.
 3. One ``engine.complete_json`` call per batch, in order, returns :class:`AnalysisResult`:
-   ``{terms: [{term, translation, note, kind}], style_notes}``. Each call's ``known_terms``
-   includes the terms found by the earlier batches. A batch whose answer is invalid is skipped
-   when another batch succeeds; the style notes are the first non-empty ones.
-4. New terms are merged into ``glossary.yaml`` (marked ``source: analyze``); existing entries
-   are never changed. The style notes replace ``stages.analyze.style_notes`` in
-   ``pipeline.yaml``; the translate prompt includes them.
+   ``{terms: [{term, translation, note, kind}], style_notes, dialogue}``. Each call's
+   ``known_terms`` includes the terms found by the earlier batches. A batch whose answer is
+   invalid is skipped when another batch succeeds; the style notes and the dialogue style are
+   the first ones given.
+4. New terms are merged into ``glossary.yaml`` (marked ``source: analyze``), their renderings
+   reduced to base forms (:func:`~openbooktranslation.pipeline.glossary.bare_rendering`: no
+   added article or title); existing entries are never changed. The style notes replace
+   ``stages.analyze.style_notes`` in ``pipeline.yaml``, and a dialogue style replaces
+   ``stages.analyze.dialogue``; the translate and review prompts include them.
 5. ``project.analyzed_at`` is recorded, so a job with analyze enabled does not run it again.
 
 Engine errors propagate, and nothing is saved; the caller decides (the API answers with an
@@ -39,8 +42,17 @@ from openbooktranslation.embeddings.errors import EmbeddingError
 from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import InvalidOutput
 from openbooktranslation.model import Block, Book
-from openbooktranslation.pipeline.config import MAX_STYLE_NOTES_CHARS, PipelineConfig
-from openbooktranslation.pipeline.glossary import GlossaryEntry, TermKind, merge_glossary
+from openbooktranslation.pipeline.config import (
+    MAX_STYLE_NOTES_CHARS,
+    DialogueStyle,
+    PipelineConfig,
+)
+from openbooktranslation.pipeline.glossary import (
+    GlossaryEntry,
+    TermKind,
+    bare_rendering,
+    merge_glossary,
+)
 from openbooktranslation.pipeline.prompts import render_analyze_system
 from openbooktranslation.pipeline.sampling import diverse_sample
 from openbooktranslation.placeholders import strip_placeholders
@@ -75,6 +87,13 @@ class AnalysisResult(BaseModel):
 
     terms: list[AnalyzedTerm] = Field(default_factory=list[AnalyzedTerm])
     style_notes: str = ""
+    dialogue: DialogueStyle | None = None
+    """How the translation punctuates dialogue; anything else than the two styles is "none"."""
+
+    @field_validator("dialogue", mode="before")
+    @classmethod
+    def _lenient_dialogue(cls, value: object) -> object:
+        return value if value in ("dashes", "quotes") else None
 
     @field_validator("terms", mode="before")
     @classmethod
@@ -105,6 +124,8 @@ class AnalysisOutcome:
     """Terms the engine proposed, over every batch (including those already in the glossary)."""
     style_notes: str = ""
     """The style notes now in ``pipeline.yaml``."""
+    dialogue: DialogueStyle | None = None
+    """The dialogue style now in ``pipeline.yaml``."""
     sampled_blocks: int = 0
     sampled_tokens: int = 0
     batches: int = 0
@@ -200,18 +221,26 @@ def render_analyze_user(book: Book, samples: Sequence[Block], known_terms: Seque
     return json.dumps(payload, ensure_ascii=False, indent=1)
 
 
-def to_entries(result: AnalysisResult) -> list[GlossaryEntry]:
-    """The proposed terms as glossary entries (``source: analyze``), at most :data:`MAX_TERMS`."""
-    return [
-        GlossaryEntry(
-            term=term.term,
-            translation=term.translation,
-            note=term.note,
-            kind=term.kind,
-            source="analyze",
+def _entry(term: AnalyzedTerm, target_language: str) -> GlossaryEntry:
+    translation = bare_rendering(term.term, term.translation, target_language)
+    note = term.note
+    if translation != term.translation:
+        logger.info("analysis: %r rendered as %r, not %r", term.term, translation, term.translation)
+        proposed = (
+            f"Proposed as \u201c{term.translation}\u201d: add articles or titles only where "
+            "the sentence or the original calls for them."
         )
-        for term in result.terms[:MAX_TERMS]
-    ]
+        note = f"{note} {proposed}" if note else proposed
+    return GlossaryEntry(
+        term=term.term, translation=translation, note=note, kind=term.kind, source="analyze"
+    )
+
+
+def to_entries(result: AnalysisResult, target_language: str) -> list[GlossaryEntry]:
+    """The proposed terms as glossary entries (``source: analyze``), at most :data:`MAX_TERMS`,
+    with base-form renderings (:func:`~openbooktranslation.pipeline.glossary.bare_rendering`;
+    the note keeps the proposal)."""
+    return [_entry(term, target_language) for term in result.terms[:MAX_TERMS]]
 
 
 async def _samples(
@@ -255,7 +284,7 @@ async def run_analysis(
     glossary = project.load_glossary()
     if not samples:
         await project.repo.set_analyzed_at(clock())
-        return AnalysisOutcome(style_notes=settings.style_notes)
+        return AnalysisOutcome(style_notes=settings.style_notes, dialogue=settings.dialogue)
     system = render_analyze_system(
         source_language=config.source_language,
         target_language=config.target_language,
@@ -277,6 +306,7 @@ async def run_analysis(
     proposed: list[GlossaryEntry] = []
     proposed_count = 0
     notes = ""
+    dialogue: DialogueStyle | None = None
     first_error: InvalidOutput | None = None
     succeeded = 0
     for number, batch in enumerate(batches, start=1):
@@ -294,7 +324,7 @@ async def run_analysis(
             first_error = first_error or exc
             continue
         succeeded += 1
-        entries = to_entries(result)
+        entries = to_entries(result, config.target_language)
         proposed_count += len(result.terms)
         proposed.extend(entries)
         for entry in entries:
@@ -302,6 +332,7 @@ async def run_analysis(
                 seen.add(entry.term.casefold())
                 known.append(entry.term)
         notes = notes or result.style_notes.strip()
+        dialogue = dialogue or result.dialogue
         logger.info(
             "analysis of %s: batch %d/%d, %d block(s), ~%d tokens, %d term(s)",
             project.slug,
@@ -320,8 +351,13 @@ async def run_analysis(
         project.save_glossary(merged)
     notes = notes[:MAX_STYLE_NOTES_CHARS]
     current = project.load_pipeline()
+    update: dict[str, object] = {}
     if notes and notes != current.stages.analyze.style_notes:
-        analyze = current.stages.analyze.model_copy(update={"style_notes": notes})
+        update["style_notes"] = notes
+    if dialogue and dialogue != current.stages.analyze.dialogue:
+        update["dialogue"] = dialogue
+    if update:
+        analyze = current.stages.analyze.model_copy(update=update)
         stages = current.stages.model_copy(update={"analyze": analyze})
         await project.save_pipeline(current.model_copy(update={"stages": stages}))
     await project.repo.set_analyzed_at(clock())
@@ -330,6 +366,7 @@ async def run_analysis(
         added=added,
         proposed=proposed_count,
         style_notes=notes or current.stages.analyze.style_notes,
+        dialogue=dialogue or current.stages.analyze.dialogue,
         sampled_blocks=len(samples),
         sampled_tokens=tokens,
         batches=len(batches),
