@@ -6987,6 +6987,15 @@
               }
             ],
             "title": "Analysis Batch Tokens"
+          },
+          "review_scope": {
+            "type": "string",
+            "enum": [
+              "findings",
+              "all"
+            ],
+            "title": "Review Scope",
+            "default": "findings"
           }
         },
         "type": "object",
@@ -8625,7 +8634,7 @@
                   "pairs": {}
                 },
                 "llm_pass": false,
-                "llm_scope": "findings",
+                "llm_scope": "auto",
                 "meaning": {
                   "enabled": true
                 },
@@ -9282,11 +9291,12 @@
           "llm_scope": {
             "type": "string",
             "enum": [
+              "auto",
               "findings",
               "all"
             ],
             "title": "Llm Scope",
-            "default": "findings"
+            "default": "auto"
           },
           "length_ratio": {
             "$ref": "#/components/schemas/LengthRatioConfig",
@@ -9747,7 +9757,7 @@
             "default": {
               "enabled": false,
               "llm_pass": false,
-              "llm_scope": "findings",
+              "llm_scope": "auto",
               "length_ratio": {
                 "max": 2.0,
                 "min": 0.5,

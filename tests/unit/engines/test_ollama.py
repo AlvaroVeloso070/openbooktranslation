@@ -46,6 +46,7 @@ from openbooktranslation.engines.ollama import (
     release_loaded_models,
     start_ollama,
 )
+from openbooktranslation.engines.registry import get_engine_info
 from openbooktranslation.pipeline.config import AnalyzeStage
 from tests.helpers.ollama_mock import (
     EMBEDDING_SHOW,
@@ -106,6 +107,12 @@ def test_host_comes_from_the_environment_unless_given() -> None:
 def test_the_book_analysis_is_split_into_shorter_requests() -> None:
     assert OllamaEngine.capabilities.analysis_batch_tokens == ANALYSIS_BATCH_TOKENS
     assert AnalyzeStage().max_total_tokens > ANALYSIS_BATCH_TOKENS
+
+
+def test_a_local_model_reviews_every_paragraph_by_default() -> None:
+    assert OllamaEngine.capabilities.review_scope == "all"
+    assert get_engine_info("ollama").capabilities.review_scope == "all"
+    assert get_engine_info("claude-subscription").capabilities.review_scope == "findings"
 
 
 def test_client_ignores_proxy_settings() -> None:

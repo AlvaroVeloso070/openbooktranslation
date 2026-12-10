@@ -192,6 +192,18 @@ describe('Quality and e-readers', () => {
     expect(analyze).toBeChecked()
   })
 
+  it('lets the engine choose the paragraphs of the second pass by default', async () => {
+    setup({ pipeline_defaults: { stages: { review: { enabled: true, llm_pass: true } } } })
+    const { dialog, user } = await openAt('quality')
+    const scope = await within(dialog).findByRole('combobox', { name: 'Second pass covers' })
+    expect(scope).toHaveTextContent('Automatic (every paragraph with a local model)')
+    await user.click(scope)
+    await user.click(await screen.findByRole('option', { name: 'Flagged paragraphs' }))
+    await waitFor(async () =>
+      expect(await puts()).toEqual([{ pipeline_defaults: { stages: { review: { enabled: true, llm_pass: true, llm_scope: 'findings' } } } }]),
+    )
+  })
+
   it('saves the e-reader options into pipeline_defaults.output.ereader', async () => {
     setup()
     const { dialog, user } = await openAt('ereaders')

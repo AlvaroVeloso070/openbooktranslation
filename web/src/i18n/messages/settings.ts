@@ -152,7 +152,7 @@ export default defineMessages({
       llmHint: 'Sends flagged paragraphs back for a second pass. Uses more of your plan.',
       llmNeeds: 'Needs “Check each translation”.',
       scope: 'Second pass covers',
-      scopes: { findings: 'Flagged paragraphs', all: 'Every paragraph' },
+      scopes: { auto: 'Automatic (every paragraph with a local model)', findings: 'Flagged paragraphs', all: 'Every paragraph' },
       embeddings: {
         title: 'Meaning checks',
         description:
@@ -495,7 +495,7 @@ export default defineMessages({
       llmHint: 'Envia os parágrafos sinalizados para uma segunda passada. Usa mais do seu plano.',
       llmNeeds: 'Requer “Verificar cada tradução”.',
       scope: 'A segunda passada cobre',
-      scopes: { findings: 'Parágrafos sinalizados', all: 'Todos os parágrafos' },
+      scopes: { auto: 'Automático (todos com um modelo local)', findings: 'Parágrafos sinalizados', all: 'Todos os parágrafos' },
       embeddings: {
         title: 'Verificação de sentido',
         description:
@@ -840,7 +840,7 @@ export default defineMessages({
       llmHint: 'Reenvía los párrafos marcados para una segunda pasada. Consume más de tu plan.',
       llmNeeds: 'Requiere “Comprobar cada traducción”.',
       scope: 'La segunda pasada abarca',
-      scopes: { findings: 'Párrafos marcados', all: 'Todos los párrafos' },
+      scopes: { auto: 'Automático (todos con un modelo local)', findings: 'Párrafos marcados', all: 'Todos los párrafos' },
       embeddings: {
         title: 'Verificación del sentido',
         description:

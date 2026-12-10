@@ -19,14 +19,16 @@ const engine = (id: string, name: string, overrides: Partial<EngineOut> = {}): E
   display_name: name,
   subscription_based: false,
   setup_hint: `Install ${name}.`,
-  capabilities: { structured_output: true, reports_usage: true, supports_effort: true, subscription_based: false },
+  capabilities: { structured_output: true, reports_usage: true, supports_effort: true, subscription_based: false, review_scope: 'findings' },
   configured: true,
   ...overrides,
 })
 
 const ENGINES = [
   engine('claude-subscription', 'Claude subscription', { subscription_based: true, setup_hint: 'Run `claude`, then `/login`.' }),
-  engine('fake', 'Fake engine', { capabilities: { structured_output: true, reports_usage: false, supports_effort: false, subscription_based: false } }),
+  engine('fake', 'Fake engine', {
+    capabilities: { structured_output: true, reports_usage: false, supports_effort: false, subscription_based: false, review_scope: 'findings' },
+  }),
 ]
 
 const MODELS = {

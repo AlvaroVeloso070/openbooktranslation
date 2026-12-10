@@ -14,7 +14,7 @@ import { useSettingsPanel } from '../useSettingsPanel'
 import { EMBEDDING_PATHS } from '../useEmbeddings'
 import { EmbeddingsGroup } from './EmbeddingsGroup'
 
-type Scope = 'findings' | 'all'
+type Scope = 'auto' | 'findings' | 'all'
 const PATHS = ['stages.analyze.enabled', 'stages.review.enabled', 'stages.review.llm_pass', 'stages.review.llm_scope', ...EMBEDDING_PATHS]
 
 export function QualityPanel() {
@@ -40,7 +40,7 @@ export function QualityPanel() {
           </Row>
           <Row label={q.scope} htmlFor="q-scope" error={error('stages.review.llm_scope')}>
             <Select
-              value={(panel.effective('stages.review.llm_scope') as Scope | undefined) ?? 'findings'}
+              value={(panel.effective('stages.review.llm_scope') as Scope | undefined) ?? 'auto'}
               onValueChange={(v) => void panel.setDefault('stages.review.llm_scope', v)}
               disabled={!review || !llm}
             >
@@ -48,6 +48,7 @@ export function QualityPanel() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
+                <SelectItem value="auto">{q.scopes.auto}</SelectItem>
                 <SelectItem value="findings">{q.scopes.findings}</SelectItem>
                 <SelectItem value="all">{q.scopes.all}</SelectItem>
               </SelectContent>

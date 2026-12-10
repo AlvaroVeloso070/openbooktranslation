@@ -221,8 +221,10 @@ class ReviewStage(_Section):
     """Run the deterministic QA checks after translating."""
     llm_pass: bool = False
     """Then ask the engine to correct the flagged translations (needs ``enabled``)."""
-    llm_scope: Literal["findings", "all"] = "findings"
-    """Blocks the LLM pass sends: those with QA findings, or every translated block."""
+    llm_scope: Literal["auto", "findings", "all"] = "auto"
+    """Blocks the LLM pass sends: those with QA findings, or every translated block; ``auto``:
+    the engine decides (``EngineCapabilities.review_scope``: every block with a local model,
+    the flagged ones otherwise)."""
     length_ratio: LengthRatioConfig = LengthRatioConfig()
     min_detect_chars: int = Field(default=40, ge=1, le=10_000)
     """Language detection is skipped for translations shorter than this (unreliable)."""

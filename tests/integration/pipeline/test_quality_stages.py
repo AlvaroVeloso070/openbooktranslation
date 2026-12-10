@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -40,7 +41,7 @@ from openbooktranslation.storage.repository import JobStatus, TranslationStatus
 from tests.helpers.books import BOOKS, build_epub
 from tests.helpers.engines import JsonEngine
 
-from .conftest import FIXED_NOW, ManagerFactory, drain
+from .conftest import FIXED_NOW, ManagerFactory, configure, drain
 
 S = TranslationStatus
 
@@ -953,6 +954,95 @@ async def test_all_done_blocks_are_sent_with_llm_scope_all(md_project: Project) 
     sent = [b["id"] for i in range(2) for b in json_payload(engine, i)["blocks"]]
     assert len(sent) == 7
     assert outcome.revised == []
+
+
+def reviewing_all(*items: object) -> FakeEngine:
+    """A scripted fake engine that, like a local model, reviews every block by default."""
+
+    class LocalEngine(FakeEngine):
+        capabilities = FakeEngine.capabilities.model_copy(update={"review_scope": "all"})
+
+    return LocalEngine("scripted", script=cast("list[ScriptItem]", list(items)))
+
+
+@pytest.mark.parametrize(
+    ("scope", "local", "expected"),
+    [
+        ("auto", False, [BETA, DELTA]),  # the engine's choice: only the flagged blocks
+        ("auto", True, None),  # a local model: every block
+        ("findings", True, [BETA, DELTA]),  # the user's choice wins
+        ("all", False, None),
+    ],
+)
+async def test_the_auto_scope_lets_the_engine_choose(
+    md_project: Project, scope: str, local: bool, expected: list[str] | None
+) -> None:
+    await flagged_project(md_project)
+    set_stages(md_project, review={"llm_scope": scope})
+    answers = [{"translations": []}, {"translations": []}]
+    engine = reviewing_all(*answers) if local else scripted(*answers)
+
+    outcome = ReviewOutcome()
+    await reviewer(md_project, engine).run(None, outcome)
+
+    sent = [
+        b["id"] for i in range(len(engine.json_calls)) for b in json_payload(engine, i)["blocks"]
+    ]
+    everything = [b.id for b in (await md_project.repo.translated_blocks(None))]
+    assert sent == (expected if expected is not None else everything)
+    assert outcome.sent == len(sent)
+
+
+class SlowReviewer(JsonEngine):
+    """Answers each review request after a pause, counting the requests in flight."""
+
+    def __init__(self, fail_on: int | None = None) -> None:
+        super().__init__(lambda system, user, schema: {"translations": []})
+        self.active = 0
+        self.most = 0
+        self.fail_on = fail_on
+
+    async def complete_json[M: BaseModel](
+        self, system: str, user: str, schema: type[M], **kwargs: Any
+    ) -> M:
+        self.active += 1
+        self.most = max(self.most, self.active)
+        try:
+            await asyncio.sleep(0.01)
+            if self.fail_on is not None and len(self.json_log) + 1 == self.fail_on:
+                self.json_log.append((system, json.loads(user), schema))
+                raise RateLimited("slow down")
+            return await super().complete_json(system, user, schema, **kwargs)
+        finally:
+            self.active -= 1
+
+
+async def test_review_chunks_run_up_to_the_engine_concurrency(md_project: Project) -> None:
+    await flagged_project(md_project)
+    config = configure(md_project, chunk_tokens=4, concurrency=3)  # one block per chunk
+    set_stages(md_project, review={"llm_scope": "all"})
+    engine = SlowReviewer()
+
+    outcome = ReviewOutcome()
+    await reviewer(md_project, engine).run(None, outcome)
+
+    assert config.engine.concurrency == 3
+    assert len(engine.json_log) == 7
+    assert engine.most == 3
+    assert outcome.sent == 7
+
+
+async def test_a_pause_during_concurrent_review_stops_the_other_chunks(md_project: Project) -> None:
+    await flagged_project(md_project)
+    configure(md_project, chunk_tokens=4, concurrency=2)
+    set_stages(md_project, review={"llm_scope": "all"})
+    engine = SlowReviewer(fail_on=2)
+
+    with pytest.raises(RateLimited):
+        await reviewer(md_project, engine).run(None, ReviewOutcome())
+
+    assert len(engine.json_log) <= 3  # the rest of the chunks were never sent
+    assert engine.active == 0
 
 
 async def test_invalid_corrections_are_discarded(md_project: Project) -> None:

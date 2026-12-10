@@ -48,6 +48,7 @@ import json
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -260,15 +261,22 @@ class LLMReviewer:
         self._done = 0
         self._total = 0
 
+    @property
+    def scope(self) -> Literal["findings", "all"]:
+        """The blocks the pass sends: ``stages.review.llm_scope``, or the engine's choice
+        (``capabilities.review_scope``) for ``auto``."""
+        scope = self.config.stages.review.llm_scope
+        return self.engine.capabilities.review_scope if scope == "auto" else scope
+
     async def candidates(self, scope: Iterable[int] | None) -> list[BlockRecord]:
         """The ``done`` blocks to send: those with findings the user did not dismiss (or
-        all, per ``llm_scope``), minus the ones this job already revised."""
+        all, per :attr:`scope`), minus the ones this job already revised."""
         blocks = [
             block
             for block in await self.repo.translated_blocks(scope)
             if block.status is TranslationStatus.DONE
         ]
-        if self.config.stages.review.llm_scope == "findings":
+        if self.scope == "findings":
             stored = await self.repo.findings_for([block.id for block in blocks])
             flagged = {
                 block_id
@@ -335,17 +343,31 @@ class LLMReviewer:
         # The follow-up round extends the total, so the progress never goes back.
         self._total += sum(len(chunk.blocks) for chunk in chunks)
         self._progress(0, outcome)
-        for chunk in chunks:
-            if self._should_stop():
-                outcome.stopped = True
-                return
-            if followup:
-                outcome.followup_sent += len(chunk.blocks)
-            else:
-                outcome.sent += len(chunk.blocks)
-            await self._review(chunk, outcome, followup=followup)
-            self._done += len(chunk.blocks)
-            self._progress(len(chunk.blocks), outcome)
+        # Up to engine.concurrency chunks at a time, started in order.
+        limit = asyncio.Semaphore(self.config.engine.concurrency)
+
+        async def review(chunk: Chunk[BlockRecord]) -> None:
+            async with limit:
+                if outcome.stopped or self._should_stop():
+                    outcome.stopped = True
+                    return
+                if followup:
+                    outcome.followup_sent += len(chunk.blocks)
+                else:
+                    outcome.sent += len(chunk.blocks)
+                await self._review(chunk, outcome, followup=followup)
+                self._done += len(chunk.blocks)
+                self._progress(len(chunk.blocks), outcome)
+
+        tasks = [asyncio.create_task(review(chunk)) for chunk in chunks]
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            # A pause (rate limit, sign-in) or a cancel: stop the other chunks, then report it.
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
     def _progress(self, blocks: int, outcome: ReviewOutcome) -> None:
         """``review.progress``: sent after every chunk, whatever came of it."""

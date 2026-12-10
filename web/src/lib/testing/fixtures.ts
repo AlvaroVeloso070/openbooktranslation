@@ -151,7 +151,7 @@ export function config(overrides: Partial<PipelineConfig> = {}): PipelineConfig 
       review: {
         enabled: false,
         llm_pass: false,
-        llm_scope: 'findings',
+        llm_scope: 'auto',
         length_ratio: { min: 0.5, max: 2, pairs: {} },
         min_detect_chars: 40,
         meaning: { enabled: true, min_similarity: null },

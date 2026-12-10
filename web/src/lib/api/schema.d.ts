@@ -1604,6 +1604,12 @@ export interface components {
             subscription_based: boolean;
             /** Analysis Batch Tokens */
             analysis_batch_tokens?: number | null;
+            /**
+             * Review Scope
+             * @default findings
+             * @enum {string}
+             */
+            review_scope: "findings" | "all";
         };
         /**
          * EngineConfig
@@ -2325,7 +2331,7 @@ export interface components {
              *           "pairs": {}
              *         },
              *         "llm_pass": false,
-             *         "llm_scope": "findings",
+             *         "llm_scope": "auto",
              *         "meaning": {
              *           "enabled": true
              *         },
@@ -2591,10 +2597,10 @@ export interface components {
             llm_pass: boolean;
             /**
              * Llm Scope
-             * @default findings
+             * @default auto
              * @enum {string}
              */
-            llm_scope: "findings" | "all";
+            llm_scope: "auto" | "findings" | "all";
             /**
              * @default {
              *       "min": 0.5,
@@ -2774,7 +2780,7 @@ export interface components {
              * @default {
              *       "enabled": false,
              *       "llm_pass": false,
-             *       "llm_scope": "findings",
+             *       "llm_scope": "auto",
              *       "length_ratio": {
              *         "max": 2,
              *         "min": 0.5,

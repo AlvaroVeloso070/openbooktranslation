@@ -390,11 +390,12 @@ function SettingsForm({ book, onSaved, onClose }: { book: ProjectOut; onSaved: P
           />
           {review.enabled && review.llm_pass && (
             <Field label={t.llmScope} path="stages.review.llm_scope" error={err('stages.review.llm_scope')} inline>
-              <Select value={review.llm_scope} onValueChange={(v) => edit((d) => void (d.stages.review.llm_scope = v as 'findings' | 'all'))}>
+              <Select value={review.llm_scope} onValueChange={(v) => edit((d) => void (d.stages.review.llm_scope = v as 'auto' | 'findings' | 'all'))}>
                 <SelectTrigger id={fieldId('stages.review.llm_scope')} className="min-w-52">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
+                  <SelectItem value="auto">{t.scopes.auto}</SelectItem>
                   <SelectItem value="findings">{t.scopes.findings}</SelectItem>
                   <SelectItem value="all">{t.scopes.all}</SelectItem>
                 </SelectContent>

@@ -324,6 +324,7 @@ class OllamaEngine:
         supports_effort=False,
         subscription_based=False,
         analysis_batch_tokens=ANALYSIS_BATCH_TOKENS,
+        review_scope="all",
     )
 
     def __init__(
