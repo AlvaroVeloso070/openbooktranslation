@@ -33,7 +33,10 @@ _TAG = re.compile(
 )
 
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("JSON", re.compile(r'"(?:id|text|translations?)"\s*:|\{\s*"[A-Za-z_]+"\s*:')),
+    (
+        "JSON",
+        re.compile(r'"(?:id|text|translations?)"\s*:|\{\s*"[A-Za-z_]+"\s*:|"\s*\}\s*,\s*\{'),
+    ),
     ("a code fence", re.compile(r"```|~~~")),
     ("markup tags", _TAG),
     ("a block id", re.compile(r"\b\d{4}-\d{5}\b")),

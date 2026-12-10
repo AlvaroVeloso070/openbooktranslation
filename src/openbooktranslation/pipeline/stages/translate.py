@@ -5,7 +5,10 @@ For each chunk:
 1. ``mark_in_progress`` (blocks that were edited or translated meanwhile are left out);
 2. render the system prompt (glossary filtered to the chunk), gather the continuity context
    and call ``engine.translate``; pairs of placeholders that wrap the same content
-   (``⟦1⟧⟦2⟧x⟦/2⟧⟦/1⟧``) are sent folded into one and unfolded in the answer;
+   (``⟦1⟧⟦2⟧x⟦/2⟧⟦/1⟧``) are sent folded into one and unfolded in the answer, and void
+   placeholders that show nothing (page markers, link targets:
+   :func:`~openbooktranslation.placeholders.invisible_voids`) are not sent at all but put
+   back into the answer at about the same place (a small model tends to drop them);
 3. check every translation against the block's stored placeholder spans;
 4. on success, ``save_translations`` and ``record_usage``;
 5. on :class:`InvalidOutput`, save the blocks whose answers were valid, then retry the others
@@ -39,7 +42,15 @@ from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.prompts import filter_glossary, render_translate_system
 from openbooktranslation.pipeline.similar import SimilarPassages
-from openbooktranslation.placeholders import NestedMap, collapse_nested, expand_nested
+from openbooktranslation.placeholders import (
+    Lifted,
+    NestedMap,
+    collapse_nested,
+    expand_nested,
+    invisible_voids,
+    lift_voids,
+    restore_voids,
+)
 from openbooktranslation.storage.errors import InvalidTransition
 from openbooktranslation.storage.repository import BlockRecord, Repository
 
@@ -235,7 +246,13 @@ class TranslateStage:
             dialogue=self.config.stages.analyze.dialogue,
         )
         context = similar + context
-        folded = {block.id: collapse_nested(block.source) for block in blocks}
+        # Placeholders that show nothing (page markers, link targets) are not sent: a model
+        # tends to drop them, and the block would fail. They are put back in the answer.
+        lifted: dict[str, Lifted] = {}
+        folded: dict[str, tuple[str, NestedMap]] = {}
+        for block in blocks:
+            text, lifted[block.id] = lift_voids(block.source, invisible_voids(block.spans))
+            folded[block.id] = collapse_nested(text)
         request = TranslationRequest(
             system=system,
             context=[
@@ -256,9 +273,9 @@ class TranslateStage:
         except InvalidOutput as exc:
             if not exc.valid:
                 raise
-            good, _ = self._checked(blocks, exc.valid, folded)
+            good, _ = self._checked(blocks, exc.valid, folded, lifted)
             raise InvalidOutput(exc.reason, exc.details, valid=good) from exc
-        good, problems = self._checked(blocks, result.translations, folded)
+        good, problems = self._checked(blocks, result.translations, folded, lifted)
         if problems:
             missing = any(block.id not in result.translations for block in blocks)
             reason = InvalidOutputReason.PLACEHOLDERS
@@ -272,9 +289,10 @@ class TranslateStage:
         blocks: Sequence[BlockRecord],
         translations: Mapping[str, str],
         folded: Mapping[str, tuple[str, NestedMap]],
+        lifted: Mapping[str, Lifted],
     ) -> tuple[dict[str, str], list[str]]:
-        """The answers that keep their block's spans (unfolded), and the problems of the
-        others."""
+        """The answers that keep their block's spans (unfolded, with the lifted placeholders
+        back), and the problems of the others."""
         good: dict[str, str] = {}
         problems: list[str] = []
         for block in blocks:
@@ -282,7 +300,7 @@ class TranslateStage:
             if text is None:
                 problems.append(f"missing id: {block.id}")
                 continue
-            text = expand_nested(text, folded[block.id][1])
+            text = restore_voids(expand_nested(text, folded[block.id][1]), lifted[block.id])
             try:
                 check_spans(block.id, text, block.spans)
             except InvalidOutput as exc:

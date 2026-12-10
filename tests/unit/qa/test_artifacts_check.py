@@ -26,6 +26,8 @@ def test_clean_translation_passes() -> None:
         ('{"id": "0003-00001", "text": "Ele abriu a porta."}', "JSON"),
         ('"text": "Ele abriu a porta."', "JSON"),
         ('{"translations": []}', "JSON"),
+        ('Ele abriu a porta."}, {', "JSON"),
+        ('Ele abriu a porta." }, { e saiu.', "JSON"),
         ("```\nEle abriu a porta.\n```", "a code fence"),
         ("~~~ Ele abriu a porta.", "a code fence"),
         ("Ele <em>abriu</em> a porta.", "markup tags"),

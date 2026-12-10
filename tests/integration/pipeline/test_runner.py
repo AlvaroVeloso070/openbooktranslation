@@ -24,6 +24,7 @@ from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.rebuild import export
 from openbooktranslation.storage.project import Project, ProjectStore
 from openbooktranslation.storage.repository import JobStatus, StatusCounts, TranslationStatus
+from tests.helpers.books import BOOKS, build_epub, read_entry
 from tests.helpers.engines import HookEngine
 
 from .conftest import ManagerFactory, configure, drain
@@ -384,6 +385,38 @@ async def test_nested_placeholders_are_sent_folded_and_saved_unfolded(
     assert ("It ⟦1⟧was⟦/1⟧ rough.", "[xx] It ⟦1⟧was⟦/1⟧ rough.") in last.context
     translation = await project.repo.get_translation(nested.id)
     assert translation.text == "[xx] It ⟦1⟧⟦2⟧was⟦/2⟧⟦/1⟧ rough."
+
+
+PAGE_MARKER = '<a id="Page_13" class="pageno" title="13"/>'
+
+
+async def test_invisible_placeholders_are_not_sent_and_come_back_in_the_book(
+    store: ProjectStore, tmp_path: Path, make_manager: ManagerFactory
+) -> None:
+    fable = (BOOKS / "public-domain-short" / "OEBPS" / "fable1.xhtml").read_text(encoding="utf-8")
+    fable = fable.replace("high above the garden", f"high above {PAGE_MARKER}the garden")
+    epub = build_epub(
+        "public-domain-short", tmp_path / "in" / "pages.epub", {"OEBPS/fable1.xhtml": fable}
+    )
+    project = await store.create_project(epub, "pt-BR")
+    configure(project, chunk_tokens=60)
+    blocks = (await project.repo.book()).iter_blocks()
+    [marked] = [b for b in blocks if "high above" in b.source]
+    assert "high above ⟦1/⟧the garden" in marked.source
+    engine = HookEngine(prefix="[xx] ")  # answers with the text it was sent: no marker
+
+    record, _ = await run_job(make_manager, project, engine)
+
+    assert record.status is JobStatus.COMPLETED
+    sent = {block.id: block.text for req in engine.log for block in req.blocks}
+    assert "⟦" not in sent[marked.id]
+    assert "high above the garden" in sent[marked.id]
+    translation = await project.repo.get_translation(marked.id)
+    assert translation.status is S.DONE
+    assert translation.text is not None
+    assert "⟦1/⟧the garden" in translation.text
+    report = await export(project)
+    assert PAGE_MARKER.replace("/>", "") in read_entry(report.path, "OEBPS/fable1.xhtml").decode()
 
 
 @pytest.mark.parametrize(
