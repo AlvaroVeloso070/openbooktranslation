@@ -329,6 +329,38 @@ async def test_split_halves_save_their_valid_blocks_too(
     assert statuses == [S.DONE, S.FAILED, S.DONE, S.DONE]
 
 
+def truncated() -> InvalidOutput:
+    return InvalidOutput(InvalidOutputReason.TRUNCATED, "the answer hit the length limit")
+
+
+async def test_a_truncated_half_is_split_again_down_to_single_blocks(
+    md_project: Project, make_manager: ManagerFactory
+) -> None:
+    configure(md_project, max_retries=0)
+    blocks = await md_project.repo.blocks(0)
+    doc0 = [b.id for b in blocks]
+    engine = scripted(
+        truncated(),  # the whole chunk
+        {doc0[0]: "Um", doc0[1]: "Alfa ⟦1⟧negrito⟦/1⟧ palavra."},  # first half
+        truncated(),  # second half: split again
+        {doc0[2]: "Beta."},
+        truncated(),  # a single block is not split: it fails
+    )
+    manager = make_manager(engine)
+    await manager.start(md_project, scope=[0])
+    await manager.wait(md_project)
+
+    assert [[b.id for b in req.blocks] for req in engine.requests] == [
+        doc0,
+        doc0[:2],
+        doc0[2:],
+        [doc0[2]],
+        [doc0[3]],
+    ]
+    statuses = [(await md_project.repo.get_translation(i)).status for i in doc0]
+    assert statuses == [S.DONE, S.DONE, S.DONE, S.FAILED]
+
+
 NESTED_MD = "# One\n\nIt ***was*** rough.\n\nAfter it.\n"
 
 

@@ -19,6 +19,9 @@ from openbooktranslation.pipeline.glossary import bare_rendering, without_articl
         ("Anderer", "El Otro", "es", "Otro"),
         ("Stranger", "L\u2019Étranger", "fr", "Étranger"),
         ("Stranger", "L'Étranger", "fr", "Étranger"),
+        # More than one word after the article: a title or a phrase keeps it.
+        ("Смерть Ивана Ильича", "The Death of Ivan Ilyich", "en-US", "The Death of Ivan Ilyich"),
+        ("Weißstadt", "La Ciudad Blanca", "es", "La Ciudad Blanca"),
         # The term has an article of its own: the rendering keeps one.
         ("Die Keinauge", "A Sem-Olhos", "pt-BR", "A Sem-Olhos"),
         ("The Other", "O Outro", "pt-BR", "O Outro"),

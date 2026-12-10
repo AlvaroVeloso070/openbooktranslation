@@ -113,22 +113,37 @@ class TranslateStage:
         if error is None:
             return outcome
         if len(blocks) > 1:
-            middle = len(blocks) // 2
             logger.info(
                 "chunk %s..%s: invalid output after %d attempts; retrying as two halves",
                 blocks[0].id,
                 blocks[-1].id,
                 1 + retries,
             )
-            for half in (blocks[:middle], blocks[middle:]):
-                half_error, rest = await self._attempt(
-                    half, outcome, attempts=1, feedback=_feedback(error)
-                )
-                if half_error is not None:
-                    await self._fail(rest, half_error, outcome)
+            await self._halves(blocks, error, outcome)
             return outcome
         await self._fail(blocks, error, outcome)
         return outcome
+
+    async def _halves(
+        self, blocks: list[BlockRecord], error: InvalidOutput, outcome: ChunkOutcome
+    ) -> None:
+        """One attempt per half of ``blocks``. A half whose answer is still truncated is
+        split again, down to single blocks (a chunk of many short blocks, such as a book's
+        notes, can exceed the model's output limit); any other failure fails the half."""
+        middle = len(blocks) // 2
+        for half in (blocks[:middle], blocks[middle:]):
+            half_error, rest = await self._attempt(
+                half, outcome, attempts=1, feedback=_feedback(error)
+            )
+            if half_error is None:
+                continue
+            if half_error.reason is InvalidOutputReason.TRUNCATED and len(rest) > 1:
+                logger.info(
+                    "%s..%s: still truncated; retrying as two halves", rest[0].id, rest[-1].id
+                )
+                await self._halves(rest, half_error, outcome)
+            else:
+                await self._fail(rest, half_error, outcome)
 
     # ------------------------------------------------------------ steps
 

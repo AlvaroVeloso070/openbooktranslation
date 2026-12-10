@@ -93,8 +93,10 @@ def bare_rendering(term: str, translation: str, language: str) -> str:
 
     - A rendering that keeps the term and adds words to it ("Padre Peiper" or "Rio Staubi"
       for "Peiper" and "Staubi") becomes the term: the additions are not in the original.
-    - A leading definite article is dropped ("O Outro" becomes "Outro") unless the term
-      starts with an article of its own ("Die Keinauge", "The Other").
+    - A leading definite article before a single word is dropped ("O Outro" becomes
+      "Outro") unless the term starts with an article of its own ("Die Keinauge", "The
+      Other"). A longer rendering keeps it: a title such as "The Death of Ivan Ilyich" needs
+      it, and a source language without articles (Russian) never has one to match.
 
     Anything else is returned unchanged.
     """
@@ -106,7 +108,8 @@ def bare_rendering(term: str, translation: str, language: str) -> str:
         return kept.group(0)
     if _leading_article(term, sorted(_ANY_ARTICLE)):
         return translation
-    return without_article(translation, language)
+    bare = without_article(translation, language)
+    return bare if len(bare.split()) == 1 else translation
 
 
 def load_glossary(path: Path) -> list[GlossaryEntry]:

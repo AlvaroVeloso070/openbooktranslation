@@ -12,7 +12,10 @@
    ``{terms: [{term, translation, note, kind}], style_notes, dialogue}``. Each call's
    ``known_terms`` includes the terms found by the earlier batches. A batch whose answer is
    invalid is skipped when another batch succeeds; the style notes and the dialogue style are
-   the first ones given.
+   the first ones given. A target language with one firm dialogue convention
+   (:data:`~openbooktranslation.pipeline.config.CONVENTIONAL_DIALOGUE`: quotation marks in
+   English, dashes in Portuguese) gets it whatever the engine says: a small model tends to
+   copy the original's.
 4. New terms are merged into ``glossary.yaml`` (marked ``source: analyze``), their renderings
    reduced to base forms (:func:`~openbooktranslation.pipeline.glossary.bare_rendering`: no
    added article or title); existing entries are never changed. The style notes replace
@@ -46,6 +49,7 @@ from openbooktranslation.pipeline.config import (
     MAX_STYLE_NOTES_CHARS,
     DialogueStyle,
     PipelineConfig,
+    conventional_dialogue,
 )
 from openbooktranslation.pipeline.glossary import (
     GlossaryEntry,
@@ -344,6 +348,10 @@ async def run_analysis(
         )
     if first_error is not None and not succeeded:
         raise first_error
+    convention = conventional_dialogue(config.target_language)
+    if convention and dialogue and dialogue != convention:
+        logger.info("analysis: dialogue %s, not %s (the convention)", convention, dialogue)
+    dialogue = convention or dialogue
 
     # Re-read both files: the user may have edited them while the engine was working.
     merged, added = merge_glossary(project.load_glossary(), proposed)

@@ -115,6 +115,18 @@ MAX_STYLE_NOTES_CHARS = 10_000
 DialogueStyle = Literal["dashes", "quotes"]
 """How a translation punctuates dialogue: lines opened with a dash (—), or quotation marks."""
 
+CONVENTIONAL_DIALOGUE: dict[str, DialogueStyle] = {
+    **dict.fromkeys(("en", "de", "nl", "cs", "sk", "ja", "zh", "ko"), "quotes"),
+    **dict.fromkeys(("pt", "es", "ca", "ru", "uk", "bg", "pl"), "dashes"),
+}
+"""The dialogue style published fiction uses, for languages with one firm convention (by
+primary subtag). Elsewhere (French, Italian, ...) both are common and the analysis chooses."""
+
+
+def conventional_dialogue(language: str) -> DialogueStyle | None:
+    """The dialogue style of :data:`CONVENTIONAL_DIALOGUE` for ``language`` (BCP 47)."""
+    return CONVENTIONAL_DIALOGUE.get(language.split("-", 1)[0].lower())
+
 
 class AnalyzeStage(_Section):
     """Glossary and style analysis before translating (E07)."""

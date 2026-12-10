@@ -51,7 +51,7 @@ class Finding(BaseModel):
     data: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
     """The facts behind the message, per check: ``glossary`` {term, rendering};
     ``length_ratio`` {ratio, min, max}; ``placeholders`` {missing, extra};
-    ``untranslated`` {detected_language}; ``artifacts`` {match}; ``dialogue`` {expected,
+    ``untranslated`` {detected_language, leftovers}; ``artifacts`` {match}; ``dialogue`` {expected,
     found}; ``meaning`` {kind, sentence,
     similarity, threshold}; ``alignment`` {direction, similarity, neighbour_similarity,
     threshold}."""

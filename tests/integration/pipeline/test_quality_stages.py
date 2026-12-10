@@ -163,14 +163,39 @@ async def test_analysis_stores_the_dialogue_style_and_base_form_renderings(
     assert md_project.load_pipeline().stages.analyze.dialogue == "dashes"
 
 
+@pytest.mark.parametrize(
+    ("target", "answer", "expected"),
+    [
+        ("en-US", "dashes", "quotes"),  # the convention wins over the engine
+        ("es", None, "dashes"),  # and fills in when the engine says nothing
+        ("fr", "dashes", "dashes"),  # no firm convention: the engine chooses
+        ("fr", None, None),
+    ],
+)
+async def test_the_target_languages_dialogue_convention_wins(
+    md_project: Project, target: str, answer: str | None, expected: str | None
+) -> None:
+    config = PipelineConfig.model_validate(
+        md_project.load_pipeline().model_dump() | {"target_language": target}
+    )
+    save_config(md_project.paths.pipeline, config)
+    engine = scripted({"terms": [], "style_notes": "", "dialogue": answer})
+
+    outcome = await run_analysis(md_project, engine, config)
+
+    assert outcome.dialogue == expected
+    assert md_project.load_pipeline().stages.analyze.dialogue == expected
+
+
 async def test_an_analysis_without_a_dialogue_style_keeps_the_existing_one(
     md_project: Project,
 ) -> None:
-    set_stages(md_project, analyze={"dialogue": "quotes"})
+    # French has no firm convention (pt-BR's dashes would replace the choice).
+    config = set_stages(md_project, analyze={"dialogue": "quotes"})
+    config = config.model_copy(update={"target_language": "fr"})
+    save_config(md_project.paths.pipeline, config)
 
-    outcome = await run_analysis(
-        md_project, scripted({"terms": [], "style_notes": ""}), md_project.load_pipeline()
-    )
+    outcome = await run_analysis(md_project, scripted({"terms": [], "style_notes": ""}), config)
 
     assert outcome.dialogue == "quotes"
     assert md_project.load_pipeline().stages.analyze.dialogue == "quotes"

@@ -152,7 +152,7 @@ async def test_analyze_adds_glossary_entries_and_style_notes(api: Api, tmp_path:
     ]
     assert body["proposed"] == 2
     assert body["style_notes"] == "Short, plain sentences."
-    assert body["dialogue"] == "quotes"
+    assert body["dialogue"] == "dashes"  # pt-BR's convention, whatever the engine says
     assert body["sampled_blocks"] > 0
     assert body["sampled_tokens"] > 0
     assert body["batches"] == 1
@@ -160,7 +160,7 @@ async def test_analyze_adds_glossary_entries_and_style_notes(api: Api, tmp_path:
     assert [(e["term"], e["source"]) for e in glossary] == [("beta", "user"), ("Alpha", "analyze")]
     config = (await api.client.get(url(project, "/pipeline"))).json()
     assert config["stages"]["analyze"]["style_notes"] == "Short, plain sentences."
-    assert config["stages"]["analyze"]["dialogue"] == "quotes"
+    assert config["stages"]["analyze"]["dialogue"] == "dashes"
     details = (await api.client.get(url(project))).json()
     assert details["analyzed_at"] == "2026-12-04T12:00:00Z"
     assert details["analysis"] == run
