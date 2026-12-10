@@ -37,6 +37,7 @@ from openbooktranslation.pipeline.stages.review import (
 )
 from openbooktranslation.storage.project import Project, ProjectStore
 from openbooktranslation.storage.repository import JobStatus, TranslationStatus
+from tests.helpers.books import BOOKS, build_epub
 from tests.helpers.engines import JsonEngine
 
 from .conftest import FIXED_NOW, ManagerFactory, drain
@@ -856,7 +857,7 @@ def test_a_false_alarm_reason_is_trimmed_and_capped() -> None:
     assert FalseAlarm(check="glossary").reason == ""
 
 
-async def test_a_false_alarm_on_a_corrected_block_holds_if_the_finding_remains(
+async def test_a_rewording_that_fixes_no_finding_is_kept_out_and_the_alarm_holds(
     md_project: Project,
 ) -> None:
     await flagged_project(md_project)
@@ -864,13 +865,15 @@ async def test_a_false_alarm_on_a_corrected_block_holds_if_the_finding_remains(
     alarm = [{"check": "glossary", "reason": "not this sense"}]
     engine = scripted(
         *[
-            # Still without "Bê": the glossary finding comes back, and the alarm holds.
+            # Every finding a false alarm, and still without "Bê": the rewording fixes
+            # nothing, so it is not applied; the alarm holds for the text as it was.
             {
                 "translations": [
                     {"id": BETA, "text": "[pt] Beta, parágrafo.", "false_alarms": alarm}
                 ]
             },
-            # Now with "Dé": no finding left to mark.
+            # A false alarm too, but the new text has "Dé": a real fix, applied, and no
+            # finding left to mark.
             {"translations": [{"id": DELTA, "text": "[pt] Dé.", "false_alarms": alarm}]},
         ],
     )
@@ -886,12 +889,35 @@ async def test_a_false_alarm_on_a_corrected_block_holds_if_the_finding_remains(
 
     outcome = await stage.run()
 
-    assert (outcome.revised, outcome.confirmed) == ([BETA, DELTA], [BETA])
+    assert (outcome.revised, outcome.confirmed) == ([DELTA], [BETA])
+    blocks = {b.id: b for b in await md_project.repo.translated_blocks(None, [BETA, DELTA])}
+    assert blocks[BETA].translation == "[pt] Beta paragraph."
+    assert blocks[DELTA].translation == "[pt] Dé."
     findings = await md_project.repo.findings_for([BETA, DELTA])
     assert list(findings) == [BETA]
     [beta] = findings[BETA]
     assert beta.dismissal is not None
     assert (beta.dismissal.by, beta.dismissal.reason) == ("review", "not this sense")
+
+
+async def test_without_a_qa_context_a_rewording_with_only_false_alarms_is_kept_out(
+    md_project: Project,
+) -> None:
+    job = await flagged_project(md_project)
+    alarm = [{"check": "glossary", "reason": "fine"}]
+    engine = scripted(
+        *[
+            {"translations": [{"id": BETA, "text": "[pt] Bê, de novo.", "false_alarms": alarm}]},
+            {"translations": []},
+        ],
+    )
+    outcome = ReviewOutcome()
+
+    await reviewer(md_project, engine, job).run(None, outcome)
+
+    assert (outcome.revised, outcome.confirmed) == ([], [BETA])
+    [beta] = await md_project.repo.translated_blocks(None, [BETA])
+    assert beta.translation == "[pt] Beta paragraph."
 
 
 async def test_a_false_alarm_with_broken_placeholders_is_dropped(md_project: Project) -> None:
@@ -1469,3 +1495,41 @@ async def test_manager_runs_qa_on_demand(md_project: Project, make_manager: Mana
     summary = await manager.run_qa(md_project)
 
     assert (summary.checked, summary.findings) == (7, 2)
+
+
+async def test_a_correction_that_drops_a_page_marker_gets_it_back(
+    store: ProjectStore, tmp_path: Path
+) -> None:
+    fable = (BOOKS / "public-domain-short" / "OEBPS" / "fable1.xhtml").read_text(encoding="utf-8")
+    fable = fable.replace("high above the garden", 'high above <a id="Page_13"/>the garden')
+    epub = build_epub(
+        "public-domain-short", tmp_path / "in" / "pages.epub", {"OEBPS/fable1.xhtml": fable}
+    )
+    project = await store.create_project(epub, "pt-BR")
+    project.save_glossary([GlossaryEntry(term="garden", translation="jardim")])
+    job = await translate_all(project)  # "[pt] " + source: keeps the marker, lacks "jardim"
+    await run_qa(project.repo, await review_context(project))
+    [marked] = [b for b in (await project.repo.book()).iter_blocks() if "high above" in b.source]
+    fixed = "Uma Raposa faminta viu uvas no alto do muro do jardim."  # no ⟦1/⟧
+
+    def answer(system: str, user: str, schema: type[BaseModel]) -> Any:
+        sent = [block["id"] for block in json.loads(user)["blocks"]]
+        return {"translations": [{"id": marked.id, "text": fixed}] if marked.id in sent else []}
+
+    engine = JsonEngine(answer)
+    outcome = ReviewOutcome()
+
+    await LLMReviewer(
+        repo=project.repo,
+        engine=engine,
+        config=project.load_pipeline(),
+        glossary=project.load_glossary(),
+        job_id=job,
+        emit=lambda type, data: None,
+    ).run(None, outcome)
+
+    assert (outcome.revised, outcome.discarded) == ([marked.id], [])
+    [block] = await project.repo.translated_blocks(None, [marked.id])
+    assert block.translation is not None
+    assert "⟦1/⟧" in block.translation
+    assert block.translation.replace("⟦1/⟧", "") == fixed

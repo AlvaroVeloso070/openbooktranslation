@@ -11,7 +11,14 @@ translation and findings; the engine answers ``{"translations": [{id, text, fals
 (the translate contract, plus the findings it judged wrong). A correction is applied only when:
 
 - its id belongs to the chunk and its text differs from the current translation;
-- it passes placeholder validation against the block's spans;
+- when the reviewer lists every finding the block was sent as a false alarm, the new text
+  must clear one of them (re-checked at once with the deterministic checks, so not
+  ``meaning``): otherwise it is an unasked rewording, which is not applied, and the false
+  alarms stand for the text as it was (a block sent without findings, with
+  ``llm_scope: all``, may still be corrected);
+- it passes placeholder validation against the block's spans, once any invisible void
+  placeholder it dropped (:func:`~openbooktranslation.placeholders.invisible_voids`, such as
+  a page marker) is put back;
 - the block is still ``done`` with the text that was sent (``edited`` blocks are never sent,
   nor changed).
 
@@ -54,8 +61,8 @@ from openbooktranslation.pipeline.config import AUTO_LANGUAGE, PipelineConfig
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.prompts import filter_glossary, render_review_system
 from openbooktranslation.pipeline.stages.translate import Emit
-from openbooktranslation.placeholders import validate
-from openbooktranslation.qa import Finding, QAContext, QAInput, run_checks
+from openbooktranslation.placeholders import restore_missing_voids, validate
+from openbooktranslation.qa import CHECKS, Finding, QAContext, QAInput, run_checks
 from openbooktranslation.qa.meaning import check_meaning
 from openbooktranslation.storage.repository import (
     BlockRecord,
@@ -227,6 +234,7 @@ class LLMReviewer:
         job_id: int | None,
         emit: Emit,
         should_stop: Callable[[], bool] = lambda: False,
+        context: QAContext | None = None,
     ) -> None:
         self.repo = repo
         self.engine = engine
@@ -235,6 +243,9 @@ class LLMReviewer:
         self.job_id = job_id
         self._emit = emit
         self._should_stop = should_stop
+        self.context = context
+        """The QA settings, to tell whether a correction that comes with false alarms for
+        every finding fixes one of them after all (:meth:`_resolves`)."""
         self.pending_alarms: dict[str, tuple[str, dict[str, str]]] = {}
         """False alarms of corrected blocks (``id → (new text, {check: reason})``): applied
         once their new text is checked."""
@@ -412,18 +423,30 @@ class LLMReviewer:
             seen.add(item.id)
             sent = {f.check for f in findings.get(item.id, []) if not f.dismissed}
             reasons = {a.check: a.reason for a in item.false_alarms if a.check in sent}
-            if item.text == block.translation:
-                if reasons:
-                    alarms[item.id] = reasons
-                continue
-            if validate(item.text, block.spans):
+            text = restore_missing_voids(item.text, block.source, block.spans)
+            if text != block.translation and validate(text, block.spans):
                 logger.info("LLM review of %s: correction breaks placeholders", item.id)
                 outcome.discarded.append(item.id)
                 self.skipped.add(item.id)
                 continue
-            changes[item.id] = (block.translation, item.text)
+            if (
+                text != block.translation
+                and sent
+                and set(reasons) >= sent
+                and not await self._resolves(block, text, sent)
+            ):
+                # Every finding judged a false alarm, and the new text fixes none of them: an
+                # unasked rewording, which makes a small model's translation worse as often
+                # as better. The false alarms stand for the text as it was.
+                logger.info("LLM review of %s: rewording without a finding kept out", item.id)
+                text = block.translation
+            if text == block.translation:
+                if reasons:
+                    alarms[item.id] = reasons
+                continue
+            changes[item.id] = (block.translation, text)
             if reasons:
-                self.pending_alarms[item.id] = (item.text, reasons)
+                self.pending_alarms[item.id] = (text, reasons)
         if alarms:
             current = {key: (by_id[key].translation or "", value) for key, value in alarms.items()}
             await self.confirm(current, outcome)
@@ -438,6 +461,19 @@ class LLMReviewer:
                 self.pending_alarms.pop(block_id, None)
         if revised:
             self._emit("chunk.revised", {"block_ids": revised})
+
+    async def _resolves(self, block: BlockRecord, text: str, checks: set[str]) -> bool:
+        """Whether ``text`` clears one of ``checks`` that the deterministic QA checks can tell
+        on their own (not ``meaning``, which needs the neighbouring blocks and embeddings).
+        Without a QA context nothing can be told: ``False``."""
+        if self.context is None:
+            return False
+        decidable = checks & set(CHECKS)
+        if not decidable:
+            return False
+        item = QAInput(block.id, block.source, text, block.spans)
+        findings = await asyncio.to_thread(run_checks, [item], self.context)
+        return bool(decidable - {finding.check for finding in findings})
 
     async def confirm(
         self, alarms: Mapping[str, tuple[str, Mapping[str, str]]], outcome: ReviewOutcome
@@ -484,6 +520,7 @@ class ReviewPass:
             job_id=job_id,
             emit=emit,
             should_stop=should_stop,
+            context=context,
         )
 
     async def run(self, scope: Iterable[int] | None = None) -> ReviewOutcome:
