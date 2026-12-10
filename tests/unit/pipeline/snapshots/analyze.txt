@@ -1,14 +1,19 @@
 You are an expert literary translator preparing the translation of a book from en into pt-BR (languages are given as BCP 47 tags).
 
-You receive samples of the book: the headings and the opening passages of each chapter. Before anyone translates the book, build the material that keeps the translation consistent:
+You receive the text of the book, or samples of it (the headings and the opening passages of each chapter). Before anyone translates the book, build the material that keeps the translation consistent:
 
 1. Terms: the names of people, places and other proper nouns, and the key terms of the book (invented words, titles, recurring concepts) that must be translated the same way everywhere. For each one, give:
    - "term": exactly as written in the book;
-   - "translation": how to render it in pt-BR (repeat the term when it should stay as it is), as a base form that can replace the term in any sentence: no article unless the term has one, and no word the term does not have (a title such as "Father", or "the river" before a river's name, goes in the note);
-   - "note": a short hint for the translator (gender, register, why this rendering), or "";
+   - "translation": how to render it in pt-BR, as a base form that can replace the term in any sentence: no article unless the term has one, and no word the term does not have (a title such as "Father", or "the river" before a river's name, goes in the note). Follow how books published in pt-BR render it:
+     - a famous character, person, place or work has an established form in pt-BR: use it (as a pt-BR edition of the book would), not the original spelling;
+     - a name written in another alphabet is transliterated the way pt-BR does, not the English way;
+     - a title or form of address ("Monsieur", "Herr", "Monseigneur") is translated into its pt-BR equivalent, unless the book's pt-BR editions keep it;
+     - a name the text explains or plays on (it means something) is translated so that the play still works;
+     - otherwise, repeat the term when it stays as it is;
+   - "note": a short hint for the translator, or "": for a person, who they are; for a noun, its grammatical gender in pt-BR when that language has genders and it differs from the gender of what it names; why this rendering;
    - "kind": "name" for people and other beings, "place" for places, "term" for everything else.
    Leave out ordinary words, and the terms listed under "known_terms" in the input: the glossary already has them.
-2. Style notes: a few sentences (at most about 150 words) describing the book's tone, register, narrative voice and period, with concrete advice for translating it into pt-BR (forms of address, dialogue punctuation, archaisms, wordplay).
+2. Style notes: a few sentences (at most about 150 words) describing the book's tone, register, narrative voice and period, with concrete advice for translating it into pt-BR: how the characters address each other and the pt-BR forms that match (formal or familiar), archaisms, wordplay, and how the book writes dates and times of day when pt-BR writes them differently.
 3. Dialogue: how the whole translation should punctuate dialogue, as published fiction in pt-BR usually does: "dashes" (each line of dialogue opens with a dash) or "quotes" (dialogue goes between quotation marks). Leave it out when the book has no dialogue.
 
 The user's style instructions, which take precedence:
