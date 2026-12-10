@@ -1,10 +1,14 @@
 """The analyze stage: a glossary and style notes from a sample of the book (E07).
 
-1. :func:`sample_blocks` picks, deterministically, the headings and the opening blocks of each
-   chapter (``stages.analyze.sample_tokens`` per chapter, ``max_total_tokens`` overall). With
-   ``sampling: diverse`` and an embedder, :func:`~openbooktranslation.pipeline.sampling.
-   diverse_sample` spends half of each chapter's budget on varied passages instead (E17); it
-   falls back to the openings when embedding fails.
+1. The book is read as sections (:func:`reading_sections`): navigation blocks (table of
+   contents labels and entries, :func:`is_navigation`) are left out, and each document is
+   split where a run of headings starts, so a book kept in one file still has its chapters.
+   When the whole text fits within ``stages.analyze.max_total_tokens``, all of it is read.
+   Otherwise :func:`sample_blocks` picks, deterministically, the headings and the opening
+   blocks of each section (``stages.analyze.sample_tokens`` per section, ``max_total_tokens``
+   overall). With ``sampling: diverse`` and an embedder, :func:`~openbooktranslation.
+   pipeline.sampling.diverse_sample` spends half of each section's budget on varied passages
+   instead (E17); it falls back to the openings when embedding fails.
 2. :func:`batch_samples` splits the sample into batches of about ``stages.analyze.batch_tokens``
    (default: the engine's ``analysis_batch_tokens``; ``None``: one batch). Small local models
    find many more terms in several short prompts than in one long one.
@@ -59,7 +63,7 @@ from openbooktranslation.pipeline.glossary import (
 )
 from openbooktranslation.pipeline.prompts import render_analyze_system
 from openbooktranslation.pipeline.sampling import diverse_sample
-from openbooktranslation.placeholders import strip_placeholders
+from openbooktranslation.placeholders import strip_placeholders, tokenize
 from openbooktranslation.storage.project import Project
 
 logger = logging.getLogger(__name__)
@@ -164,6 +168,64 @@ def sample_blocks[B: Block](
     return picked
 
 
+def is_navigation(block: Block) -> bool:
+    """Whether ``block`` only points elsewhere in the book: a navigation label (``toc_label``)
+    or a table-of-contents entry, all of whose text sits inside links (``<a href>``).
+    Such blocks tell the analysis nothing about the prose, and a long table of contents can
+    otherwise use up a whole chapter's sample."""
+    if block.kind == "toc_label":
+        return True
+    links = {
+        span.n
+        for span in block.spans
+        if not span.void and span.tag.rpartition("}")[2] == "a" and "href" in span.attrs
+    }
+    if not links:
+        return False
+    tokens, problems = tokenize(block.source)
+    if problems:
+        return False
+    depth = 0
+    linked = False
+    for token in tokens:
+        if token.kind == "open" and token.n in links:
+            depth += 1
+        elif token.kind == "close" and token.n in links:
+            depth -= 1
+        elif token.kind == "text" and any(char.isalnum() for char in token.text):
+            if depth == 0:
+                return False  # text of its own, outside the links
+            linked = True
+    return linked
+
+
+def reading_sections[B: Block](documents: Sequence[Sequence[B]]) -> list[list[B]]:
+    """The book's text as the analysis reads it: navigation blocks (:func:`is_navigation`)
+    left out (and the headings of a document that holds nothing else, such as the "Contents"
+    title of a table of contents), and each document split into sections where a run of
+    headings starts.
+
+    Many books (most Project Gutenberg EPUBs among them) keep every chapter in one file:
+    sampling per section instead of per file reads each chapter's opening, not only the
+    first one's. Pure and deterministic; empty sections are dropped."""
+    sections: list[list[B]] = []
+    for blocks in documents:
+        others = [block for block in blocks if block.kind != "heading"]
+        if others and all(is_navigation(block) for block in others):
+            continue  # a table of contents: its title ("Contents") goes with it
+        current: list[B] = []
+        for block in blocks:
+            if is_navigation(block):
+                continue
+            if block.kind == "heading" and current and current[-1].kind != "heading":
+                sections.append(current)
+                current = []
+            current.append(block)
+        if current:
+            sections.append(current)
+    return sections
+
+
 def batch_samples[B: Block](samples: Sequence[B], batch_tokens: int | None) -> list[list[B]]:
     """``samples`` split into batches of at most ``batch_tokens`` (estimated), in order.
 
@@ -252,13 +314,17 @@ async def _samples(
 ) -> list[Block]:
     settings = config.stages.analyze
     documents = [document.blocks for document in book.documents]
+    sections = reading_sections(documents)
+    whole = sum(block.tokens for blocks in sections for block in blocks)
+    if whole <= settings.max_total_tokens:
+        return [block for blocks in sections for block in blocks]  # the whole book fits
     if settings.sampling == "diverse":
         if embedder is None:
             logger.info("diverse sampling needs embeddings; reading chapter openings instead")
         else:
             try:
                 return await diverse_sample(
-                    documents,
+                    sections,
                     sample_tokens=settings.sample_tokens,
                     max_total_tokens=settings.max_total_tokens,
                     embedder=project_embedder(embedder, project.repo),
@@ -266,7 +332,7 @@ async def _samples(
             except EmbeddingError as exc:
                 logger.warning("diverse sampling failed (%s); reading chapter openings", exc)
     return sample_blocks(
-        documents,
+        sections,
         sample_tokens=settings.sample_tokens,
         max_total_tokens=settings.max_total_tokens,
     )

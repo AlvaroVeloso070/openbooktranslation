@@ -20,7 +20,10 @@ from .conftest import FIXED_NOW, ManagerFactory, configure
 SEA = "The captain and the crew sailed the old ship across the cold northern sea for days."
 STORM = "The captain and the crew sailed the old ship across the cold northern sea for weeks."
 CASTLE = "Lady Morwen waited in the castle tower of Ardel, watching the road from the hills."
-BOOK = f"# One\n\n{SEA}\n\n{STORM}\n\n{CASTLE}\n"
+LONG = "Words and more words. " * 20
+"""A second chapter too long to sample, so that the book does not fit ``max_total_tokens``
+(a book that fits is read whole, not sampled)."""
+BOOK = f"# One\n\n{SEA}\n\n{STORM}\n\n{CASTLE}\n\n# Two\n\n{LONG}\n"
 
 
 def answer(system: str, user: str, schema: type[BaseModel]) -> Any:
@@ -36,7 +39,7 @@ async def project(store: ProjectStore, tmp_path: Path) -> Project:
     configure(project)
     data = project.load_pipeline().model_dump()
     # The opening (half of 60 tokens) holds the heading and the first paragraph only.
-    data["stages"]["analyze"].update(sampling="diverse", sample_tokens=60)
+    data["stages"]["analyze"].update(sampling="diverse", sample_tokens=60, max_total_tokens=120)
     save_config(project.paths.pipeline, PipelineConfig.model_validate(data))
     return project
 
@@ -53,8 +56,8 @@ async def test_diverse_sampling_reads_the_unlike_passage(project: Project) -> No
         project, engine, project.load_pipeline(), clock=lambda: FIXED_NOW, embedder=FakeEmbedder()
     )
 
-    assert sampled(engine) == ["One", SEA, CASTLE]
-    assert outcome.sampled_blocks == 3
+    assert sampled(engine) == ["One", SEA, CASTLE, "Two"]
+    assert outcome.sampled_blocks == 4
 
 
 async def test_without_an_embedder_the_openings_are_read(
@@ -65,7 +68,7 @@ async def test_without_an_embedder_the_openings_are_read(
     with caplog.at_level(logging.INFO):
         await run_analysis(project, engine, project.load_pipeline(), clock=lambda: FIXED_NOW)
 
-    assert sampled(engine) == ["One", SEA, STORM]
+    assert sampled(engine) == ["One", SEA, STORM, "Two"]
     assert "diverse sampling needs embeddings" in caplog.text
 
 
@@ -83,7 +86,7 @@ async def test_an_embedding_failure_falls_back_to_the_openings(
             embedder=FakeEmbedder(fail=True),
         )
 
-    assert sampled(engine) == ["One", SEA, STORM]
+    assert sampled(engine) == ["One", SEA, STORM, "Two"]
     assert "diverse sampling failed" in caplog.text
 
 
@@ -102,4 +105,4 @@ async def test_the_manager_builds_the_embedder_for_the_analysis(
     await manager.analyze(project)
 
     assert len(built) == 1
-    assert sampled(engine) == ["One", SEA, CASTLE]
+    assert sampled(engine) == ["One", SEA, CASTLE, "Two"]

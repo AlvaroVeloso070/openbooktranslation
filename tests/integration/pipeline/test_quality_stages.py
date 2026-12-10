@@ -142,6 +142,28 @@ async def test_analysis_merges_terms_and_stores_style_notes(md_project: Project)
     assert "into pt-BR" in system
 
 
+async def test_a_book_that_fits_is_read_whole_without_its_table_of_contents(
+    epub_project: Project,
+) -> None:
+    engine = scripted(*[ANALYSIS])
+    book = await epub_project.repo.book()
+    blocks = book.iter_blocks()
+    navigation = [b for b in blocks if b.kind == "toc_label"]
+    assert navigation  # the fixture has a table of contents
+
+    outcome = await run_analysis(
+        epub_project, engine, epub_project.load_pipeline(), clock=lambda: FIXED_NOW
+    )
+
+    # Left out: the navigation labels, the nav document's "Contents" title and the title
+    # page's link-only "Contents" entry.
+    assert outcome.sampled_blocks == len(blocks) - len(navigation) - 2
+    sent = [text for chapter in json_payload(engine)["chapters"] for text in chapter["text"]]
+    assert len(sent) == outcome.sampled_blocks
+    assert "Contents" not in sent
+    assert "The Tortoise and the Hare" in " ".join(sent)  # the fables' text is there
+
+
 async def test_analysis_stores_the_dialogue_style_and_base_form_renderings(
     md_project: Project,
 ) -> None:
