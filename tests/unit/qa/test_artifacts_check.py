@@ -37,6 +37,9 @@ def test_clean_translation_passes() -> None:
         ("Ele abriu a <a href='#n1' epub:type=\"noteref\">porta</a>.", "markup tags"),
         ("Ele abriu a <i >porta</i >.", "markup tags"),
         ("0003-00001: Ele abriu a porta.", "a block id"),
+        ("Ele abriu a *porta*.", "markdown emphasis"),
+        ("Ele abriu a **porta**.", "markdown emphasis"),
+        ("Ele abriu a _porta_.", "markdown emphasis"),
     ],
 )
 def test_artifacts_are_errors(translation: str, label: str) -> None:
@@ -102,3 +105,18 @@ def test_ordinary_punctuation_is_not_an_artifact(translation: str) -> None:
 )
 def test_prose_between_angle_brackets_is_not_markup(source: str, translation: str) -> None:
     assert check_artifacts(item(translation, source=source), CONTEXT) == []
+
+
+def test_markdown_emphasis_is_flagged_only_when_the_source_has_none() -> None:
+    translation = "Ele abriu a *porta* com cuidado."
+
+    assert len(check_artifacts(item(translation, source="He opened the door."), CONTEXT)) == 1
+    assert check_artifacts(item(translation, source="He opened the *door* gently."), CONTEXT) == []
+
+
+@pytest.mark.parametrize(
+    "translation",
+    ["Ele leu snake_case_name no arquivo.", "Ele pagou 2 * 3 * 4 reais.", "a*b*c", "Ele abriu."],
+)
+def test_text_that_only_looks_like_markdown_passes(translation: str) -> None:
+    assert check_artifacts(item(translation), CONTEXT) == []

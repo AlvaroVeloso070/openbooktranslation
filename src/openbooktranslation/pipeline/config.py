@@ -89,6 +89,14 @@ class _Section(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def _known_engine(value: str) -> str:
+    try:
+        get_engine_info(value)
+    except UnknownEngineError as exc:
+        raise ValueError(str(exc)) from None
+    return value
+
+
 class EngineConfig(_Section):
     """Which engine translates, with which model and how many parallel requests."""
 
@@ -103,11 +111,24 @@ class EngineConfig(_Section):
     @field_validator("id")
     @classmethod
     def _check_engine(cls, value: str) -> str:
-        try:
-            get_engine_info(value)
-        except UnknownEngineError as exc:
-            raise ValueError(str(exc)) from None
-        return value
+        return _known_engine(value)
+
+
+class StageEngine(_Section):
+    """The engine of the analysis or of the review, when it is not the translation engine
+    (E18-4). Absent (``None`` in its stage): the stage uses the translation engine."""
+
+    id: str
+    """A registered engine id."""
+    model: str | None = Field(default=None, min_length=1)
+    """``None``: that engine's own default model."""
+    effort: Effort | None = None
+    """``None``: the translation engine's effort."""
+
+    @field_validator("id")
+    @classmethod
+    def _check_engine(cls, value: str) -> str:
+        return _known_engine(value)
 
 
 MAX_STYLE_NOTES_CHARS = 10_000
@@ -134,6 +155,8 @@ class AnalyzeStage(_Section):
     enabled: bool = False
     """Run the analysis at the start of a job when it has not run yet (``obt analyze`` and the
     API run it on demand)."""
+    engine: StageEngine | None = None
+    """The engine of the analysis and of the title suggestion; ``None``: the translation engine."""
     sample_tokens: int = Field(default=600, ge=50, le=20_000)
     """Estimated tokens taken from the start of each chapter (headings are always taken)."""
     max_total_tokens: int = Field(default=24_000, ge=100, le=150_000)
@@ -147,6 +170,14 @@ class AnalyzeStage(_Section):
     """The dialogue punctuation of the whole translation, chosen by the analysis (editable):
     the translate and review prompts require it and the ``dialogue`` check flags the
     paragraphs that do not follow it. ``None``: no rule."""
+    source_dialogue: DialogueStyle | None = None
+    """How the original itself marks speech, computed by the analysis (editable): a thought
+    or a quotation the original puts between quotation marks in a book that speaks with
+    dashes is not dialogue. ``None``: unknown."""
+    coverage: Literal["sample", "full"] = "sample"
+    """``sample``: read a sample of the book up to ``max_total_tokens`` (``sampling`` chooses
+    it). ``full``: read every section of the book, in batches (``batch_tokens``, the
+    engine's own size or 20,000 tokens), so names that appear late reach the glossary."""
     sampling: Literal["openings", "diverse"] = "openings"
     """``openings``: headings and the start of each chapter. ``diverse`` (needs
     ``embeddings``): the same openings, then varied passages from anywhere in the book up to
@@ -219,6 +250,9 @@ class ReviewStage(_Section):
 
     enabled: bool = False
     """Run the deterministic QA checks after translating."""
+    engine: StageEngine | None = None
+    """The engine of the LLM pass; ``None``: the translation engine (a retranslation to repair
+    a block always uses the translation engine)."""
     llm_pass: bool = False
     """Then ask the engine to correct the flagged translations (needs ``enabled``)."""
     llm_scope: Literal["auto", "findings", "all"] = "auto"
@@ -430,6 +464,40 @@ def _validate(data: dict[str, Any], origin: str) -> PipelineConfig:
     except ValidationError as exc:
         details = format_validation_error(exc, PipelineConfig)
         raise ConfigError(f"{origin}: invalid pipeline config:\n{details}") from exc
+
+
+_CLAUDE_ENGINES = frozenset({"claude-subscription", "anthropic-api"})
+
+
+def stage_engine_config(
+    config: PipelineConfig, stage: Literal["analyze", "review"]
+) -> PipelineConfig:
+    """``config`` with the ``engine`` section of ``stage`` (E18-4): its id, model and effort,
+    and the concurrency of the translation engine. ``config`` itself when the stage has no
+    engine of its own.
+
+    A model left out is the translation model for the same engine, the Claude default for a
+    Claude engine, and ``default`` (the tool's own choice) for the others.
+    """
+    chosen = config.stages.analyze.engine if stage == "analyze" else config.stages.review.engine
+    if chosen is None:
+        return config
+    base = config.engine
+    model = chosen.model
+    if model is None:
+        if chosen.id == base.id:
+            model = base.model
+        elif chosen.id in _CLAUDE_ENGINES:
+            model = base.model if base.model.startswith("claude-") else DEFAULT_CLAUDE_MODEL
+        else:
+            model = "default"
+    engine = EngineConfig(
+        id=chosen.id,
+        model=model,
+        effort=chosen.effort or base.effort,
+        concurrency=base.concurrency,
+    )
+    return config.model_copy(update={"engine": engine})
 
 
 # ---------------------------------------------------------------- app-wide defaults (E12)

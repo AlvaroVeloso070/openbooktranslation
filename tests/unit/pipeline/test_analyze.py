@@ -13,8 +13,10 @@ from openbooktranslation.pipeline.glossary import GlossaryEntry, merge_glossary
 from openbooktranslation.pipeline.prompts import render_analyze_system, render_translate_system
 from openbooktranslation.pipeline.stages.analyze import (
     MAX_TERMS,
+    MAX_TOTAL_TERMS,
     AnalysisResult,
     batch_samples,
+    cap_proposals,
     is_navigation,
     reading_sections,
     render_analyze_user,
@@ -426,3 +428,33 @@ def test_analyze_user_message_groups_samples_by_chapter() -> None:
             {"title": "", "text": ["Bold text here"]},
         ],
     }
+
+
+# ---------------------------------------------------------------- capping (E18-2)
+
+
+def entries(*spec: tuple[str, str]) -> list[GlossaryEntry]:
+    return [
+        GlossaryEntry(term=term, translation=term, kind=kind)  # type: ignore[arg-type]
+        for term, kind in spec
+    ]
+
+
+def test_proposals_within_the_cap_are_unchanged() -> None:
+    items = entries(("A", "name"), ("b", "term"))
+
+    assert cap_proposals(items, 2) == items
+    assert MAX_TOTAL_TERMS == 400
+
+
+def test_the_cap_cuts_terms_from_the_end_first_and_keeps_the_order() -> None:
+    items = entries(("A", "name"), ("b", "term"), ("C", "place"), ("d", "term"), ("E", "name"))
+
+    assert [e.term for e in cap_proposals(items, 3)] == ["A", "C", "E"]
+    assert [e.term for e in cap_proposals(items, 4)] == ["A", "b", "C", "E"]
+
+
+def test_the_cap_cuts_names_from_the_end_when_terms_are_not_enough() -> None:
+    items = entries(("A", "name"), ("b", "term"), ("C", "place"), ("D", "name"))
+
+    assert [e.term for e in cap_proposals(items, 2)] == ["A", "C"]

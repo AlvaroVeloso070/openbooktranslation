@@ -135,17 +135,32 @@ describe('Translation defaults', () => {
     await waitFor(() => expect(style).toHaveValue('archaic')) // the approach's again
   })
 
-  it('picks the default engine and model at the top, saves them at once, and lists only engines that are set up', async () => {
+  it('shows the engine and model new books translate with, and links to Models', async () => {
+    setup({ default_engine: 'anthropic-api', default_model: 'claude-sonnet-5-5' })
+    const { dialog, user } = await openAt('translation')
+    const summary = await within(dialog).findByTestId('engine-summary')
+    await waitFor(() => expect(summary).toHaveTextContent('Anthropic API Claude Sonnet 5.5'))
+    // First in the panel, before the target language.
+    const target = within(dialog).getByRole('combobox', { name: 'Translate into' })
+    expect(summary.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The choice itself is made in Models.
+    expect(within(dialog).queryByRole('combobox', { name: 'Engine and model' })).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: 'Change in Models' }))
+    expect(await within(dialog).findByRole('heading', { level: 2, name: 'Models' })).toBeInTheDocument()
+  })
+})
+
+describe('Models', () => {
+  const quality = { pipeline_defaults: { stages: { analyze: { enabled: true }, review: { enabled: true, llm_pass: true } } } }
+  const group = (dialog: HTMLElement, name: string) => within(dialog).getByRole('radiogroup', { name })
+
+  it('picks the translation engine and model, saves them at once, and lists only engines that are set up', async () => {
     setup(
       { default_engine: 'anthropic-api', default_model: 'claude-sonnet-5-5' },
       { 'GET /api/engines': ENGINES.map((e) => (e.id === 'ollama' ? { ...e, configured: false } : e)) },
     )
-    const { dialog, user } = await openAt('translation')
-    const block = await within(dialog).findByRole('region', { name: 'Default engine and model for new books' })
-    // First in the panel, before the target language.
-    const target = within(dialog).getByRole('combobox', { name: 'Translate into' })
-    expect(block.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    const select = within(block).getByRole('combobox', { name: 'Engine and model' })
+    const { dialog, user } = await openAt('models')
+    const select = await within(dialog).findByRole('combobox', { name: 'Translation model' })
     await waitFor(() => expect(select).toHaveTextContent('Claude Sonnet 5.5'))
     expect(select).toHaveTextContent('Anthropic API')
 
@@ -161,19 +176,119 @@ describe('Translation defaults', () => {
     await waitFor(() => expect(select).toHaveTextContent('Claude (your subscription)'))
     expect(select).toHaveTextContent('Claude Opus 5.5')
 
-    await user.click(within(block).getByRole('button', { name: 'Set up more engines' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Set up more engines' }))
     expect(await within(dialog).findByRole('heading', { level: 2, name: 'Engines' })).toBeInTheDocument()
   })
 
-  it('shows the default engine and model in Portuguese and Spanish', async () => {
-    setup()
-    const { dialog } = await openAt('translation')
-    await within(dialog).findByRole('region', { name: 'Default engine and model for new books' })
+  it('shows three rows, the analysis and the review with “Same as translation” first', async () => {
+    setup(quality)
+    const { dialog } = await openAt('models')
+    await within(dialog).findByRole('combobox', { name: 'Translation model' })
+    expect(within(dialog).getByText('Translation', { selector: 'label' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Analysis', { selector: 'label' })).toBeInTheDocument()
+    expect(within(dialog).getByText('Review', { selector: 'label' })).toBeInTheDocument()
+    for (const name of ['Analysis model', 'Review model']) {
+      expect(within(group(dialog, name)).getByRole('radio', { name: 'Same as translation' })).toHaveAttribute('aria-checked', 'true')
+      expect(within(dialog).queryByRole('combobox', { name })).toBeNull()
+    }
+    expect(within(dialog).getByText(/follow the “Quick” approach/)).toBeInTheDocument()
+  })
+
+  it('saves another model for the review, starting from the translation model, and clears it with “Same as translation”', async () => {
+    setup({ ...quality, default_engine: 'anthropic-api', default_model: 'claude-sonnet-5-5' })
+    const { dialog, user } = await openAt('models')
+    await within(dialog).findByRole('combobox', { name: 'Translation model' })
+    await user.click(within(group(dialog, 'Review model')).getByRole('radio', { name: 'Another model' }))
+    const stages = { analyze: { enabled: true }, review: { enabled: true, llm_pass: true, engine: { id: 'anthropic-api', model: 'claude-sonnet-5-5' } } }
+    await waitFor(async () => expect(await puts()).toEqual([{ pipeline_defaults: { stages } }]))
+
+    const select = await within(dialog).findByRole('combobox', { name: 'Review model' })
+    await waitFor(() => expect(select).toHaveTextContent('Claude Sonnet 5.5'))
+    await user.click(select)
+    const claude = (await screen.findByRole('listbox')).querySelector<HTMLElement>('[data-engine="claude-subscription"]')!
+    await user.click(within(claude).getByRole('option', { name: /Claude Opus 5\.5/ }))
+    await waitFor(async () => expect(await puts()).toHaveLength(2))
+    expect((await puts())[1]).toEqual({
+      pipeline_defaults: { stages: { ...stages, review: { ...stages.review, engine: { id: 'claude-subscription', model: 'claude-opus-5-5' } } } },
+    })
+    // The translation row is untouched.
+    expect(within(dialog).getByRole('combobox', { name: 'Translation model' })).toHaveTextContent('Anthropic API')
+
+    await user.click(within(group(dialog, 'Review model')).getByRole('radio', { name: 'Same as translation' }))
+    await waitFor(async () => expect(await puts()).toHaveLength(3))
+    expect((await puts())[2]).toEqual({ pipeline_defaults: { stages: { analyze: { enabled: true }, review: { enabled: true, llm_pass: true } } } })
+    expect(within(dialog).queryByRole('combobox', { name: 'Review model' })).toBeNull()
+  })
+
+  it('saves another model for the analysis too', async () => {
+    setup(quality)
+    const { dialog, user } = await openAt('models')
+    await within(dialog).findByRole('combobox', { name: 'Translation model' })
+    await user.click(within(group(dialog, 'Analysis model')).getByRole('radio', { name: 'Another model' }))
+    await waitFor(async () => expect(await puts()).toHaveLength(1))
+    const sent = (await puts())[0] as { pipeline_defaults: { stages: { analyze: { engine: unknown } } } }
+    // The preset's engine and model (no default engine saved).
+    expect(sent.pipeline_defaults.stages.analyze.engine).toEqual({ id: 'claude-subscription', model: 'claude-opus-5-5' })
+  })
+
+  it('shows a row disabled, with where to turn it on, when its stage is off', async () => {
+    setup({ pipeline_defaults: { stages: { review: { enabled: true, llm_pass: false } } } })
+    const { dialog, user } = await openAt('models')
+    await within(dialog).findByRole('combobox', { name: 'Translation model' })
+    for (const name of ['Analysis model', 'Review model']) {
+      for (const radio of within(group(dialog, name)).getAllByRole('radio')) expect(radio).toBeDisabled()
+    }
+    expect(within(dialog).getByText(/The analysis is turned off\./)).toBeInTheDocument()
+    expect(within(dialog).getByText(/The review is turned off\./)).toBeInTheDocument()
+    expect(within(dialog).getByRole('combobox', { name: 'Translation model' })).toBeEnabled()
+    await user.click(within(dialog).getAllByRole('button', { name: 'Turn it on in Quality checks' })[0])
+    expect(await within(dialog).findByRole('heading', { level: 2, name: 'Quality checks' })).toBeInTheDocument()
+  })
+
+  it('resets the two stages to the translation model', async () => {
+    setup({
+      pipeline_defaults: {
+        stages: { analyze: { enabled: true, engine: { id: 'claude-subscription', model: 'claude-opus-5-5' } }, review: { enabled: true, llm_pass: true } },
+      },
+    })
+    const { dialog, user } = await openAt('models')
+    expect(await within(dialog).findByRole('combobox', { name: 'Analysis model' })).toHaveTextContent('Claude Opus 5.5')
+    await user.click(within(dialog).getByRole('button', { name: /Use the approach’s values/ }))
+    await waitFor(async () =>
+      expect(await puts()).toEqual([{ pipeline_defaults: { stages: { analyze: { enabled: true }, review: { enabled: true, llm_pass: true } } } }]),
+    )
+    await waitFor(() => expect(within(dialog).queryByRole('combobox', { name: 'Analysis model' })).toBeNull())
+  })
+
+  it('shows the server’s error under the row, and none on top of the panel', async () => {
+    setup(quality, {
+      'PUT /api/settings': () =>
+        jsonResponse(422, {
+          error: {
+            code: 'validation_error',
+            message: 'invalid settings',
+            fields: [{ path: 'pipeline_defaults.stages.review.engine.model', message: 'Ollama needs a model.', type: 'value_error' }],
+          },
+        }),
+    })
+    const { dialog, user } = await openAt('models')
+    await within(dialog).findByRole('combobox', { name: 'Translation model' })
+    await user.click(within(group(dialog, 'Review model')).getByRole('radio', { name: 'Another model' }))
+    expect(await within(dialog).findByText('Ollama needs a model.')).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('alert')).toHaveLength(1)
+  })
+
+  it('shows its text in Portuguese and Spanish', async () => {
+    setup(quality)
+    const { dialog } = await openAt('models')
+    await within(dialog).findByRole('combobox', { name: 'Translation model' })
     act(() => useLocale.setState({ locale: 'pt' }))
-    expect(within(dialog).getByRole('region', { name: 'Mecanismo e modelo padrão para novos livros' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { level: 2, name: 'Modelos' })).toBeInTheDocument()
+    expect(within(group(dialog, 'Modelo da revisão')).getByRole('radio', { name: 'Igual à tradução' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Configurar mais mecanismos' })).toBeInTheDocument()
     act(() => useLocale.setState({ locale: 'es' }))
-    expect(within(dialog).getByRole('region', { name: 'Motor y modelo predeterminados para libros nuevos' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { level: 2, name: 'Modelos' })).toBeInTheDocument()
+    expect(within(group(dialog, 'Modelo de la revisión')).getByRole('radio', { name: 'Igual que la traducción' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Configurar más motores' })).toBeInTheDocument()
   })
 })

@@ -17,6 +17,10 @@ For each chunk:
 6. :class:`RateLimited` and :class:`AuthRequired` propagate (the job manager pauses the job);
    any other :class:`EngineError` (including :class:`ContentRefused`) marks the blocks
    ``failed`` and the job goes on.
+
+:meth:`TranslateStage.draft` sends one block the same way (steps 2 and 3, with the retries of
+step 5) without claiming or saving it: the review's repair (E18-3) decides whether the new
+translation replaces the old one.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from openbooktranslation.pipeline.chunker import Chunk, build_context
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.pipeline.postprocess import normalize_translation
 from openbooktranslation.pipeline.prompts import filter_glossary, render_translate_system
 from openbooktranslation.pipeline.similar import SimilarPassages
 from openbooktranslation.placeholders import (
@@ -69,6 +74,15 @@ def _feedback(error: InvalidOutput) -> str:
     if len(details) > _MAX_FEEDBACK_DETAILS:
         details = details[:_MAX_FEEDBACK_DETAILS] + "…"
     return f"{error.reason.value}: {details}"
+
+
+@dataclass(frozen=True)
+class Draft:
+    """A translation of one block that was not saved (:meth:`TranslateStage.draft`)."""
+
+    text: str
+    engine: str
+    model: str | None
 
 
 @dataclass
@@ -134,6 +148,38 @@ class TranslateStage:
             return outcome
         await self._fail(blocks, error, outcome)
         return outcome
+
+    async def draft(self, block: BlockRecord) -> Draft | None:
+        """Translate ``block`` again, alone, without touching its state or text: the same
+        request and checks as :meth:`run_chunk` (its reviewer note included), up to
+        ``1 + max_retries`` attempts. ``None`` when every answer was invalid or the engine
+        failed; :class:`RateLimited` and :class:`AuthRequired` propagate. The usage is
+        recorded. The review's repair (E18-3) decides whether to keep the result."""
+        attempts = 1 + self.config.stages.translate.max_retries
+        feedback: str | None = None
+        for attempt in range(1, attempts + 1):
+            try:
+                result = await self._call([block], ChunkOutcome(), feedback)
+            except InvalidOutput as exc:
+                logger.info(
+                    "retranslation of %s: invalid output (attempt %d/%d): %s",
+                    block.id,
+                    attempt,
+                    attempts,
+                    exc.reason.value,
+                )
+                feedback = _feedback(exc)
+                continue
+            except (RateLimited, AuthRequired):
+                raise
+            except EngineError as exc:
+                logger.warning("retranslation of %s failed: %s", block.id, exc.message)
+                return None
+            model = result.model or self.config.engine.model
+            if result.usage is not None:
+                await self.repo.record_usage(self.job_id, self.engine.id, model, result.usage)
+            return Draft(result.translations[block.id], self.engine.id, model)
+        return None
 
     async def _halves(
         self, blocks: list[BlockRecord], error: InvalidOutput, outcome: ChunkOutcome
@@ -244,6 +290,7 @@ class TranslateStage:
             glossary=filter_glossary(self.glossary, texts),
             similar_passages=bool(similar),
             dialogue=self.config.stages.analyze.dialogue,
+            source_dialogue=self.config.stages.analyze.source_dialogue,
         )
         context = similar + context
         # Placeholders that show nothing (page markers, link targets) are not sent: a model
@@ -284,15 +331,16 @@ class TranslateStage:
             raise InvalidOutput(reason, " | ".join(problems[:3]), valid=good)
         return result.model_copy(update={"translations": good})
 
-    @staticmethod
     def _checked(
+        self,
         blocks: Sequence[BlockRecord],
         translations: Mapping[str, str],
         folded: Mapping[str, tuple[str, NestedMap]],
         lifted: Mapping[str, Lifted],
     ) -> tuple[dict[str, str], list[str]]:
         """The answers that keep their block's spans (unfolded, with the lifted placeholders
-        back), and the problems of the others."""
+        back, and the mechanical slips fixed by :func:`~openbooktranslation.pipeline.postprocess.
+        normalize_translation`), and the problems of the others."""
         good: dict[str, str] = {}
         problems: list[str] = []
         for block in blocks:
@@ -301,6 +349,12 @@ class TranslateStage:
                 problems.append(f"missing id: {block.id}")
                 continue
             text = restore_voids(expand_nested(text, folded[block.id][1]), lifted[block.id])
+            text = normalize_translation(
+                block.source,
+                text,
+                dialogue=self.config.stages.analyze.dialogue,
+                target_language=self.config.target_language,
+            )
             try:
                 check_spans(block.id, text, block.spans)
             except InvalidOutput as exc:

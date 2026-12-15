@@ -54,9 +54,11 @@ interface Props {
   className?: string
   disabled?: boolean
   id?: string
+  /** The accessible name, when the page has more than one of these (default: "Engine and model"). */
+  label?: string
 }
 
-export function EngineModelSelect({ engine, model, onChange, className, disabled, id }: Props) {
+export function EngineModelSelect({ engine, model, onChange, className, disabled, id, label }: Props) {
   // How each engine signs in (`kinds`), and what a failed health check means (`health`).
   const t = useT().translate.select
   const engines = useEngines((s) => s.engines)
@@ -98,7 +100,7 @@ export function EngineModelSelect({ engine, model, onChange, className, disabled
       }}
       disabled={disabled}
     >
-      <SelectTrigger id={id} aria-label={t.label} className={cn('min-w-56', className)}>
+      <SelectTrigger id={id} aria-label={label ?? t.label} className={cn('min-w-56', className)}>
         <SelectValue>
           <span className="flex min-w-0 items-center gap-2">
             <Icon className="size-3.5 text-muted-foreground" />

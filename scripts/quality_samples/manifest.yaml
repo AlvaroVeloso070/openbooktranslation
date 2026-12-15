@@ -1,0 +1,22 @@
+# The evaluation samples: sample name (the EPUB is <samples dir>/<name>.epub) -> target language.
+# `slug` is the folder name the book gets as an `obt` project; it lets `quality_eval.py probes` and
+# `judge` recognise projects made outside the harness (repeat 1).
+samples:
+  pinocchio_en:
+    target: pt-BR
+    slug: the-adventures-of-pinocchio
+  verwandlung_de:
+    target: en-US
+    slug: die-verwandlung
+  horla_fr:
+    target: pt-BR
+    slug: le-horla
+  quijote_es:
+    target: pt-BR
+    slug: don-quijote
+  miserables_fr:
+    target: es
+    slug: les-miserables-tome-i-fantine
+  ivan_ilich_ru:
+    target: pt-BR
+    slug: book

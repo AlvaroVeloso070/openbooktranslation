@@ -54,7 +54,7 @@ if (!process.env.OBT_E2E_TMP) {
       analysis: {
         terms: [
           { term: 'Fox', translation: 'Raposa', kind: 'name', note: '' },
-          { term: 'Crow', translation: 'Corvo', kind: 'name', note: '' },
+          { term: 'Wolf', translation: 'Lobo', kind: 'name', note: '' },
         ],
         style_notes: 'Plain, lively fable prose for young readers.',
       },

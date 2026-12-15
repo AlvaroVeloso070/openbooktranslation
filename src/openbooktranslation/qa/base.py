@@ -85,6 +85,9 @@ class QAContext:
     """Language detection is skipped for translations shorter than this."""
     dialogue: DialogueStyle | None = None
     """The book's dialogue punctuation (``stages.analyze.dialogue``); ``None``: not checked."""
+    source_dialogue: DialogueStyle | None = None
+    """How the original marks speech (``stages.analyze.source_dialogue``): a block that opens
+    in another style (a thought between quotation marks in a book of dashes) is not dialogue."""
     meaning: MeaningCheckConfig = field(default_factory=MeaningCheckConfig)
     embedder: Embedder | None = None
     """Runs the ``meaning`` check (E17) when set and ``meaning.enabled``."""

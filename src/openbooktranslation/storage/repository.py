@@ -293,6 +293,45 @@ class RevisionRecord(BaseModel):
     engine: str | None
     model: str | None
     created_at: datetime
+    category: str | None = None
+    """What was wrong (E18-3): the categories of the edits it applied, joined with ``, ``
+    (``None`` for revisions written before)."""
+    severity: str | None = None
+    """The highest severity of those edits (``minor`` < ``major`` < ``critical``)."""
+    reason: str | None = None
+    """The reviewer's reasons, one per line."""
+
+
+class RevisionNote(BaseModel):
+    """Why the review made a change: one edit's category, severity and reason (E18-3)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    category: str
+    severity: str
+    reason: str = ""
+
+
+REVISION_SEVERITIES = ("minor", "major", "critical")
+"""From the least to the most severe (an unknown severity ranks below ``minor``)."""
+
+
+def merge_revision_notes(
+    notes: Sequence[RevisionNote],
+) -> tuple[str | None, str | None, str | None]:
+    """``(category, severity, reason)`` of a revision that applied ``notes``: the categories
+    joined with ``, ``, the highest severity, the reasons one per line (each once, in order;
+    empty ones left out). All ``None`` without notes."""
+    if not notes:
+        return None, None, None
+    categories = ", ".join(dict.fromkeys(n.category for n in notes if n.category)) or None
+
+    def rank(severity: str) -> int:
+        return REVISION_SEVERITIES.index(severity) if severity in REVISION_SEVERITIES else -1
+
+    severity = max((n.severity for n in notes), key=rank) or None
+    reasons = "\n".join(dict.fromkeys(n.reason for n in notes if n.reason)) or None
+    return categories, severity, reasons
 
 
 class FindingLike(Protocol):
@@ -466,7 +505,10 @@ _FINDING_DISMISSAL = (
     " AND d.text_hash = obt_text_hash(dt.text)"
 )
 """Joins the dismissal that holds for the block's current translation (columns ``d.*``)."""
-_REVISION_COLUMNS = "id, block_id, job_id, old_text, new_text, engine, model, created_at"
+_REVISION_COLUMNS = (
+    "id, block_id, job_id, old_text, new_text, engine, model, created_at, category, severity,"
+    " reason"
+)
 
 
 def _finding_record(row: Sequence[Any]) -> FindingRecord:
@@ -503,6 +545,9 @@ def _revision_record(row: Sequence[Any]) -> RevisionRecord:
         engine=row[5],
         model=row[6],
         created_at=datetime.fromisoformat(row[7]),
+        category=row[8],
+        severity=row[9],
+        reason=row[10],
     )
 
 
@@ -1526,15 +1571,20 @@ class Repository:
         engine: str,
         model: str | None,
         job_id: int | None,
+        notes: Mapping[str, Sequence[RevisionNote]] | None = None,
     ) -> list[str]:
         """Apply LLM review corrections: ``block id → (old text, new text)``.
 
         A block is revised only while it is ``done`` with exactly ``old text`` (an ``edited``
         block, or one changed meanwhile, is left alone); each revision is recorded and the
         block's findings are deleted. Returns the revised ids.
+
+        ``notes`` (block id → the edits' category, severity and reason) are stored with the
+        revision, merged by :func:`merge_revision_notes` when there are several.
         """
         ids = list(changes)
         stamp = _ts(self.clock())
+        merged = {block_id: merge_revision_notes(list(n)) for block_id, n in (notes or {}).items()}
 
         def update(conn: sqlite3.Connection) -> list[str]:
             _statuses(conn, ids)
@@ -1548,10 +1598,23 @@ class Repository:
                 )
                 if cursor.rowcount == 0:
                     continue
+                category, severity, reason = merged.get(block_id, (None, None, None))
                 conn.execute(
                     "INSERT INTO revisions (block_id, job_id, old_text, new_text, engine, model,"
-                    " created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (block_id, job_id, old, new, engine, model, stamp),
+                    " created_at, category, severity, reason)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        block_id,
+                        job_id,
+                        old,
+                        new,
+                        engine,
+                        model,
+                        stamp,
+                        category,
+                        severity,
+                        reason,
+                    ),
                 )
                 revised.append(block_id)
             if revised:

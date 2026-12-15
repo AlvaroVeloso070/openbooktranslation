@@ -24,20 +24,21 @@ export function useSettingsPanel() {
     void useAppSettings.getState().load()
   }, [])
 
-  /** Save `patch`; `paths` are the fields it touches (their old errors are cleared). */
+  /** Save `patch`; `paths` are the fields it touches (their old errors, and those of their parts, are cleared). */
   const save = async (patch: SettingsIn, paths: string[]): Promise<boolean> => {
     setFormError(null)
+    const touches = (path: string) => paths.some((p) => path === p || path.startsWith(`${p}.`))
     try {
       await useAppSettings.getState().save(patch)
-      setErrors((e) => Object.fromEntries(Object.entries(e).filter(([path]) => !paths.includes(path))))
+      setErrors((e) => Object.fromEntries(Object.entries(e).filter(([path]) => !touches(path))))
       return true
     } catch (error) {
       if (error instanceof ApiError && error.status === 422) {
         const next: Record<string, string> = {}
         for (const field of error.fields) next[field.path] = field.message
         // An error on a field this panel does not show goes on top of the panel.
-        const shown = Object.keys(next).some((path) => paths.includes(path))
-        setErrors((e) => ({ ...Object.fromEntries(Object.entries(e).filter(([path]) => !paths.includes(path))), ...next }))
+        const shown = Object.keys(next).some(touches)
+        setErrors((e) => ({ ...Object.fromEntries(Object.entries(e).filter(([path]) => !touches(path))), ...next }))
         if (!shown) setFormError(error.message)
       } else reportError(error)
       return false

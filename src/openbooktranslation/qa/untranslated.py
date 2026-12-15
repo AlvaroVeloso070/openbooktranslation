@@ -45,7 +45,8 @@ def _script(char: str) -> str:
     return "CJK" if script in _JAPANESE else script
 
 
-def _main_script(text: str) -> str | None:
+def main_script(text: str) -> str | None:
+    """The script most of the letters of ``text`` are written in (``None``: no letters)."""
     counts = Counter(_script(char) for char in text if char.isalpha())
     return counts.most_common(1)[0][0] if counts else None
 
@@ -53,8 +54,8 @@ def _main_script(text: str) -> str | None:
 def _leftovers(source: str, translation: str) -> list[str]:
     """The words of ``translation`` in the main script of ``source``, when the two are
     written mostly in different scripts."""
-    script = _main_script(source)
-    if script is None or script == _main_script(translation):
+    script = main_script(source)
+    if script is None or script == main_script(translation):
         return []
     least = 2 if script in _DENSE_SCRIPTS else MIN_LEFTOVER_LETTERS
     words: list[str] = []

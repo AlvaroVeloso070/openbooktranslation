@@ -307,7 +307,7 @@ The `quality` preset (**Careful**) turns these on; each one is a switch in the *
 
 - **Analyze the book first.** Before the first run, one request reads the headings and the opening of every chapter and proposes glossary entries (names, places, key terms) and **style notes** (tone, register, how characters address each other). New entries are added to the glossary, marked **From the analysis**; your own entries are never changed. The style notes are sent with every translation request; edit them as you like. The [Glossary and style](#glossary-and-style) card on the Translate screen runs it at once, so you can review the glossary before translating.
 - **Check the translation.** After each run, free checks (no engine requests) flag parts that need a look: broken formatting markers, a translation much shorter or longer than the original, text left untranslated, glossary terms not used, and stray JSON or markup. They show in Review. Detecting untranslated text by language needs the optional `qa` extra (see below); without it, only text identical to the original is flagged.
-- **Let the engine correct its translation.** Then the engine gets the flagged parts (or every part, with **Paragraphs to send: All of them**) with what the checks found, and may return corrections. The default, **Automatic**, sends every part with a local model (Ollama), where requests cost nothing and the checks miss most of a small model's mistakes, and only the flagged parts with the other engines. A correction is kept only when its formatting is intact, and your own edits are never touched. When the engine judges a finding wrong (say, a glossary term that means something else in that passage), it marks it as fine and says why. This costs extra requests.
+- **Let the engine correct its translation.** Then the engine reads the flagged parts (or every part, with **Paragraphs to send: All of them**, which the Careful preset uses) next to the original, with what the checks found as hints, and points out real errors only: a wrong meaning, something left out or added, words left in the original language, a grammar or spelling mistake, a name that breaks the glossary. It does not rewrite a paragraph: each correction replaces a few words it quotes from the translation, with the kind of error, how serious it is and why. A correction is kept only when those words are found exactly once, the formatting stays intact, it does not bring back a word of the original, and the checks find nothing new in the result; your own edits are never touched. A paragraph the engine reports with a passage left out or left untranslated is translated again on its own, with the engine's note, and the new translation is kept only if the checks find nothing new in it; otherwise the paragraph stays as it was. When the engine judges a finding wrong (say, a glossary term that means something else in that passage), it marks it as fine and says why. The default, **Automatic**, sends every part with a local model (Ollama), where requests cost nothing and the checks miss most of a small model's mistakes, and only the flagged parts with the other engines. This costs extra requests.
 
 To detect untranslated text by language, install the app with the `qa` extra (about 300 MB, for the language models): `uvx --from 'openbooktranslation[qa]' openbooktranslation serve`, or `uv tool install 'openbooktranslation[qa]'`.
 
@@ -329,6 +329,20 @@ stages:
 ```
 
 The meaning check runs whenever a provider is set and the checks are on; `stages.review.meaning.min_similarity` makes it stricter or looser (each model has its own default). If the model is missing or Ollama is not running, these features are skipped and the translation goes on as usual.
+
+### Another model for the analysis and the review
+
+You can translate with one engine and have another read the book first or check the result. In `pipeline.yaml` (or in the app settings under `pipeline_defaults`), give a stage its own engine; `model` and `effort` are optional (without them: that engine's own model, and the translation's effort), and `null` (the default) means the translation engine:
+
+```yaml
+stages:
+  analyze:
+    engine: { id: claude-subscription, model: claude-haiku-4-5 }   # the analysis and the title suggestion
+  review:
+    engine: { id: ollama, model: gemma4:e4b, effort: null }        # the LLM review; fixes that need a new translation still use the translation engine
+```
+
+On the command line: `obt translate book.epub --to pt-BR --analyze-engine ollama --analyze-model gemma4:e4b --review-model claude-haiku-4-5`. A usage limit or sign-in problem of any of these engines pauses the book like the translation engine's does.
 
 ### Review
 
@@ -458,7 +472,7 @@ obt shortcuts remove
 obt uninstall                 # remove the icons and the program, keep your data (--purge: delete it too)
 ```
 
-`obt translate` options: `--engine` (`claude-subscription`, `anthropic-api`, `codex-cli`, `gemini-cli`, `ollama` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format` (`pdf` for every book, `bilingual-epub` for EPUB and PDF books, `epub` for Word books), `--out` (a file name of your own; by default the export goes to the project's `output/` as "Title - Author.epub"). With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
+`obt translate` options: `--engine` (`claude-subscription`, `anthropic-api`, `codex-cli`, `gemini-cli`, `ollama` or `fake`), `--model`, `--analyze-engine`, `--analyze-model`, `--review-engine`, `--review-model` (translate with one model and analyze or review with another; a model without an engine means the same engine as before, another model; all are saved in `pipeline.yaml`), `--preset fast|quality` (new projects only), `--format` (`pdf` for every book, `bilingual-epub` for EPUB and PDF books, `epub` for Word books), `--out` (a file name of your own; by default the export goes to the project's `output/` as "Title - Author.epub"). With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
 
 Exit codes of `obt translate`, for scripts:
 

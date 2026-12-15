@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from openbooktranslation.engines.base import DEFAULT_CLAUDE_MODEL
 from openbooktranslation.formats.base import FormatOptions
 from openbooktranslation.formats.epub.ereader import EreaderOptions
 from openbooktranslation.formats.pdf_export import PdfOptions
@@ -17,6 +18,7 @@ from openbooktranslation.pipeline.config import (
     PipelineConfig,
     PipelineDefaultsError,
     SegmentationConfig,
+    StageEngine,
     UnknownPresetError,
     apply_pipeline_defaults,
     available_presets,
@@ -28,6 +30,7 @@ from openbooktranslation.pipeline.config import (
     merge_config_data,
     pipeline_json_schema,
     save_config,
+    stage_engine_config,
     valid_output_formats,
     validate_pipeline_defaults,
 )
@@ -59,7 +62,14 @@ def test_presets_differ_in_quality_stages() -> None:
     assert fast.stages.analyze.enabled is False
     assert (fast.stages.review.enabled, fast.stages.review.llm_pass) == (False, False)
     assert quality.stages.analyze.enabled is True
+    assert fast.stages.analyze.coverage == "sample"
+    assert quality.stages.analyze.coverage == "full"
     assert (quality.stages.review.enabled, quality.stages.review.llm_pass) == (True, True)
+    # The review reads every paragraph with the quality preset (E18-3); the default lets the
+    # engine choose.
+    assert quality.stages.review.llm_scope == "all"
+    assert fast.stages.review.llm_scope == "auto"
+    assert PipelineConfig(target_language="de").stages.review.llm_scope == "auto"
 
 
 def test_presets_match_the_model_defaults_except_effort_and_stages() -> None:
@@ -193,6 +203,24 @@ def test_json_schema_is_exported() -> None:
     page_sizes = defs["PdfConfig"]["properties"]["page_size"]["enum"]
     assert page_sizes == ["a5", "a4", "us-letter", "6x9in"]
     json.dumps(schema)  # serializable as-is
+
+
+def test_source_dialogue_is_an_optional_dialogue_style(tmp_path: Path) -> None:
+    assert PipelineConfig(target_language="de").stages.analyze.source_dialogue is None
+    path = tmp_path / "pipeline.yaml"
+    path.write_text(
+        "version: 1\ntarget_language: de\nstages:\n  analyze:\n    source_dialogue: dashes\n",
+        encoding="utf-8",
+    )
+    assert load_config(path).stages.analyze.source_dialogue == "dashes"
+    props = pipeline_json_schema()["$defs"]["AnalyzeStage"]["properties"]
+    assert "source_dialogue" in props
+    path.write_text(
+        "version: 1\ntarget_language: de\nstages:\n  analyze:\n    source_dialogue: x\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError):
+        load_config(path)
 
 
 def test_format_options_for_applies_skip_selectors() -> None:
@@ -389,6 +417,133 @@ def test_apply_pipeline_defaults_that_do_not_fit_is_a_config_error() -> None:
         apply_pipeline_defaults(preset, {"engine": {"id": "nope"}})
 
 
+# ---------------------------------------------------------------- an engine per stage (E18-4)
+
+
+def test_stages_use_the_translation_engine_by_default() -> None:
+    config = load_preset("quality", target_language="pt-BR")
+
+    assert config.stages.analyze.engine is None
+    assert config.stages.review.engine is None
+    assert stage_engine_config(config, "analyze") is config
+    assert stage_engine_config(config, "review") is config
+
+
+def test_a_stage_engine_is_validated() -> None:
+    with pytest.raises(ValidationError, match="Unknown engine 'nope'"):
+        StageEngine(id="nope")
+    with pytest.raises(ValidationError, match="model"):
+        StageEngine(id="fake", model="")
+    with pytest.raises(ValidationError, match="effort"):
+        StageEngine.model_validate({"id": "fake", "effort": "extreme"})
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        StageEngine.model_validate({"id": "fake", "concurrency": 2})
+    with pytest.raises(ValidationError, match="Field required"):
+        StageEngine.model_validate({"model": "x"})
+
+
+def _with_stage_engines(**engines: dict[str, object] | None) -> PipelineConfig:
+    config = load_preset("quality", target_language="pt-BR")
+    data = config.model_dump()
+    data["engine"].update(id="claude-subscription", model="claude-haiku-4-5", concurrency=3)
+    for stage, engine in engines.items():
+        data["stages"][stage]["engine"] = engine
+    return PipelineConfig.model_validate(data)
+
+
+def test_stage_engine_config_replaces_only_the_engine_section() -> None:
+    config = _with_stage_engines(
+        analyze={"id": "ollama", "model": "gemma4:e4b", "effort": "high"},
+        review={"id": "anthropic-api", "model": "claude-opus-5-5"},
+    )
+
+    analysis = stage_engine_config(config, "analyze")
+    assert analysis.engine.model_dump() == {
+        "id": "ollama",
+        "model": "gemma4:e4b",
+        "effort": "high",
+        "concurrency": 3,  # the translation engine's
+    }
+    assert analysis.stages == config.stages
+    assert analysis.target_language == config.target_language
+    review = stage_engine_config(config, "review")
+    assert (review.engine.id, review.engine.model) == ("anthropic-api", "claude-opus-5-5")
+    assert review.engine.effort == config.engine.effort  # not set: the translation engine's
+    assert config.engine.id == "claude-subscription"  # the original is untouched
+
+
+@pytest.mark.parametrize(
+    ("translation", "stage", "model"),
+    [
+        # Same engine: its model is the translation model.
+        (("ollama", "gemma4:e4b"), "ollama", "gemma4:e4b"),
+        # A Claude engine: the translation model when it is a Claude model, else the default.
+        (("claude-subscription", "claude-haiku-4-5"), "anthropic-api", "claude-haiku-4-5"),
+        (("ollama", "gemma4:e4b"), "anthropic-api", DEFAULT_CLAUDE_MODEL),
+        # Any other engine: "default", which means the tool's own default model.
+        (("claude-subscription", "claude-haiku-4-5"), "codex-cli", "default"),
+        (("ollama", "gemma4:e4b"), "gemini-cli", "default"),
+    ],
+)
+def test_a_stage_engine_without_a_model_gets_a_sensible_one(
+    translation: tuple[str, str], stage: str, model: str
+) -> None:
+    config = load_preset("fast", target_language="pt-BR")
+    data = config.model_dump()
+    data["engine"].update(id=translation[0], model=translation[1])
+    data["stages"]["review"]["engine"] = {"id": stage}
+
+    resolved = stage_engine_config(PipelineConfig.model_validate(data), "review")
+
+    assert (resolved.engine.id, resolved.engine.model) == (stage, model)
+
+
+def test_stage_engines_round_trip_through_pipeline_yaml(tmp_path: Path) -> None:
+    config = _with_stage_engines(analyze={"id": "ollama", "model": "m", "effort": None})
+    path = tmp_path / "pipeline.yaml"
+
+    save_config(path, config)
+
+    assert load_config(path) == config
+    assert load_config(path).stages.review.engine is None
+
+
+def test_stage_engines_are_valid_pipeline_defaults_and_null_means_the_translation_engine() -> None:
+    defaults = {
+        "stages": {
+            "analyze": {"engine": {"id": "ollama", "model": "gemma4:e4b"}},
+            "review": {"engine": None},
+        }
+    }
+
+    assert validate_pipeline_defaults(defaults) == defaults
+    preset = load_preset("quality", target_language="pt-BR")
+    config = apply_pipeline_defaults(preset, defaults)
+    assert config.stages.analyze.engine == StageEngine(id="ollama", model="gemma4:e4b")
+    assert config.stages.review.engine is None
+
+
+def test_an_unknown_stage_engine_in_the_defaults_is_refused_with_its_path() -> None:
+    with pytest.raises(PipelineDefaultsError) as info:
+        validate_pipeline_defaults({"stages": {"review": {"engine": {"id": "gpt"}}}})
+    [(path, message, _)] = info.value.errors
+    assert path == "stages.review.engine.id"
+    assert "Unknown engine 'gpt'" in message
+
+    with pytest.raises(PipelineDefaultsError) as info:
+        validate_pipeline_defaults({"stages": {"analyze": {"engine": {"model": "m"}}}})
+    assert [path for path, _, _ in info.value.errors] == ["stages.analyze.engine.id"]
+
+
+def test_a_partial_stage_engine_default_merges_into_the_one_of_the_preset() -> None:
+    config = load_preset("fast", target_language="pt-BR")
+    config = apply_pipeline_defaults(config, {"stages": {"review": {"engine": {"id": "fake"}}}})
+
+    again = apply_pipeline_defaults(config, {"stages": {"review": {"engine": {"model": "m"}}}})
+
+    assert again.stages.review.engine == StageEngine(id="fake", model="m")
+
+
 # ---------------------------------------------------------------- embeddings (E17)
 
 
@@ -426,3 +581,15 @@ def test_embeddings_can_be_set_app_wide() -> None:
     assert validate_pipeline_defaults(defaults) == defaults
     config = apply_pipeline_defaults(PipelineConfig(target_language="pt-BR"), defaults)
     assert (config.embeddings.provider, config.embeddings.model) == ("ollama", "bge-m3")
+
+
+def test_analyze_coverage_is_sample_by_default_and_validated() -> None:
+    assert PipelineConfig(target_language="pt-BR").stages.analyze.coverage == "sample"
+    full = PipelineConfig.model_validate(
+        {"target_language": "pt-BR", "stages": {"analyze": {"coverage": "full"}}}
+    )
+    assert full.stages.analyze.coverage == "full"
+    with pytest.raises(ValidationError, match="coverage"):
+        PipelineConfig.model_validate(
+            {"target_language": "pt-BR", "stages": {"analyze": {"coverage": "half"}}}
+        )

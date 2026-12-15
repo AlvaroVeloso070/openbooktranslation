@@ -10,6 +10,7 @@ engine:
 stages:
   analyze:
     enabled: true
+    coverage: full
   translate:
     chunk_tokens: 2000
     max_retries: 2
@@ -19,6 +20,7 @@ stages:
   review:
     enabled: true
     llm_pass: true
+    llm_scope: all  # the review reads every paragraph (E18-3): the checks miss most errors
 output:
   format: epub
 segmentation:

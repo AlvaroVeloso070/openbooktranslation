@@ -106,6 +106,64 @@ def test_translate_reuses_the_project_and_honours_out_and_model(
     assert config["engine"]["effort"] == "low"  # still the fast preset
 
 
+def test_translate_writes_the_stage_engines_to_the_pipeline(data_dir: Path, epub: Path) -> None:
+    result = obt(
+        data_dir,
+        "translate",
+        str(epub),
+        "--to",
+        "pt-BR",
+        "--engine",
+        "fake",
+        "--analyze-engine",
+        "fake",
+        "--analyze-model",
+        "small",
+        "--review-model",
+        "judge",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "analysis with fake (small)" in result.stderr
+    config = yaml.safe_load((project_dir(data_dir) / "pipeline.yaml").read_text("utf-8"))
+    assert config["stages"]["analyze"]["engine"] == {"id": "fake", "model": "small", "effort": None}
+    # A model alone: the translation engine, with that model.
+    assert config["stages"]["review"]["engine"] == {"id": "fake", "model": "judge", "effort": None}
+
+    # Later: another model for the same engine keeps the id; another engine drops the model.
+    again = obt(
+        data_dir,
+        "translate",
+        "--resume",
+        SLUG,
+        "--analyze-model",
+        "tiny",
+        "--review-engine",
+        "ollama",
+    )
+    assert again.exit_code == 0, again.output
+    config = yaml.safe_load((project_dir(data_dir) / "pipeline.yaml").read_text("utf-8"))
+    assert config["stages"]["analyze"]["engine"]["model"] == "tiny"
+    assert config["stages"]["review"]["engine"] == {"id": "ollama", "model": None, "effort": None}
+
+
+def test_translate_refuses_an_unknown_stage_engine(data_dir: Path, epub: Path) -> None:
+    result = obt(
+        data_dir,
+        "translate",
+        str(epub),
+        "--to",
+        "pt-BR",
+        "--engine",
+        "fake",
+        "--review-engine",
+        "gpt",
+    )
+
+    assert result.exit_code == 2
+    assert "Unknown engine 'gpt'" in result.output
+
+
 def test_translate_uses_the_default_engine_from_settings(data_dir: Path, epub: Path) -> None:
     (data_dir / "settings.yaml").write_text("default_engine: fake\n", encoding="utf-8")
     result = obt(data_dir, "translate", str(epub), "--to", "de")
@@ -433,7 +491,7 @@ def analysis(_system: str, _user: str, _schema: object) -> dict[str, Any]:
     return {
         "terms": [
             {"term": "Fox", "translation": "Raposa", "kind": "name"},
-            {"term": "Crow", "translation": "Corvo", "kind": "term"},
+            {"term": "Wolf", "translation": "Lobo", "kind": "term"},
         ],
         "style_notes": "Plain fable prose.",
         "dialogue": "dashes",
@@ -457,7 +515,7 @@ def test_analyze_command_fills_the_glossary(
     assert result.exit_code == 0, result.output
     assert "2 new glossary entries (2 proposed)" in result.stdout
     assert "  + Fox -> Raposa (name)\n" in result.stdout
-    assert "  + Crow -> Corvo (term)\n" in result.stdout
+    assert "  + Wolf -> Lobo (term)\n" in result.stdout
     assert "Style notes: Plain fable prose." in result.stdout
     assert "Dialogue: dashes" in result.stdout
     assert "glossary.yaml" in result.stdout

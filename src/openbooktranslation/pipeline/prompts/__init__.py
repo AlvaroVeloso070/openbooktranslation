@@ -106,6 +106,7 @@ def render_translate_system(
     glossary: Sequence[GlossaryEntry] = (),
     similar_passages: bool = False,
     dialogue: DialogueStyle | None = None,
+    source_dialogue: DialogueStyle | None = None,
 ) -> str:
     """The system prompt of a translate request.
 
@@ -114,6 +115,9 @@ def render_translate_system(
     ``style_notes`` come from the analyze stage (``stages.analyze.style_notes``).
     ``similar_passages``: the context starts with similar passages from elsewhere (E17).
     ``dialogue``: the dialogue punctuation to require (``stages.analyze.dialogue``).
+    ``source_dialogue``: how the original itself marks speech
+    (``stages.analyze.source_dialogue``): when it uses dashes, what it puts between quotation
+    marks is a thought or a quotation, and the prompt says so.
     """
     template = _environment().get_template(TRANSLATE_TEMPLATE)
 
@@ -126,6 +130,7 @@ def render_translate_system(
             glossary=entries,
             similar_passages=similar_passages,
             dialogue=dialogue,
+            source_dialogue=source_dialogue,
         )
 
     return _render_with_glossary(render, glossary)
@@ -140,10 +145,11 @@ def render_review_system(
     glossary: Sequence[GlossaryEntry] = (),
     followup: bool = False,
     dialogue: DialogueStyle | None = None,
+    source_dialogue: DialogueStyle | None = None,
 ) -> str:
-    """The system prompt of the LLM review pass (same glossary handling and ``dialogue`` as
-    translate); ``followup`` for its second look at the blocks whose findings are still
-    unanswered."""
+    """The system prompt of the LLM review pass (same glossary handling, ``dialogue`` and
+    ``source_dialogue`` as translate); ``followup`` for its second look at the blocks whose
+    findings are still unanswered."""
     template = _environment().get_template(REVIEW_TEMPLATE)
 
     def render(entries: Sequence[GlossaryEntry]) -> str:
@@ -155,6 +161,7 @@ def render_review_system(
             glossary=entries,
             followup=followup,
             dialogue=dialogue,
+            source_dialogue=source_dialogue,
         )
 
     return _render_with_glossary(render, glossary)

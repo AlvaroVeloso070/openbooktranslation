@@ -1,0 +1,25 @@
+# en -> pt-BR. Seeds: avaliacao-haiku-2026-12-10/avaliacoes/pinocchio_en.md
+- id: no-dash-then-quote
+  block_id: "*"
+  must_not_match: ['^\s*[—–-]\s*[“"‘«]']
+  note: speech opens with a dash or with quotation marks, never both
+- id: inner-quotes-kept-0001-00238
+  block_id: "0001-00238"
+  must_match: ['[‘“''"]\s*Você merece']
+  note: speech reported inside Pinocchio's speech keeps quotation marks (not a dash)
+- id: speech-marked-0001-00170
+  block_id: "0001-00170"
+  must_match: ['^\s*[—“"‘«-]']
+  note: the Cricket's speech opens with a dash or a quotation mark
+- id: no-ao-marionete-0003-00009
+  block_id: "*"
+  must_not_match: ['(?i)\b(?:ao|do|um|o) marionete\b']
+  note: '"marionete" is feminine ("a marionete", "ao boneco")'
+- id: no-levo-surra-0001-00233
+  block_id: "0001-00233"
+  must_not_match: ['levo uma boa surra']
+  note: the sense is reversed (the boy would give the beating)
+- id: inches-0001-00191
+  block_id: "0001-00191"
+  must_not_match: ['(?i)dois cent[ií]metros']
+  note: '"two inches" is not "two centimetres"'

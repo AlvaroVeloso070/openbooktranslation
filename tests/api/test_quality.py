@@ -42,7 +42,7 @@ class Answers:
         self.analysis: Any = {
             "terms": [
                 {"term": "Alpha", "translation": "Alfa", "kind": "name", "note": "hero"},
-                {"term": "Beta", "translation": "Beta", "kind": "term"},
+                {"term": "Beta", "translation": "Beta", "kind": "name"},
             ],
             "style_notes": "Short, plain sentences.",
             "dialogue": "quotes",
@@ -60,10 +60,10 @@ class Answers:
         if "second look" in _system:
             # The follow-up round: the findings left are judged false alarms.
             return {
-                "translations": [
+                "blocks": [
                     {
                         "id": block["id"],
-                        "text": block["translation"],
+                        "edits": [],
                         "false_alarms": [
                             {"check": f["check"], "reason": "ok"} for f in block["findings"]
                         ],
@@ -71,9 +71,22 @@ class Answers:
                     for block in blocks
                 ]
             }
+        # The first round: one edit per block, appending the suffix to its translation.
         return {
-            "translations": [
-                {"id": block["id"], "text": block["translation"] + self.review_suffix}
+            "blocks": [
+                {
+                    "id": block["id"],
+                    "edits": [
+                        {
+                            "quote": block["translation"],
+                            "fix": block["translation"] + self.review_suffix,
+                            "category": "grammar",
+                            "severity": "minor",
+                            "reason": "Falta a revisão.",
+                        }
+                    ],
+                    "false_alarms": [],
+                }
                 for block in blocks
             ]
         }
@@ -469,6 +482,9 @@ async def test_a_quality_job_analyzes_translates_reviews_and_records_revisions(
     assert revision["new_text"] == block["translation"]
     assert revision["job_id"] == details["latest_job"]["id"]
     assert revision["engine"] == "fake"
+    # Why the review changed it (E18-3).
+    assert (revision["category"], revision["severity"]) == ("grammar", "minor")
+    assert revision["reason"] == "Falta a revisão."
     # "(revisto)" did not apply the glossary ("Alfa"): the follow-up round looked again and
     # marked the finding as fine, so the block is corrected and no longer flagged.
     findings = block["findings"]

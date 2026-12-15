@@ -1290,6 +1290,7 @@ export interface components {
              * @default false
              */
             enabled: boolean;
+            engine?: components["schemas"]["StageEngine"] | null;
             /**
              * Sample Tokens
              * @default 600
@@ -1309,6 +1310,14 @@ export interface components {
             style_notes: string;
             /** Dialogue */
             dialogue?: ("dashes" | "quotes") | null;
+            /** Source Dialogue */
+            source_dialogue?: ("dashes" | "quotes") | null;
+            /**
+             * Coverage
+             * @default sample
+             * @enum {string}
+             */
+            coverage: "sample" | "full";
             /**
              * Sampling
              * @default openings
@@ -2308,6 +2317,7 @@ export interface components {
             /**
              * @default {
              *       "analyze": {
+             *         "coverage": "sample",
              *         "enabled": false,
              *         "max_total_tokens": 24000,
              *         "sample_tokens": 600,
@@ -2590,6 +2600,7 @@ export interface components {
              * @default false
              */
             enabled: boolean;
+            engine?: components["schemas"]["StageEngine"] | null;
             /**
              * Llm Pass
              * @default false
@@ -2641,6 +2652,12 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Category */
+            category: string | null;
+            /** Severity */
+            severity: string | null;
+            /** Reason */
+            reason: string | null;
         };
         /** SegmentationConfig */
         SegmentationConfig: {
@@ -2752,6 +2769,19 @@ export interface components {
             /** Current Started At */
             current_started_at?: string | null;
         };
+        /**
+         * StageEngine
+         * @description The engine of the analysis or of the review, when it is not the translation engine
+         *     (E18-4). Absent (``None`` in its stage): the stage uses the translation engine.
+         */
+        StageEngine: {
+            /** Id */
+            id: string;
+            /** Model */
+            model?: string | null;
+            /** Effort */
+            effort?: ("low" | "medium" | "high") | null;
+        };
         /** StagesConfig */
         StagesConfig: {
             /**
@@ -2760,6 +2790,7 @@ export interface components {
              *       "sample_tokens": 600,
              *       "max_total_tokens": 24000,
              *       "style_notes": "",
+             *       "coverage": "sample",
              *       "sampling": "openings"
              *     }
              */

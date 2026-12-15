@@ -16,7 +16,7 @@ import {
   type ReviewFilter,
 } from './reviewFilter'
 
-const revision = { old_text: '', new_text: '', job_id: 1, engine: null, model: null, created_at: '' }
+const revision = { old_text: '', new_text: '', job_id: 1, engine: null, model: null, created_at: '', category: null, severity: null, reason: null }
 const blocks = [
   block(0),
   block(1, { findings: [finding('0000-00001')] }),

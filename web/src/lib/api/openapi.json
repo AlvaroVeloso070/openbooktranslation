@@ -6136,6 +6136,16 @@
             "title": "Enabled",
             "default": false
           },
+          "engine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageEngine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sample_tokens": {
             "type": "integer",
             "maximum": 20000.0,
@@ -6183,6 +6193,30 @@
               }
             ],
             "title": "Dialogue"
+          },
+          "source_dialogue": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dashes",
+                  "quotes"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Dialogue"
+          },
+          "coverage": {
+            "type": "string",
+            "enum": [
+              "sample",
+              "full"
+            ],
+            "title": "Coverage",
+            "default": "sample"
           },
           "sampling": {
             "type": "string",
@@ -8611,6 +8645,7 @@
             "$ref": "#/components/schemas/StagesConfig",
             "default": {
               "analyze": {
+                "coverage": "sample",
                 "enabled": false,
                 "max_total_tokens": 24000,
                 "sample_tokens": 600,
@@ -9283,6 +9318,16 @@
             "title": "Enabled",
             "default": false
           },
+          "engine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageEngine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "llm_pass": {
             "type": "boolean",
             "title": "Llm Pass",
@@ -9372,6 +9417,39 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "type": "object",
@@ -9381,7 +9459,10 @@
           "job_id",
           "engine",
           "model",
-          "created_at"
+          "created_at",
+          "category",
+          "severity",
+          "reason"
         ],
         "title": "RevisionOut",
         "description": "A correction the LLM review pass made to a block."
@@ -9728,6 +9809,49 @@
         "title": "StageDurations",
         "description": "How long the stages of a book's jobs ran, summed over all its jobs. Pauses are not\ncounted: a pause ends a stage's run and resuming starts another."
       },
+      "StageEngine": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "StageEngine",
+        "description": "The engine of the analysis or of the review, when it is not the translation engine\n(E18-4). Absent (``None`` in its stage): the stage uses the translation engine."
+      },
       "StagesConfig": {
         "properties": {
           "analyze": {
@@ -9737,6 +9861,7 @@
               "sample_tokens": 600,
               "max_total_tokens": 24000,
               "style_notes": "",
+              "coverage": "sample",
               "sampling": "openings"
             }
           },

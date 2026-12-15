@@ -3,7 +3,7 @@
  * panel on the right. Each panel is its own component in `./panels/`; they load with the window's
  * first opening (`./SettingsPanel.tsx`, a chunk of its own).
  */
-import { Cpu, Info, Languages, Loader2, Palette, ShieldCheck, TabletSmartphone, Wrench } from 'lucide-react'
+import { Boxes, Cpu, Info, Languages, Loader2, Palette, ShieldCheck, TabletSmartphone, Wrench } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { lazy, Suspense } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -12,10 +12,11 @@ import { cn } from '@/lib/utils'
 import { useUi, type SettingsSection } from '@/stores/ui'
 const SettingsPanel = lazy(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })))
 
-// Translation (with the default engine and model, at its top) comes before Engines (setting them up).
+// Translation, then Models (which model does each stage) come before Engines (setting them up).
 const SECTIONS: { id: SettingsSection; icon: typeof Palette }[] = [
   { id: 'appearance', icon: Palette },
   { id: 'translation', icon: Languages },
+  { id: 'models', icon: Boxes },
   { id: 'engines', icon: Cpu },
   { id: 'quality', icon: ShieldCheck },
   { id: 'ereaders', icon: TabletSmartphone },

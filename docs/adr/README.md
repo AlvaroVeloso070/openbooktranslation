@@ -21,6 +21,7 @@
 | [0017](0017-optional-embeddings-without-pytorch.md) | Optional multilingual embeddings from Ollama or ONNX Runtime (`embed` extra), no PyTorch: `meaning` QA check, similar passages, diverse sampling | Accepted |
 | [0018](0018-app-window-via-chromium-app-mode.md) | `obt launch` opens the app in its own window (a Chromium-based browser in app mode, with its own profile); closing the last window stops the app | Accepted |
 | [0019](0019-no-shell-commands-in-the-ui.md) | The UI never asks the user to run a command: add-ons (`embed`, `pdf`) install and the app restarts in one click, through the update helper | Accepted |
+| [0020](0020-review-as-checked-edits-and-an-engine-per-stage.md) | The LLM review answers with span edits, each checked before it is applied; the analysis and the review can each use their own engine and model | Accepted |
 
 ## Format
 

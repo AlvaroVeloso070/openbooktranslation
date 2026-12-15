@@ -1,7 +1,8 @@
 /**
  * Per-book settings in an inspector sheet: languages, engine, preset, chunking, style instructions
  * (with the default for new books, `pipeline_defaults.stages.translate.style_prompt`), the
- * quality stages (analysis first, checks, LLM review and its scope) and bilingual headings. The
+ * engines of the analysis and the review (own model, or the translation's), the quality stages
+ * (analysis first, checks, LLM review and its scope) and bilingual headings. The
  * analysis's results (style notes, glossary) are edited in the Glossary and style sheet
  * (./GlossarySheet.tsx); the output format, the PDF page size and the e-reader options are chosen
  * on the Export page. Saves `pipeline.yaml` (`PUT /api/projects/{slug}/pipeline`); the server's
@@ -24,6 +25,7 @@ import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { EngineModelSelect } from '@/features/translate/EngineModelSelect'
+import { StageEngineSelect } from '@/features/translate/StageEngineSelect'
 import { getT, useT } from '@/i18n'
 import { ApiError, api, reportError } from '@/lib/api/client'
 import type { PipelineConfig, PresetOut, ProjectOut } from '@/lib/api/types'
@@ -179,6 +181,31 @@ function SettingsForm({ book, onSaved, onClose }: { book: ProjectOut; onSaved: P
   const defaultStyle = typeof setDefault === 'string' && setDefault.trim() ? setDefault : null
   const styleDiffers = defaultStyle !== null && translate.style_prompt.trim() !== defaultStyle.trim()
 
+  /** The engine of the analysis or the review: the translation engine, or one of its own. */
+  const stageEngine = (stage: 'analyze' | 'review', enabled: boolean) => {
+    const m = tt.settings.models
+    const path = `stages.${stage}.engine`
+    const value = config.stages[stage].engine
+    return (
+      <Field
+        label={stage === 'analyze' ? m.analysis : m.review}
+        path={path}
+        error={err(path) ?? err(`${path}.id`) ?? err(`${path}.model`)}
+        hint={enabled ? (stage === 'analyze' ? m.analysisHint : m.reviewHint) : m.offInBook}
+      >
+        <StageEngineSelect
+          id={fieldId(path)}
+          align="start"
+          label={stage === 'analyze' ? m.analysisModel : m.reviewModel}
+          value={value}
+          fallback={{ engine: config.engine.id, model: config.engine.model }}
+          disabled={!enabled}
+          onChange={(next) => edit((d) => void (d.stages[stage].engine = next ? { ...d.stages[stage].engine, ...next } : null))}
+        />
+      </Field>
+    )
+  }
+
   return (
     <>
       <form
@@ -225,6 +252,8 @@ function SettingsForm({ book, onSaved, onClose }: { book: ProjectOut; onSaved: P
               }
             />
           </Field>
+          {stageEngine('analyze', analyzeStage.enabled)}
+          {stageEngine('review', review.enabled && review.llm_pass)}
           <Field
             label={t.effort}
             path="engine.effort"

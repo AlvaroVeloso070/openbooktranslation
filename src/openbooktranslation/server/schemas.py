@@ -551,6 +551,13 @@ class RevisionOut(BaseModel):
     engine: str | None
     model: str | None
     created_at: datetime
+    category: str | None
+    """What was wrong: the categories of the review's edits, joined with ``, `` (``None`` for
+    corrections made before the review answered with edits)."""
+    severity: str | None
+    """The highest severity of those edits: ``minor``, ``major`` or ``critical``."""
+    reason: str | None
+    """The reviewer's reasons, one per line, in the target language."""
 
     @classmethod
     def of(cls, revision: RevisionRecord) -> RevisionOut:

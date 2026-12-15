@@ -86,3 +86,45 @@ def test_a_dash_in_a_quotes_book_is_flagged() -> None:
 )
 def test_nothing_to_flag(source: str, translation: str, dialogue: DialogueStyle | None) -> None:
     assert check_dialogue(item(source, translation), context(dialogue)) == []
+
+
+def test_a_thought_the_original_puts_between_quotes_is_not_dialogue() -> None:
+    ctx = QAContext(
+        target_language="pt-BR", source_language="ru", dialogue="dashes", source_dialogue="dashes"
+    )
+
+    thought = item("«Какой ужас», — подумал он.", "«Que horror», pensou ele.")
+    speech = item("— Какой ужас, — сказал он.", "«Que horror», disse ele.")
+
+    assert check_dialogue(thought, ctx) == []
+    assert [f.check for f in check_dialogue(speech, ctx)] == ["dialogue"]
+
+
+def test_without_a_source_style_the_block_opening_decides() -> None:
+    thought = item("«Какой ужас», — подумал он.", "«Que horror», pensou ele.")
+
+    assert [f.check for f in check_dialogue(thought, context("dashes"))] == ["dialogue"]
+
+
+@pytest.mark.parametrize(
+    "translation",
+    ["— “Um rei!” ele disse.", "—“Um rei!” ele disse.", "— «Um rei!» ele disse.", "- “Um rei!”"],
+)
+def test_a_dash_followed_by_quotation_marks_is_flagged(translation: str) -> None:
+    findings = check_dialogue(item("— Король! — сказал он.", translation), context("dashes"))
+
+    assert [f.check for f in findings] == ["dialogue"]
+    assert findings[0].data == {"expected": "dashes", "found": "dash_and_quotes"}
+    assert "no quotation marks" in findings[0].message
+
+
+def test_a_dash_followed_by_quotation_marks_is_flagged_through_placeholders() -> None:
+    findings = check_dialogue(
+        item("⟦1⟧— Король!⟦/1⟧", "⟦1⟧— ⟦2⟧“Um rei!”⟦/2⟧⟦/1⟧"), context("dashes")
+    )
+
+    assert findings[0].data["found"] == "dash_and_quotes"
+
+
+def test_a_dash_with_a_quote_in_the_middle_is_fine() -> None:
+    assert check_dialogue(item("— Король!", "— Ele leu “Rei” ontem."), context("dashes")) == []

@@ -139,6 +139,14 @@ async def test_unknown_keys_are_dropped(api: Api) -> None:
         ({"pipeline_defaults": {"stages": {"translate": {"chunk_tokens": 0}}}}, None),
         ({"pipeline_defaults": {"engine": {"model": "x"}}}, "pipeline_defaults.engine.model"),
         ({"pipeline_defaults": {"stagez": {}}}, "pipeline_defaults.stagez"),
+        (
+            {"pipeline_defaults": {"stages": {"review": {"engine": {"id": "gpt"}}}}},
+            "pipeline_defaults.stages.review.engine.id",
+        ),
+        (
+            {"pipeline_defaults": {"stages": {"analyze": {"engine": {"model": "m"}}}}},
+            "pipeline_defaults.stages.analyze.engine.id",
+        ),
     ],
 )
 async def test_invalid_input_is_a_422_with_field_paths(
@@ -238,6 +246,44 @@ async def test_pipeline_defaults_apply_to_new_projects_only(api: Api, tmp_path: 
     assert config.stages.translate.chunk_tokens == 777
     assert config.stages.review.enabled is True  # the quality preset
     assert existing.paths.pipeline.read_text(encoding="utf-8") == before
+
+
+async def test_stage_engine_defaults_go_to_new_projects_and_null_resets_them(api: Api) -> None:
+    # Settings, Models: the engines of the analysis and the review of new books.
+    stages = {
+        "analyze": {"engine": {"id": "fake", "model": "small"}},
+        "review": {"engine": {"id": "fake", "model": "judge", "effort": "high"}},
+    }
+    saved = await put(
+        api, {"default_target_language": "de", "pipeline_defaults": {"stages": stages}}
+    )
+    assert saved.json()["pipeline_defaults"] == {"stages": stages}
+
+    created = await upload(api, preset="quality")
+
+    assert created.status_code == 201, created.text
+    config = (await api.store.open_project(created.json()["slug"])).load_pipeline()
+    assert config.stages.analyze.engine is not None
+    assert (config.stages.analyze.engine.id, config.stages.analyze.engine.model) == (
+        "fake",
+        "small",
+    )
+    assert config.stages.review.engine is not None
+    assert config.stages.review.engine.effort == "high"
+
+    # `null` is "same as translation"; it is kept as written and gives no stage engine.
+    cleared = {"analyze": {"engine": None}, "review": {"engine": None}}
+    saved = await put(api, {"pipeline_defaults": {"stages": cleared}})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["pipeline_defaults"] == {"stages": cleared}
+    again = await upload(api, preset="quality")
+    config = (await api.store.open_project(again.json()["slug"])).load_pipeline()
+    assert config.stages.analyze.engine is None
+    assert config.stages.review.engine is None
+
+    # A reset removes the keys (the panel writes the defaults without them).
+    saved = await put(api, {"pipeline_defaults": {}})
+    assert saved.json()["pipeline_defaults"] == {}
 
 
 async def test_default_style_instructions_go_to_new_projects(api: Api) -> None:

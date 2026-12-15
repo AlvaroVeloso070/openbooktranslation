@@ -6,6 +6,7 @@ import { AdvancedPanel } from './panels/AdvancedPanel'
 import { AppearancePanel } from './panels/AppearancePanel'
 import { EnginesPanel } from './panels/EnginesPanel'
 import { EreadersPanel } from './panels/EreadersPanel'
+import { ModelsPanel } from './panels/ModelsPanel'
 import { QualityPanel } from './panels/QualityPanel'
 import { TranslationPanel } from './panels/TranslationPanel'
 
@@ -13,6 +14,7 @@ const PANELS: Record<SettingsSection, ComponentType> = {
   appearance: AppearancePanel,
   engines: EnginesPanel,
   translation: TranslationPanel,
+  models: ModelsPanel,
   quality: QualityPanel,
   ereaders: EreadersPanel,
   advanced: AdvancedPanel,

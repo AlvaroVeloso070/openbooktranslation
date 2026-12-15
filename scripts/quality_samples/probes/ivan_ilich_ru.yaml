@@ -1,0 +1,42 @@
+# ru -> pt-BR. Seeds: avaliacao-haiku-2026-12-10/avaliacoes/ivan_ilich_ru.md
+# The source speaks with dashes; what it puts between guillemets is thought, not speech.
+- id: thought-0006-00008-not-speech
+  block_id: "0006-00008"
+  must_not_match: ['^\s*[—–-]']
+  note: a thought (Fiodor Vassilievitch) must not open with a speech dash
+- id: thought-0006-00009-not-speech
+  block_id: "0006-00009"
+  must_not_match: ['^\s*[—–-]']
+  note: a thought (Piotr Ivanovitch) must not open with a speech dash
+- id: thought-0006-00020-not-speech
+  block_id: "0006-00020"
+  must_not_match: ['^\s*[—–-]']
+  note: a thought must not open with a speech dash
+- id: thought-0006-00044-not-speech
+  block_id: "0006-00044"
+  must_not_match: ['^\s*[—–-]']
+  note: a thought must not open with a speech dash
+- id: french-phrase-kept-0007-00004
+  block_id: "0007-00004"
+  must_match: ['(?i)le ph[eé]nix de la famille']
+  note: the source writes the phrase in French; the glossary translated it to "o fenix da familia"
+- id: no-pannikhida
+  block_id: "*"
+  must_not_match: ['(?i)pannikh']
+  note: panikhida is "oficio funebre"; the glossary transliterated it (and misspelled it)
+- id: no-literal-markdown-emphasis
+  block_id: "*"
+  must_not_match: ['(?<![\w*])\*[^\s*][^*\n]*\*(?![\w*])']
+  note: no *word* with asterisks (the style note "in italics" made the model write *robert*)
+- id: robre-not-robert-0006-00054
+  block_id: "0006-00054"
+  must_not_match: ['(?i)\brobert\b']
+  note: the card game term "rober" is "robre" in pt-BR
+- id: chebek-not-shebek
+  block_id: "*"
+  must_not_match: ['Shebek']
+  note: the glossary spells the surname Chebek
+- id: no-guillemets-in-pt-br
+  block_id: "*"
+  must_not_match: ['[«»]']
+  note: Russian guillemets are not pt-BR quotation marks (both Haiku versions keep them)

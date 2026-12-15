@@ -17,7 +17,7 @@ from openbooktranslation.storage.db import (
     open_db,
     schema_version,
 )
-from openbooktranslation.storage.repository import Repository
+from openbooktranslation.storage.repository import Repository, RevisionNote
 
 EXPECTED_TABLES = {
     "project",
@@ -316,6 +316,42 @@ async def test_migration_0006_keeps_the_dismissals_of_an_e16_era_project(tmp_pat
     assert old.dismissed is True
     assert old.dismissal is not None
     assert (old.dismissal.by, old.dismissal.reason, old.dismissal.model) == ("user", None, None)
+
+
+async def test_migration_0009_keeps_the_revisions_of_an_e17_era_project(tmp_path: Path) -> None:
+    """A project whose review rewrote whole paragraphs (schema 8) keeps its revisions, without
+    a category, severity or reason; new revisions record them (E18-3)."""
+    assert load_migrations()[8].name == "0009_revision_reasons.sql"
+    path = tmp_path / "p.sqlite"
+    _v1_project_database(path)
+    with closing(connect(path)) as conn:
+        migrate(conn, load_migrations()[:8])
+        conn.execute(
+            "INSERT INTO revisions (block_id, job_id, old_text, new_text, engine, model,"
+            " created_at) VALUES ('0000-00000', NULL, 'Hallo', 'Hallo.', 'fake', 'm',"
+            " '2026-06-01T00:00:00+00:00')"
+        )
+        assert schema_version(conn) == 8
+
+    with closing(open_db(path)) as conn:
+        assert schema_version(conn) == latest_version()
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(revisions)")}
+        assert {"category", "severity", "reason"} <= columns
+
+    repo = Repository(path)
+    [old] = (await repo.revisions_for(["0000-00000"]))["0000-00000"]
+    assert (old.new_text, old.category, old.severity, old.reason) == ("Hallo.", None, None, None)
+    note = RevisionNote(category="grammar", severity="minor", reason="Punkt.")
+    changes = {"0000-00000": ("Hallo.", "Hallo!")}
+    assert await repo.revise_translations(changes, "fake", None, None, {"0000-00000": [note]})
+    newest = (await repo.revisions_for(["0000-00000"]))["0000-00000"][0]
+    assert (newest.category, newest.severity, newest.reason) == ("grammar", "minor", "Punkt.")
+
+
+def test_a_fresh_database_has_the_revision_reasons(tmp_path: Path) -> None:
+    with closing(open_db(tmp_path / "p.sqlite")) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(revisions)")}
+    assert {"category", "severity", "reason"} <= columns
 
 
 def test_dismissed_by_is_constrained(tmp_path: Path) -> None:

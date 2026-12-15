@@ -7,7 +7,7 @@ import { create } from 'zustand'
  */
 export type Stopped = { reason: 'quit' } | { reason: 'update'; version: string | null } | { reason: 'addon'; addon: string } | { reason: 'restart' }
 
-export type SettingsSection = 'appearance' | 'engines' | 'translation' | 'quality' | 'ereaders' | 'advanced' | 'about'
+export type SettingsSection = 'appearance' | 'engines' | 'translation' | 'models' | 'quality' | 'ereaders' | 'advanced' | 'about'
 
 interface UiState {
   settingsOpen: boolean

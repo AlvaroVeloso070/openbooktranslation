@@ -153,6 +153,9 @@ beforeEach(() => {
             engine: 'fake',
             model: 'm',
             created_at: '2026-12-04T10:00:00Z',
+            category: 'mistranslation',
+            severity: 'minor',
+            reason: 'Avistar é mais preciso.',
           },
           translation: 'A raposa avistou as uvas.',
           spans: [],
@@ -538,6 +541,9 @@ describe('Review', () => {
       engine: 'fake',
       model: 'm',
       created_at: '2026-12-04T10:00:00Z',
+      category: null,
+      severity: null,
+      reason: null,
     }
     stored[1][3] = block(3, { revision, translation: 'A lebre correu muito.', spans: [], findings: [finding('0001-00003', { check: 'meaning' })] }, 1)
     serve()

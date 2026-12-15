@@ -5,6 +5,12 @@ user), a block whose original opens with dialogue (a quotation mark or a dash, p
 and spaces ignored) and whose translation opens with the other style is flagged: a
 ``dashes`` book wants "— Juraria!", a ``quotes`` book wants "“Juraria!”". Only the opening of
 a paragraph is checked: quotation marks inside one also mark titles and citations.
+
+Two refinements: when the original itself marks speech in one style
+(``stages.analyze.source_dialogue``, say dashes) a block that opens in the other (a thought
+between «», a quotation) is not dialogue and is left alone; and in a ``dashes`` book a
+translation that opens with a dash *and* quotation marks (``— “Um rei!” ele disse``) is
+flagged, although it starts with the right character.
 """
 
 from __future__ import annotations
@@ -17,11 +23,16 @@ DASHES = "\u2014\u2013\u2015"
 QUOTES = "\"'\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a\u2018\u2019\u201a\u300c\u300e"
 """Straight, curly, low-9, angle (guillemets) and CJK corner quotation marks."""
 _APOSTROPHES = "'\u2019"
+_OPENING_QUOTES = '"\u201c\u00ab\u201e\u2018\u2039\u300c\u300e'
 
 _MESSAGES: dict[DialogueStyle, str] = {
     "dashes": "Dialogue in this book opens with a dash (—), not with quotation marks.",
     "quotes": "Dialogue in this book goes between quotation marks, not after a dash.",
 }
+_DASH_AND_QUOTES = (
+    "Dialogue in this book opens with a dash (—) and has no quotation marks: "
+    "write “— Um rei! — ele disse”, not “— “Um rei!” ele disse”."
+)
 
 
 def _has_words(text: str) -> bool:
@@ -48,10 +59,33 @@ def dialogue_opening(text: str) -> DialogueStyle | None:
     return None
 
 
+def dash_and_quotes(text: str) -> bool:
+    """Whether ``text`` opens with a dash immediately followed (spaces and placeholders
+    ignored) by an opening quotation mark."""
+    plain = plain_text(text)
+    if not plain or not (plain[0] in DASHES or plain.startswith("- ")):
+        return False
+    rest = plain[1:].lstrip()
+    return bool(rest) and rest[0] in _OPENING_QUOTES
+
+
 def check_dialogue(item: QAInput, context: QAContext) -> list[Finding]:
     style = context.dialogue
-    if style is None or dialogue_opening(item.source) is None:
+    opening = dialogue_opening(item.source)
+    if style is None or opening is None:
         return []
+    if context.source_dialogue is not None and opening != context.source_dialogue:
+        return []  # a thought or a quotation, not speech
+    if style == "dashes" and dash_and_quotes(item.translation):
+        return [
+            Finding(
+                block_id=item.block_id,
+                check="dialogue",
+                severity="warning",
+                message=_DASH_AND_QUOTES,
+                data={"expected": style, "found": "dash_and_quotes"},
+            )
+        ]
     found = dialogue_opening(item.translation)
     if found is None or found == style:
         return []

@@ -95,9 +95,10 @@ describe('Settings window', () => {
       within(nav)
         .getAllByRole('button')
         .map((b) => b.textContent),
-    ).toEqual(['Appearance', 'Translation', 'Engines', 'Quality checks', 'E-readers', 'Advanced', 'About'])
+    ).toEqual(['Appearance', 'Translation', 'Models', 'Engines', 'Quality checks', 'E-readers', 'Advanced', 'About'])
     const loaded: Record<string, string> = {
       Translation: 'Parallel requests',
+      Models: 'Review',
       Engines: 'Anthropic API',
       'Quality checks': 'Read the book first',
       'E-readers': 'Add page numbers',

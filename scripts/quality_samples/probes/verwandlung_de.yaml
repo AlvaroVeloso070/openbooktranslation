@@ -1,0 +1,33 @@
+# de -> en-US. Seeds: avaliacao-haiku-2026-12-10/avaliacoes/verwandlung_de.md
+- id: no-the-mr-chief-clerk
+  block_id: "*"
+  must_not_match: ['\bthe Mr\. Chief Clerk']
+  note: '"Herr Prokurist" is a form of address, not a noun to put after "the"'
+- id: no-mr-chief-clerk-third-person
+  block_id: "*"
+  must_not_match: ['Mr\. Chief Clerk (?:has|have|had|is|was|may|can|will|would)\b', '\b(?:may|can|will|would|did) Mr\. Chief Clerk\b']
+  note: in the third person it is "the chief clerk" ("Mr. Chief Clerk" came from the glossary)
+- id: no-capitalized-kin-or-title
+  block_id: "*"
+  must_not_match: ['[a-z,;] the (?:Mother|Father|Sister|Chief|Manager)\b']
+  note: '"the Mother", "the Chief" mid-sentence are calques of German capitals'
+- id: ach-gott-translated-0001-00010
+  block_id: "0001-00010"
+  must_not_match: ['Ach Gott']
+  note: the exclamation is German left in the English text ("Oh, God")
+- id: no-german-guillemets
+  block_id: "*"
+  must_not_match: ['[»«]']
+  note: en-US uses quotation marks, not German guillemets
+- id: no-straight-quotes
+  block_id: "*"
+  must_not_match: ['"']
+  note: typographic quotation marks for en-US, not ASCII ones
+- id: quarter-past-seven-0001-00019
+  block_id: "0001-00019"
+  must_not_match: ['quarter to eight']
+  note: '"einviertel acht" is 7:15 (quarter past seven); both Haiku versions got it wrong'
+- id: quarter-past-seven-0001-00021
+  block_id: "0001-00021"
+  must_not_match: ['quarter to eight']
+  note: same error as 0001-00019

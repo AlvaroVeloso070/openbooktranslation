@@ -6,7 +6,7 @@ import type { GlossaryEntry, PipelineConfig } from '@/lib/api/types'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
 import { config, jsonResponse, project, summary } from '@/lib/testing/fixtures'
 import { MockEventSource } from '@/lib/testing/mockEventSource'
-import { settingsOut } from '@/lib/testing/settings'
+import { ENGINES, models, settingsOut } from '@/lib/testing/settings'
 
 const BASE = '/api/projects/three-fables'
 
@@ -231,5 +231,68 @@ describe('Book settings', () => {
     const { sheet } = await openSheet()
     expect(within(sheet).getByText(/Custom settings\./)).toBeInTheDocument()
     await waitFor(() => expect(within(sheet).getByRole('combobox', { name: 'Preset' })).toHaveTextContent('Careful'))
+  })
+
+  describe('engine of a stage', () => {
+    const engineRoutes = {
+      'GET /api/engines': ENGINES,
+      'GET /api/engines/claude-subscription/models': models('claude-subscription'),
+      'GET /api/engines/anthropic-api/models': models('anthropic-api'),
+      [`PUT ${BASE}/pipeline`]: async (r: Request) => (await r.json()) as unknown,
+    }
+    const choice = (sheet: HTMLElement, name: string) => within(within(sheet).getByRole('radiogroup', { name }))
+
+    it('saves another model for the review, starting from the book’s engine, and clears it again', async () => {
+      const server = api({ ...engineRoutes, [`GET ${BASE}/pipeline`]: quality })
+      const { sheet } = await openSheet()
+      expect(choice(sheet, 'Review model').getByRole('radio', { name: 'Same as translation' })).toHaveAttribute('aria-checked', 'true')
+      expect(choice(sheet, 'Analysis model').getByRole('radio', { name: 'Same as translation' })).toHaveAttribute('aria-checked', 'true')
+      fireEvent.click(choice(sheet, 'Review model').getByRole('radio', { name: 'Another model' }))
+      expect(await within(sheet).findByRole('combobox', { name: 'Review model' })).toHaveTextContent('Claude Opus 5.5')
+      fireEvent.click(saveButton())
+      await waitFor(() => expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(1))
+      const saved = (await server.calls(`PUT ${BASE}/pipeline`)[0].json()) as PipelineConfig
+      expect(saved.stages.review.engine).toEqual({ id: 'claude-subscription', model: 'claude-opus-5-5' })
+      expect(saved.stages.analyze.engine ?? null).toBeNull()
+
+      // Back to the translation engine.
+      await screen.findByText('All changes saved')
+      fireEvent.click(choice(sheet, 'Review model').getByRole('radio', { name: 'Same as translation' }))
+      fireEvent.click(saveButton())
+      await waitFor(() => expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(2))
+      expect(((await server.calls(`PUT ${BASE}/pipeline`)[1].json()) as PipelineConfig).stages.review.engine).toBeNull()
+    })
+
+    it('shows a stage engine the book has, and disables the choice of a stage that is off', async () => {
+      const own = config({
+        stages: { ...config().stages, analyze: { ...config().stages.analyze, enabled: true, engine: { id: 'anthropic-api', model: 'claude-sonnet-5-5' } } },
+      })
+      api({ ...engineRoutes, [`GET ${BASE}/pipeline`]: own })
+      const { sheet } = await openSheet()
+      expect(await within(sheet).findByRole('combobox', { name: 'Analysis model' })).toHaveTextContent('Claude Sonnet 5.5')
+      // The review is off in this book.
+      for (const radio of choice(sheet, 'Review model').getAllByRole('radio')) expect(radio).toBeDisabled()
+      expect(within(sheet).getByText('Turned off in Quality, below.')).toBeInTheDocument()
+    })
+
+    it('shows the server’s error under the stage', async () => {
+      api({
+        ...engineRoutes,
+        [`GET ${BASE}/pipeline`]: quality,
+        [`PUT ${BASE}/pipeline`]: () =>
+          jsonResponse(422, {
+            error: {
+              code: 'validation_error',
+              message: 'invalid pipeline',
+              fields: [{ path: 'stages.review.engine.id', message: 'Unknown engine.', type: 'value_error' }],
+            },
+          }),
+      })
+      const { sheet } = await openSheet()
+      fireEvent.click(choice(sheet, 'Review model').getByRole('radio', { name: 'Another model' }))
+      fireEvent.click(saveButton())
+      expect(await within(sheet).findByText('Unknown engine.')).toBeInTheDocument()
+      expect(within(sheet).queryByRole('alert')).not.toBeInTheDocument()
+    })
   })
 })

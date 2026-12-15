@@ -587,16 +587,48 @@ class _TranslateRun:
     lines: list[str] = field(default_factory=list[str])
 
 
+@dataclass(frozen=True)
+class _StageOverride:
+    """``--analyze-engine``/``--analyze-model`` (or the review pair)."""
+
+    engine: str | None = None
+    model: str | None = None
+
+
+def _stage_engine_data(
+    current: dict[str, Any] | None, override: _StageOverride, translation_id: str
+) -> dict[str, Any]:
+    """The ``stages.<stage>.engine`` section after ``override``: a model alone applies to the
+    engine the stage already uses (else the translation engine); another engine drops the
+    old model."""
+    base = dict(current or {"id": translation_id, "model": None, "effort": None})
+    if override.engine is not None and override.engine != base["id"]:
+        base = {"id": override.engine, "model": None, "effort": base.get("effort")}
+    if override.model is not None:
+        base["model"] = override.model
+    return base
+
+
 def _apply_overrides(
-    config: PipelineConfig, engine: str | None, model: str | None
+    config: PipelineConfig,
+    engine: str | None,
+    model: str | None,
+    analyze: _StageOverride = _StageOverride(),
+    review: _StageOverride = _StageOverride(),
 ) -> PipelineConfig:
-    if engine is None and model is None:
+    if engine is None and model is None and analyze == _StageOverride() == review:
         return config
     data = config.model_dump()
     if engine is not None:
         data["engine"]["id"] = engine
     if model is not None:
         data["engine"]["model"] = model
+    for stage, override in (("analyze", analyze), ("review", review)):
+        if override != _StageOverride():
+            section = data["stages"][stage]
+            section["engine"] = _stage_engine_data(
+                section["engine"], override, data["engine"]["id"]
+            )
     try:
         return PipelineConfig.model_validate(data)
     except ValidationError as exc:
@@ -681,6 +713,8 @@ async def _translate(
     output_format: OutputFormat | None,
     out: Path | None,
     resume: str | None,
+    analyze: _StageOverride = _StageOverride(),
+    review: _StageOverride = _StageOverride(),
 ) -> int:
     err = Console(stderr=True, highlight=False, soft_wrap=True)
     store = ProjectStore(settings.data_dir)
@@ -689,7 +723,7 @@ async def _translate(
     )
     run.slug = project.slug
     config = project.load_pipeline()
-    updated = _apply_overrides(config, engine_override, model)
+    updated = _apply_overrides(config, engine_override, model, analyze, review)
     if updated != config:
         await project.save_pipeline(updated)
     info = await project.repo.project_info()
@@ -705,6 +739,12 @@ async def _translate(
             f"Job {job.id}: translating into {updated.target_language} with "
             f"{updated.engine.id} ({updated.engine.model})"
         )
+        for stage, chosen in (
+            ("analysis", updated.stages.analyze.engine),
+            ("review", updated.stages.review.engine),
+        ):
+            if chosen is not None:
+                err.print(f"  {stage} with {chosen.id} ({chosen.model or 'default model'})")
         job_task = asyncio.ensure_future(manager.wait(project))
         with Progress(
             SpinnerColumn(),
@@ -822,6 +862,30 @@ def translate(
     model: Annotated[
         str | None, typer.Option("--model", help="Model id.", show_default=False)
     ] = None,
+    analyze_engine: Annotated[
+        str | None,
+        typer.Option(
+            "--analyze-engine",
+            help="Engine of the analysis and title suggestion (default: the translation engine).",
+            show_default=False,
+        ),
+    ] = None,
+    analyze_model: Annotated[
+        str | None,
+        typer.Option("--analyze-model", help="Model of the analysis.", show_default=False),
+    ] = None,
+    review_engine: Annotated[
+        str | None,
+        typer.Option(
+            "--review-engine",
+            help="Engine of the LLM review (default: the translation engine).",
+            show_default=False,
+        ),
+    ] = None,
+    review_model: Annotated[
+        str | None,
+        typer.Option("--review-model", help="Model of the review.", show_default=False),
+    ] = None,
     preset: Annotated[
         str | None,
         typer.Option(
@@ -865,7 +929,20 @@ def translate(
     run = _TranslateRun()
     try:
         code = _run(
-            _translate(run, settings, file, to, engine, model, preset, output_format, out, resume)
+            _translate(
+                run,
+                settings,
+                file,
+                to,
+                engine,
+                model,
+                preset,
+                output_format,
+                out,
+                resume,
+                _StageOverride(analyze_engine, analyze_model),
+                _StageOverride(review_engine, review_model),
+            )
         )
     except KeyboardInterrupt:
         typer.echo("Interrupted.", err=True)
