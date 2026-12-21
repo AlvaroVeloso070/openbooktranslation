@@ -242,6 +242,46 @@ def test_markers_go_inside_list_items(tmp_path: Path) -> None:
         assert parent.index(marker) == 0
 
 
+def contents_page(items: int = 2, *, heading: bool = True) -> dict[str, bytes | str | None]:
+    """Overrides that put the navigation document of ``minimal-epub3`` in the spine, as a
+    contents page with ``items`` entries of about 100 characters."""
+    package = (BOOKS / MIN3 / "OEBPS" / "content.opf").read_text(encoding="utf-8")
+    links = "".join(
+        f'<li><a href="text/chapter2.xhtml">Entry {n} {"x" * 90}</a></li>' for n in range(items)
+    )
+    title = "<h1>Contents</h1>" if heading else ""
+    return {
+        "OEBPS/content.opf": package.replace("<spine>", '<spine>\n    <itemref idref="nav"/>'),
+        "OEBPS/nav.xhtml": chapter(f'<nav epub:type="toc">{title}<ol>{links}</ol></nav>'),
+    }
+
+
+@pytest.mark.parametrize("heading", [True, False])
+def test_markers_in_a_contents_page_go_inside_its_labels(tmp_path: Path, heading: bool) -> None:
+    """A ``nav`` holds only a heading and a list, and its items start with a link: a marker
+    next to them makes the navigation document invalid."""
+    epub = build_epub(MIN3, tmp_path / "n.epub", contents_page(12, heading=heading))
+    out, report = optimize(epub, chars_per_page=500)
+    root = xml(out, "OEBPS/nav.xhtml")
+    found = [m for m in markers(root) if m.tag == f"{X}span"]  # not the page-list nav
+    assert [m.get("id") for m in found] == ["obt-page-1", "obt-page-2", "obt-page-3"]
+    parents = [m.getparent() for m in found]
+    assert [p.tag for p in parents if p is not None] == [
+        f"{X}h1" if heading else f"{X}a",
+        f"{X}a",
+        f"{X}a",
+    ]
+    assert all(p is not None and p.index(m) == 0 for p, m in zip(parents, found, strict=True))
+    assert page_list(root)[0] == ("nav.xhtml#obt-page-1", "1")
+    assert len(page_list(root)) == report.pages
+
+    toc = next(n for n in root.iter(f"{X}nav") if n.get(EPUB_TYPE) == "toc")
+    labels = ["".join(a.itertext()) for a in toc.iter(f"{X}a")]
+    assert labels == [f"Entry {n} {'x' * 90}" for n in range(12)]
+    again, _ = optimize(out, tmp_path / "again.epub", chars_per_page=500)
+    assert entries(again) == entries(out)
+
+
 def test_a_document_without_blocks_gets_its_marker_in_the_body(tmp_path: Path) -> None:
     epub = build_epub(
         MIN3, tmp_path / "e.epub", {"OEBPS/text/chapter2.xhtml": chapter("Loose text")}
@@ -562,6 +602,81 @@ def test_named_anchors_become_ids(tmp_path: Path) -> None:
     ]
 
 
+def old_markup() -> dict[str, bytes | str | None]:
+    """minimal-epub2-ncx with the XHTML 1.1 and HTML 4 markup real EPUB 2 books carry."""
+    page = (BOOKS / MIN2 / "OPS/ch01.xhtml").read_text(encoding="utf-8")
+    page = (
+        page.replace(
+            "<head>",
+            '<head><meta http-equiv="Content-Type" content="application/xhtml+xml; charset=UTF-8"/>'
+            '<meta name="Adept.resource" value="urn:x"/>',
+        )
+        .replace("<title>The First Chapter</title>", "<title></title>")
+        .replace(
+            "</body>",
+            '<p><a href="ch02.xhtml" type="note">1</a></p>'
+            '<table border="0" cellpadding="2" cellspacing="3" align="center" width="80%"'
+            ' summary="x">'
+            '<tr valign="top"><td align="right" nowrap="nowrap" bgcolor="#eee">a</td></tr></table>'
+            '<center><font color="red" size="2">b</font><big>c</big></center>'
+            '<p align="center">d<br clear="all"/></p></body>',
+        )
+    )
+    package = (BOOKS / MIN2 / "OPS/content.opf").read_text(encoding="utf-8")
+    package = package.replace(
+        "<dc:language>",
+        '<dc:date opf:event="creation">2014-01-01</dc:date>'
+        '<dc:date opf:event="publication">2015-02-03</dc:date>'
+        '<dc:language xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
+        ' xsi:type="dcterms:RFC4646">',
+    )
+    return {"OPS/ch01.xhtml": page, "OPS/content.opf": package}
+
+
+def test_the_upgrade_fixes_markup_html5_rejects(tmp_path: Path) -> None:
+    epub = build_epub(MIN2, tmp_path / "old.epub", old_markup())
+    out, _ = optimize(epub)
+    root = xml(out, "OPS/ch01.xhtml")
+    metas = [
+        (m.get("http-equiv") or m.get("name"), m.get("content"), m.get("value"))
+        for m in root.iter(f"{X}meta")
+    ]
+    assert ("Content-Type", "text/html; charset=utf-8", None) in metas
+    assert ("Adept.resource", "urn:x", None) in metas
+    assert root.findtext(f"{X}head/{X}title") == "The First Chapter"
+    assert list(root.iter(f"{X}a"))[-1].get("type") is None
+    data = read_entry(out, "OPS/ch01.xhtml")
+    assert (
+        b'<table style="margin-left: auto; margin-right: auto; width: 80%; border-spacing: 3px;">'
+        in data
+    )
+    assert (
+        b'<tr style="vertical-align: top;"><td style="text-align: right; background-color: #eee;'
+        b' white-space: nowrap;">a</td></tr>' in data
+    )
+    assert (
+        b'<div style="text-align: center;"><span style="color: red;">b</span>'
+        b'<span style="font-size: larger;">c</span></div>' in data
+    )
+    assert b'<p style="text-align: center;">d<br style="clear: both;"/></p>' in data
+    package = opf(out, "OPS/content.opf")
+    assert [d.text for d in package.iter(f"{{{DC_NS}}}date")] == ["2015-02-03"]
+    assert b"xsi:type" not in read_entry(out, "OPS/content.opf")
+
+
+def test_xhtml_declared_as_html_gets_the_xhtml_media_type(tmp_path: Path) -> None:
+    package = (BOOKS / MIN3 / "OEBPS/content.opf").read_text(encoding="utf-8")
+    package = package.replace(
+        'href="text/chapter2.xhtml" media-type="application/xhtml+xml"',
+        'href="text/chapter2.xhtml" media-type="text/html"',
+    )
+    epub = build_epub(MIN3, tmp_path / "h.epub", {"OEBPS/content.opf": package})
+    out, _ = optimize(epub)
+    assert (
+        manifest(opf(out, "OEBPS/content.opf"))["ch2"].get("media-type") == "application/xhtml+xml"
+    )
+
+
 def test_an_epub2_book_without_ncx_gets_both_tables_of_contents(tmp_path: Path) -> None:
     package = (BOOKS / MIN2 / "OPS/content.opf").read_text(encoding="utf-8")
     package = package.replace(
@@ -834,6 +949,9 @@ EPUBCHECK_CASES = [
     (FABLES, "cover-page", {}),
     (MIN3, "chosen", {}),
     (MIN2, "chosen", {"upgrade_epub2": False}),
+    (MIN3, "contents-page", {}),
+    (MIN3, "contents-page-without-heading", {}),
+    (MIN2, "old-markup", {}),
 ]
 
 
@@ -843,7 +961,13 @@ EPUBCHECK_CASES = [
 def test_epubcheck_accepts_the_optimized_books(
     tmp_path: Path, tree: str, variant: object, options: dict[str, Any]
 ) -> None:
-    overrides = with_cover_page(image(mode="CMYK")) if variant == "cover-page" else {}
+    overrides: dict[str, bytes | str | None] = {}
+    if variant == "cover-page":
+        overrides = with_cover_page(image(mode="CMYK"))
+    elif variant in ("contents-page", "contents-page-without-heading"):
+        overrides = contents_page(12, heading=variant == "contents-page")
+    elif variant == "old-markup":
+        overrides = old_markup()
     epub = build_epub(tree, tmp_path / "in.epub", overrides)
     cover = image(fmt="PNG") if variant == "chosen" else None
     out, _ = optimize(epub, cover=cover, chars_per_page=500, **options)

@@ -98,7 +98,7 @@ As a reader with an older book, I want the same experience as with a modern one.
 - [x] Page breaks:
   - each linear document starts a page;
   - pages follow the amount of text, and long blocks carry over;
-  - markers go inside list items;
+  - markers go inside list items, and inside the heading and links of a contents page;
   - documents without blocks get their marker in the body;
   - HTML (non-XML) documents are paginated;
   - the page list and NCX `pageList` are correct, and `playOrder` follows the reading order (`tests/integration/formats/test_epub_ereader.py`).
@@ -110,6 +110,8 @@ As a reader with an older book, I want the same experience as with a modern one.
 - [x] EPUB 2 upgrade:
   - roles, file-as, events and named anchors are converted;
   - a book without an NCX still gets both tables of contents;
+  - markup HTML5 rejects is fixed (meta, titles, `type` on links, table summaries, one `dc:date`, `xsi:type`, presentational HTML 4 to CSS), and passes epubcheck;
+  - well-formed documents declared `text/html` get the XHTML media type;
   - with `upgrade_epub2: false` the book stays EPUB 2.
 - [x] Hygiene:
   - identifiers are stable and distinct per language and bilingual;

@@ -24,7 +24,7 @@ Translated EPUBs are read on Kindle (through Send to Kindle) and Kobo devices. T
 - **Generated page numbers.** Page numbers come from the translated text: `chars_per_page` (default 1850) characters per page, and each spine document starts a page. Markers sit between blocks, so a re-imported export segments like its source. Page breaks from the source (another edition's numbers) are neutralized, and the segmenter never translates `page-list` labels.
 - **EPUB 2 upgrade.** EPUB 2 books are upgraded to EPUB 3 by default (`output.ereader.upgrade_epub2`):
   - OPF 2 attributes become `meta refines`;
-  - documents get the HTML5 doctype;
+  - documents get the HTML5 doctype, and markup HTML5 rejects is fixed (HTML 4 presentational attributes and elements become CSS; added 2026-12-21, after real books exported with new epubcheck errors);
   - a navigation document is built from the NCX, which is kept.
 - **Pillow.** Cover images are handled with Pillow (license MIT-CMU, a permissive HPND variant, added to the license allowlist). A cover is re-encoded only when it needs it, as a baseline RGB JPEG without EXIF that fits 1600×2560. SVG covers are kept with a warning; no rasterizer with a compatible license is worth the weight.
 - **The user's cover.** The cover chosen by the user is stored normalized in the project folder (`cover.jpg` or `cover.png`) and replaces the book's own cover in every export.
