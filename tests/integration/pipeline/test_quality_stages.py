@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -1119,20 +1120,31 @@ async def test_the_auto_scope_lets_the_engine_choose(
 
 
 class SlowReviewer(JsonEngine):
-    """Answers each review request after a pause, counting the requests in flight."""
+    """Answers each review request after a pause, counting the requests in flight.
 
-    def __init__(self, fail_on: int | None = None) -> None:
+    With ``wait_for``, each request is held until that many are in flight at once (or a
+    timeout passes), so the overlap does not depend on the timer resolution of the OS.
+    """
+
+    def __init__(self, fail_on: int | None = None, wait_for: int | None = None) -> None:
         super().__init__(lambda system, user, schema: answer())
         self.active = 0
         self.most = 0
         self.fail_on = fail_on
+        self.wait_for = wait_for
+        self.all_in = asyncio.Event()
 
     async def complete_json[M: BaseModel](
         self, system: str, user: str, schema: type[M], **kwargs: Any
     ) -> M:
         self.active += 1
         self.most = max(self.most, self.active)
+        if self.wait_for is not None and self.active >= self.wait_for:
+            self.all_in.set()
         try:
+            if self.wait_for is not None:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self.all_in.wait(), timeout=5)
             await asyncio.sleep(0.01)
             if self.fail_on is not None and len(self.json_log) + 1 == self.fail_on:
                 self.json_log.append((system, json.loads(user), schema))
@@ -1146,7 +1158,7 @@ async def test_review_chunks_run_up_to_the_engine_concurrency(md_project: Projec
     await flagged_project(md_project)
     config = configure(md_project, chunk_tokens=4, concurrency=3)  # one block per chunk
     set_stages(md_project, review={"llm_scope": "all"})
-    engine = SlowReviewer()
+    engine = SlowReviewer(wait_for=3)
 
     outcome = ReviewOutcome()
     await reviewer(md_project, engine).run(None, outcome)
