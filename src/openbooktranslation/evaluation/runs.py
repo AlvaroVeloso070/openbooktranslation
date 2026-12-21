@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from collections.abc import Sequence
@@ -110,6 +111,21 @@ class RunPaths:
         return self.out / "output" / f"{name}.{target}.epub"
 
 
+def split_command(command: str, *, posix: bool | None = None) -> list[str]:
+    """Split a command line such as ``--obt`` into its words.
+
+    POSIX rules (the default outside Windows) treat a backslash as an escape, which would
+    eat the separators of a Windows path, so on Windows the line is split with the
+    non-POSIX rules and the quotes around a word are removed.
+    """
+    if posix is None:
+        posix = os.name != "nt"
+    if posix:
+        return shlex.split(command)
+    words = shlex.split(command, posix=False)
+    return [w[1:-1] if len(w) >= 2 and w[0] == w[-1] == '"' else w for w in words]
+
+
 def build_translate_command(
     *,
     obt: str,
@@ -124,7 +140,7 @@ def build_translate_command(
 ) -> list[str]:
     """The ``obt translate`` command of one run (``--data-dir`` is a global option)."""
     return [
-        *shlex.split(obt),
+        *split_command(obt),
         "--data-dir",
         str(data_dir),
         "translate",

@@ -17,6 +17,7 @@ from openbooktranslation.evaluation.runs import (
     facts_from_snapshot,
     parse_run_name,
     run_name,
+    split_command,
 )
 from openbooktranslation.storage.project import ProjectStore
 
@@ -62,11 +63,29 @@ def test_translate_command() -> None:
         out=Path("/o/b.epub"),
         extra_args=["--format", "epub"],
     )
+    data_dir, book, out = str(Path("/d")), str(Path("/s/b.epub")), str(Path("/o/b.epub"))
     assert command == [
-        "uv", "run", "obt", "--data-dir", "/d", "translate", "/s/b.epub", "--to", "pt-BR",
+        "uv", "run", "obt", "--data-dir", data_dir, "translate", book, "--to", "pt-BR",
         "--preset", "quality", "--engine", "anthropic-api", "--model", "claude-haiku-5-5",
-        "--out", "/o/b.epub", "--format", "epub",
+        "--out", out, "--format", "epub",
     ]  # fmt: skip
+
+
+def test_split_command_posix() -> None:
+    assert split_command("uv run 'my obt'", posix=True) == ["uv", "run", "my obt"]
+
+
+def test_split_command_windows_keeps_backslashes() -> None:
+    line = r'D:\a\venv\Scripts\python.exe "C:\Program Files\fake obt.py" x'
+    assert split_command(line, posix=False) == [
+        r"D:\a\venv\Scripts\python.exe",
+        r"C:\Program Files\fake obt.py",
+        "x",
+    ]
+
+
+def test_split_command_default_follows_the_platform() -> None:
+    assert split_command("uv run obt") == ["uv", "run", "obt"]
 
 
 def touch_project(path: Path) -> None:
