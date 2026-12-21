@@ -144,3 +144,53 @@ test('About asks before checking for updates and never checks by itself', async 
   // Back to "not asked" for the other specs.
   await page.request.put('/api/settings', { data: { updates: { auto: null } } })
 })
+
+test('the model of the review is chosen in Settings → Models and kept', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  const nav = settings.getByRole('navigation', { name: 'Settings sections' })
+
+  try {
+    // The review row is off until the review is turned on in Quality.
+    await nav.getByRole('button', { name: 'Models' }).click()
+    await expect(settings.getByText('The review is turned off.')).toBeVisible()
+    await settings.getByRole('button', { name: 'Turn it on in Quality checks' }).last().click()
+    await expect(settings.getByRole('heading', { level: 2, name: 'Quality checks' })).toBeVisible()
+    await settings.getByRole('switch', { name: /Check each translation/ }).click()
+    await settings.getByRole('switch', { name: /Let the engine fix what the checks find/ }).click()
+
+    await nav.getByRole('button', { name: 'Models' }).click()
+    const review = settings.getByRole('radiogroup', { name: 'Review model' })
+    await expect(review.getByRole('radio', { name: 'Same as translation' })).toHaveAttribute('aria-checked', 'true')
+    await review.getByRole('radio', { name: 'Another model' }).click()
+    const select = settings.getByRole('combobox', { name: 'Review model' })
+    await select.click()
+    await page.locator('[role="listbox"] [data-engine="fake"]').getByRole('option').first().click()
+    await expect(select).toContainText('Fake')
+
+    // Closed and opened again (and after a reload), the choice is still there.
+    await page.keyboard.press('Escape')
+    await expect(settings).toBeHidden()
+    await page.reload()
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await nav.getByRole('button', { name: 'Models' }).click()
+    await expect(settings.getByRole('combobox', { name: 'Review model' })).toContainText('Fake')
+    await expect(settings.getByRole('radiogroup', { name: 'Review model' }).getByRole('radio', { name: 'Another model' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+  } finally {
+    // Leave the app-wide defaults as they were: the other specs add books with the approach's values.
+    if (!(await settings.isVisible())) {
+      await page.goto('/')
+      await page.getByRole('button', { name: 'Settings' }).click()
+    }
+    await nav.getByRole('button', { name: 'Models' }).click()
+    await settings.getByRole('button', { name: /Use the approach’s values/ }).click()
+    await expect(settings.getByRole('combobox', { name: 'Review model' })).toHaveCount(0)
+    await nav.getByRole('button', { name: 'Quality checks' }).click()
+    await settings.getByRole('button', { name: /Use the approach’s values/ }).click()
+    await expect(settings.getByRole('switch', { name: /Check each translation/ })).not.toBeChecked()
+  }
+})

@@ -8,7 +8,13 @@ import pytest
 
 from openbooktranslation.qa import Finding
 from openbooktranslation.storage.errors import UnknownBlockError
-from openbooktranslation.storage.repository import ANY_CHECK, Repository, TranslationStatus
+from openbooktranslation.storage.repository import (
+    ANY_CHECK,
+    Repository,
+    RevisionNote,
+    TranslationStatus,
+    merge_revision_notes,
+)
 
 S = TranslationStatus
 
@@ -196,6 +202,37 @@ async def test_revisions_are_listed_newest_first(repo: Repository) -> None:
     assert await repo.blocks(0, revised=True) == [await repo.get_block("0000-00001")]
     assert len(await repo.blocks(0, revised=False)) == 2
     assert await repo.count_blocks(0, revised=True) == 1
+
+
+async def test_a_revision_records_why_it_was_made(repo: Repository) -> None:
+    """E18-3: the category, severity and reason of the edits a revision applied."""
+    await translate(repo, {"0000-00001": "a", "0000-00002": "x"})
+    notes = {
+        "0000-00001": [
+            RevisionNote(category="grammar", severity="minor", reason="Concordância."),
+            RevisionNote(category="omission", severity="critical", reason="Falta uma frase."),
+            RevisionNote(category="grammar", severity="major", reason="Concordância."),
+        ]
+    }
+
+    await repo.revise_translations(
+        {"0000-00001": ("a", "b"), "0000-00002": ("x", "y")}, "fake", None, None, notes
+    )
+
+    revisions = await repo.revisions_for(["0000-00001", "0000-00002"])
+    [revision] = revisions["0000-00001"]
+    assert (revision.category, revision.severity) == ("grammar, omission", "critical")
+    assert revision.reason == "Concordância.\nFalta uma frase."
+    [plain] = revisions["0000-00002"]  # no notes: nothing recorded
+    assert (plain.category, plain.severity, plain.reason) == (None, None, None)
+
+
+def test_merging_revision_notes() -> None:
+    assert merge_revision_notes([]) == (None, None, None)
+    one = RevisionNote(category="addition", severity="major")
+    assert merge_revision_notes([one]) == ("addition", "major", None)
+    odd = RevisionNote(category="", severity="unheard-of", reason="r")
+    assert merge_revision_notes([odd, one]) == ("addition", "major", "r")
 
 
 async def test_revise_unknown_block(repo: Repository) -> None:

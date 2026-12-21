@@ -65,3 +65,28 @@ def test_entries_without_a_rendering_are_ignored() -> None:
 
 def test_empty_glossary() -> None:
     assert check_glossary(item("Mr. Fox", "Sr. Raposa"), context([])) == []
+
+
+def test_a_leading_article_of_the_rendering_is_not_required() -> None:
+    glossary = [GlossaryEntry(term="Anderer", translation="El Otro")]
+    ctx = QAContext(target_language="es", source_language="en", glossary=glossary)
+
+    assert check_glossary(item("He spoke to the Anderer.", "Habló al Otro."), ctx) == []
+    missing = check_glossary(item("He spoke to the Anderer.", "Habló al extranjero."), ctx)
+    assert [f.data["rendering"] for f in missing] == ["El Otro"]
+
+
+def test_only_names_places_and_the_users_entries_are_enforced() -> None:
+    glossary = [
+        GlossaryEntry(term="Anna", translation="Ana", kind="name", source="analyze"),
+        GlossaryEntry(term="Burg", translation="Castelo", kind="place", source="analyze"),
+        GlossaryEntry(term="Helm", translation="elmo", kind="term", source="analyze"),
+        GlossaryEntry(term="Ross", translation="cavalo", kind=None, source="analyze"),
+        GlossaryEntry(term="Mutter", translation="mãe", kind="term", source="user"),
+        GlossaryEntry(term="Vater", translation="pai", kind=None, source="user"),
+    ]
+    text = item("Anna, Burg, Helm, Ross, Mutter, Vater.", "Nada disso.")
+
+    findings = check_glossary(text, context(glossary))
+
+    assert [f.data["term"] for f in findings] == ["Anna", "Burg", "Mutter", "Vater"]

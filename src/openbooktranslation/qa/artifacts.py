@@ -6,7 +6,8 @@ the source does not contain it too (a book about JSON may well quote some).
 
 A markup tag is an HTML element name with ``name="value"`` attributes only: editions and
 manuscripts put prose between angle brackets (``<Aqui estavam os seus cabelos>``, an editor's
-note), which is not markup in any language.
+note), which is not markup in any language. Markdown emphasis (``*word*``) is only flagged when
+the original has no such text itself.
 """
 
 from __future__ import annotations
@@ -32,10 +33,21 @@ _TAG = re.compile(
     re.IGNORECASE,
 )
 
+MARKDOWN_EMPHASIS = re.compile(
+    r"(?<![\w*])(\*{1,2})(?![\s*])[^*\n]+?(?<!\s)\1(?![\w*])"
+    r"|(?<![\w_])(_{1,2})(?![\s_])[^_\n]+?(?<!\s)\2(?![\w_])"
+)
+"""``*word*``, ``**word**``, ``_word_``: literal markdown emphasis (underscores only at word
+boundaries, so ``snake_case`` is not one)."""
+
+JSON_DEBRIS = re.compile(r'"(?:id|text|translations?)"\s*:|\{\s*"[A-Za-z_]+"\s*:|"\s*\}\s*,\s*\{')
+"""Pieces of the JSON answer left in a translation (``"text":``, ``{"id":``, ``"}, {``)."""
+
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("JSON", re.compile(r'"(?:id|text|translations?)"\s*:|\{\s*"[A-Za-z_]+"\s*:')),
+    ("JSON", JSON_DEBRIS),
     ("a code fence", re.compile(r"```|~~~")),
     ("markup tags", _TAG),
+    ("markdown emphasis", MARKDOWN_EMPHASIS),
     ("a block id", re.compile(r"\b\d{4}-\d{5}\b")),
 )
 

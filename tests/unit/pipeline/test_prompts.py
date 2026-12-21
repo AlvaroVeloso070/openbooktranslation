@@ -7,15 +7,18 @@ Snapshots live in ``snapshots/``. After an intentional template change, regenera
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from openbooktranslation.pipeline import prompts
+from openbooktranslation.pipeline.edits import EDIT_CATEGORIES, EDIT_SEVERITIES
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.prompts import (
     PromptTooLargeError,
     filter_glossary,
+    render_analyze_system,
     render_review_system,
     render_translate_system,
 )
@@ -153,3 +156,103 @@ def test_snapshot_review() -> None:
     )
     assert '"false_alarms"' in text
     assert_snapshot("review.txt", text)
+
+
+def test_snapshot_review_followup() -> None:
+    """The follow-up round asks for every finding to be fixed or listed."""
+    text = render_review_system(
+        source_language="en",
+        target_language="pt-BR",
+        glossary=filter_glossary(GLOSSARY, CHUNK),
+        followup=True,
+    )
+    assert "second look" in text
+    assert "second look" not in render_review_system(source_language="en", target_language="pt-BR")
+    assert_snapshot("review_followup.txt", text)
+
+
+@pytest.mark.parametrize("render", [render_translate_system, render_review_system])
+def test_the_dialogue_style_is_required_when_set(render: Callable[..., str]) -> None:
+    dashes = render(source_language="en", target_language="pt-BR", dialogue="dashes")
+    quotes = render(source_language="en", target_language="pt-BR", dialogue="quotes")
+    unset = render(source_language="en", target_language="pt-BR")
+
+    assert "a paragraph that opens with a line spoken aloud opens with an em dash (—)" in dashes
+    assert "do not put a spoken line between quotation marks" in dashes
+    assert "never write a quotation mark right after the opening dash" in dashes
+    assert "quotation marks usual in pt-BR" in quotes
+    assert "never open a line of dialogue with a dash" in quotes
+    assert "Dialogue:" not in unset
+
+
+@pytest.mark.parametrize("render", [render_translate_system, render_review_system])
+def test_the_dash_rule_is_only_about_spoken_lines(render: Callable[..., str]) -> None:
+    """Quotations, letters, thoughts and titles keep their quotation marks (the rule used to
+    say "never put dialogue between quotation marks", and models dropped those too)."""
+    dashes = render(source_language="en", target_language="pt-BR", dialogue="dashes")
+    quotes = render(source_language="en", target_language="pt-BR", dialogue="quotes")
+
+    assert "This rule is only about spoken lines" in dashes
+    assert "keeps quotation marks, the ones usual in pt-BR" in dashes
+    assert "words quoted inside a speech, a letter or a text someone reads, a thought" in dashes
+    assert "has no opening mark in the original, gets none" in dashes
+    assert "only about spoken lines" not in quotes
+
+
+@pytest.mark.parametrize("render", [render_translate_system, render_review_system])
+def test_an_original_that_speaks_with_dashes_quotes_thoughts(render: Callable[..., str]) -> None:
+    """``source_dialogue``: the original's own quotation marks are then not speech."""
+    hint = "The original itself opens spoken lines with a dash"
+    base = {"source_language": "ru", "target_language": "pt-BR"}
+
+    assert hint in render(**base, dialogue="dashes", source_dialogue="dashes")
+    assert hint not in render(**base, dialogue="dashes", source_dialogue="quotes")
+    assert hint not in render(**base, dialogue="dashes")
+    assert hint not in render(**base, dialogue="quotes", source_dialogue="dashes")
+
+
+@pytest.mark.parametrize("render", [render_translate_system, render_review_system])
+def test_foreign_passages_and_base_form_renderings(render: Callable[..., str]) -> None:
+    text = render(source_language="en", target_language="pt-BR", glossary=GLOSSARY[:1])
+
+    assert "in a language other than its own (a song, a quotation" in text
+    assert "they are base forms: inflect them and add the articles or contractions" in text
+
+
+def test_the_review_lists_untranslated_foreign_passages_as_false_alarms() -> None:
+    text = render_review_system(source_language="en", target_language="pt-BR")
+
+    assert 'list an "untranslated" finding about one as a false alarm' in text
+
+
+def test_the_review_answers_with_checked_span_edits() -> None:
+    """E18-3: the reviewer reports real errors as small edits, and the findings are hints."""
+    text = render_review_system(
+        source_language="en", target_language="pt-BR", glossary=GLOSSARY[:1]
+    )
+
+    assert '{"blocks": [{"id": "<block id>", "edits": [{"quote":' in text
+    assert "copied character for character" in text
+    assert "as short as the error allows, but long enough to occur only once" in text
+    assert "A different but equally good wording is not an error: do not report it." in text
+    assert "hints from mechanical checks, and they are wrong more often than right" in text
+    assert "Never break the agreement of a sentence" in text
+    assert "is a preference, not a rule" in text
+    assert 'an empty "quote", the category "omission" or "untranslated"' in text
+    for name in (*EDIT_CATEGORIES, *EDIT_SEVERITIES):
+        assert f'"{name}"' in text
+    assert "Every finding must end up either fixed or listed" in text
+    assert '"text": "<corrected translation>"' not in text  # no more rewritten paragraphs
+
+
+def test_the_analysis_leaves_out_what_made_glossaries_harmful() -> None:
+    """Rules added after two quality evaluations: foreign phrases are not terms, realia take
+    the target language's own word, a rank is listed without its form of address, and the
+    style notes never tell the translator to keep a word of the original."""
+    text = render_analyze_system(source_language="ru", target_language="pt-BR")
+
+    assert "any phrase the book writes in a language other than its own" in text
+    assert "takes the word pt-BR already has for it" in text
+    assert "never together with the form of address the characters use for it" in text
+    assert "never tell the translator to keep a word of the original as it is" in text
+    assert "do not ask for italics or any other formatting" in text

@@ -57,9 +57,13 @@ test('analyze, translate with the Careful preset, see findings and corrections, 
   await expect(corrected).toContainText('Corrected')
   await corrected.click()
   await expect(corrected.getByText('Corrected by the review')).toBeVisible()
-  await corrected.getByRole('button', { name: 'Show changes' }).click()
+  // The changes show at once (the checks still flag the fake translation); they can be hidden.
   await expect(corrected.getByRole('insertion')).toContainText('(revisto)')
   await expect(corrected.getByRole('button', { name: 'Hide changes' })).toHaveAttribute('aria-pressed', 'true')
+  await corrected.getByRole('button', { name: 'Hide changes' }).click()
+  await expect(corrected.getByRole('insertion')).toHaveCount(0)
+  await corrected.getByRole('button', { name: 'Show changes' }).click()
+  await expect(corrected.getByRole('insertion')).toContainText('(revisto)')
 
   // The fake translations keep the English "Fox": the glossary check flags them, and the
   // finding shows on the paragraph.

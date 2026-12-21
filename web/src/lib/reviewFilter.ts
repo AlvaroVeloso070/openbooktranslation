@@ -20,6 +20,11 @@ export function needsAttention(block: BlockOut): boolean {
   return block.status === 'failed' || openFindings(block).length > 0
 }
 
+/** The filters where every corrected paragraph can show its changes at once (the "Show changes" switch). */
+export function showsChanges(filter: ReviewFilter): boolean {
+  return filter === 'attention' || filter === 'corrected'
+}
+
 export function matchesFilter(block: BlockOut, filter: ReviewFilter): boolean {
   switch (filter) {
     case 'all':

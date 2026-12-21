@@ -4,22 +4,29 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from openbooktranslation.model import Block, BlockKind, Book, Document, make_block_id
+from openbooktranslation.model import Block, BlockKind, Book, Document, InlineSpan, make_block_id
 from openbooktranslation.pipeline.glossary import GlossaryEntry, merge_glossary
 from openbooktranslation.pipeline.prompts import render_analyze_system, render_translate_system
 from openbooktranslation.pipeline.stages.analyze import (
     MAX_TERMS,
+    MAX_TOTAL_TERMS,
     AnalysisResult,
     batch_samples,
+    cap_proposals,
+    is_navigation,
+    reading_sections,
     render_analyze_user,
     sample_blocks,
     to_entries,
 )
 
 from .test_prompts import assert_snapshot
+
+XHTML = "{http://www.w3.org/1999/xhtml}"
 
 
 def block(doc: int, seq: int, tokens: int, kind: BlockKind = "paragraph") -> Block:
@@ -106,6 +113,82 @@ def test_sampling_is_deterministic_ordered_and_keeps_headings(
     for doc in documents:
         if doc:
             assert doc[0] in first
+
+
+# ---------------------------------------------------------------- reading sections
+
+LINK = InlineSpan(n=1, tag=f"{XHTML}a", attrs={"href": "ch1.xhtml#c1"})
+INNER = InlineSpan(n=2, tag=f"{XHTML}span")
+BR = InlineSpan(n=3, tag=f"{XHTML}br", void=True)
+
+
+def rich(source: str, spans: list[InlineSpan], kind: BlockKind = "paragraph") -> Block:
+    return Block(
+        id="0001-00000",
+        document_href="d1.xhtml",
+        seq=0,
+        locator="/p[1]",
+        kind=kind,
+        source=source,
+        spans=spans,
+        tokens=5,
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "spans", "kind", "expected"),
+    [
+        ("Chapter 1", [], "toc_label", True),
+        ("⟦1⟧Chapter 1⟦/1⟧", [LINK], "list_item", True),
+        ("⟦1⟧⟦2⟧Chapter I—The house⟦/2⟧⟦/1⟧⟦3/⟧ — ", [LINK, INNER, BR], "other", True),
+        ("See ⟦1⟧chapter 1⟦/1⟧ for more.", [LINK], "paragraph", False),
+        ("⟦1⟧Chapter 1⟦/1⟧", [LINK.model_copy(update={"attrs": {"id": "c1"}})], "paragraph", False),
+        ("⟦1⟧⟦/1⟧ ", [LINK], "paragraph", False),
+        ("Plain text.", [], "paragraph", False),
+        ("⟦1⟧Chapter ⟦1", [LINK], "paragraph", False),
+    ],
+    ids=[
+        "toc-label",
+        "link-only",
+        "nested-link-with-break",
+        "text-outside-the-link",
+        "anchor-without-href",
+        "empty-link",
+        "no-links",
+        "stray-bracket",
+    ],
+)
+def test_navigation_blocks_are_those_made_only_of_links(
+    source: str, spans: list[InlineSpan], kind: BlockKind, expected: bool
+) -> None:
+    assert is_navigation(rich(source, spans, kind)) is expected
+
+
+def test_sections_leave_out_navigation_and_split_documents_at_headings() -> None:
+    toc = [
+        *chapter(0, ["heading"]),
+        block(0, 1, 5, "toc_label"),
+        block(0, 2, 5, "toc_label"),
+        block(0, 3, 5),  # prose next to the entries: the document is kept
+    ]
+    book = chapter(1, ["heading", "heading", "paragraph", "paragraph", "heading", "paragraph"])
+    plain = chapter(2, ["paragraph", "paragraph"])
+
+    sections = reading_sections([toc, [], book, plain])
+
+    assert [[b.id for b in section] for section in sections] == [
+        ["0000-00000", "0000-00003"],
+        ["0001-00000", "0001-00001", "0001-00002", "0001-00003"],
+        ["0001-00004", "0001-00005"],
+        ["0002-00000", "0002-00001"],
+    ]
+
+
+def test_a_navigation_only_document_has_no_section() -> None:
+    assert reading_sections([[block(0, 0, 5, "toc_label")]]) == []
+    nav = [block(0, 0, 5, "heading"), block(0, 1, 5, "toc_label")]  # "Contents" + entries
+    assert reading_sections([nav]) == []
+    assert reading_sections([[block(0, 0, 5, "heading")]]) == [[block(0, 0, 5, "heading")]]
 
 
 # ---------------------------------------------------------------- batching
@@ -223,7 +306,7 @@ def test_proposed_terms_become_analyze_entries() -> None:
         }
     )
 
-    entries = to_entries(result)
+    entries = to_entries(result, "pt-BR")
 
     assert len(entries) == MAX_TERMS
     assert (entries[0].term, entries[0].kind, entries[0].source, entries[0].note) == (
@@ -232,6 +315,50 @@ def test_proposed_terms_become_analyze_entries() -> None:
         "analyze",
         "",
     )
+
+
+def test_proposed_renderings_become_base_forms_and_the_note_keeps_the_proposal() -> None:
+    result = AnalysisResult.model_validate(
+        {
+            "terms": [
+                {
+                    "term": "Anderer",
+                    "translation": "O Outro",
+                    "note": "The stranger.",
+                    "kind": "name",
+                },
+                {"term": "Peiper", "translation": "Padre Peiper", "kind": "name"},
+                {"term": "Die Keinauge", "translation": "A Sem-Olhos", "kind": "name"},
+                {"term": "Amelia", "translation": "Amelia", "kind": "name"},
+            ],
+            "style_notes": "",
+        }
+    )
+
+    entries = to_entries(result, "pt-BR")
+
+    assert [(e.term, e.translation) for e in entries] == [
+        ("Anderer", "Outro"),
+        ("Peiper", "Peiper"),
+        ("Die Keinauge", "A Sem-Olhos"),
+        ("Amelia", "Amelia"),
+    ]
+    assert entries[0].note == (
+        "The stranger. Proposed as \u201cO Outro\u201d: add articles or titles only where the "
+        "sentence or the original calls for them."
+    )
+    assert entries[1].note.startswith("Proposed as \u201cPadre Peiper\u201d")
+    assert entries[2].note == entries[3].note == ""
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("dashes", "dashes"), ("quotes", "quotes"), ("none", None), (3, None)]
+)
+def test_the_dialogue_style_is_read_leniently(value: object, expected: str | None) -> None:
+    result = AnalysisResult.model_validate({"terms": [], "style_notes": "", "dialogue": value})
+
+    assert result.dialogue == expected
+    assert AnalysisResult.model_validate({"terms": []}).dialogue is None
 
 
 def test_glossary_file_format_is_unchanged_for_user_entries() -> None:
@@ -301,3 +428,33 @@ def test_analyze_user_message_groups_samples_by_chapter() -> None:
             {"title": "", "text": ["Bold text here"]},
         ],
     }
+
+
+# ---------------------------------------------------------------- capping (E18-2)
+
+
+def entries(*spec: tuple[str, str]) -> list[GlossaryEntry]:
+    return [
+        GlossaryEntry(term=term, translation=term, kind=kind)  # type: ignore[arg-type]
+        for term, kind in spec
+    ]
+
+
+def test_proposals_within_the_cap_are_unchanged() -> None:
+    items = entries(("A", "name"), ("b", "term"))
+
+    assert cap_proposals(items, 2) == items
+    assert MAX_TOTAL_TERMS == 400
+
+
+def test_the_cap_cuts_terms_from_the_end_first_and_keeps_the_order() -> None:
+    items = entries(("A", "name"), ("b", "term"), ("C", "place"), ("d", "term"), ("E", "name"))
+
+    assert [e.term for e in cap_proposals(items, 3)] == ["A", "C", "E"]
+    assert [e.term for e in cap_proposals(items, 4)] == ["A", "b", "C", "E"]
+
+
+def test_the_cap_cuts_names_from_the_end_when_terms_are_not_enough() -> None:
+    items = entries(("A", "name"), ("b", "term"), ("C", "place"), ("D", "name"))
+
+    assert [e.term for e in cap_proposals(items, 2)] == ["A", "C"]

@@ -16,7 +16,13 @@ export const FORM_FIELDS = [
   'stages.translate.chunk_tokens',
   'stages.translate.context.previous_blocks',
   'stages.translate.style_prompt',
+  'stages.analyze.engine',
+  'stages.analyze.engine.id',
+  'stages.analyze.engine.model',
   'stages.analyze.enabled',
+  'stages.review.engine',
+  'stages.review.engine.id',
+  'stages.review.engine.model',
   'stages.review.enabled',
   'stages.review.llm_pass',
   'stages.review.llm_scope',
@@ -74,7 +80,8 @@ export function sameData(a: unknown, b: unknown): boolean {
 /**
  * `current` with a preset's settings applied. What belongs to the book stays: the languages,
  * the engine and model (chosen per book, or the app's default engine at import), the whole
- * `output` section (set when exporting), the style instructions and the analysis's style notes.
+ * `output` section (set when exporting), the style instructions and the analysis's style notes
+ * and dialogue style.
  */
 export function applyPreset(current: PipelineConfig, preset: PresetOut): PipelineConfig {
   const config = clone(preset.config) as Partial<PipelineConfig>
@@ -87,13 +94,14 @@ export function applyPreset(current: PipelineConfig, preset: PresetOut): Pipelin
   } as PipelineConfig
   next.engine = { ...clone(current.engine), ...config.engine, id: current.engine.id, model: current.engine.model }
   next.output = clone(current.output)
-  // The style instructions and the analysis's style notes describe this book, like the
-  // glossary: a preset keeps them.
+  // The style instructions and the analysis's style notes and dialogue style describe this
+  // book, like the glossary: a preset keeps them.
   const notes = current.stages.analyze?.style_notes ?? ''
+  const dialogue = current.stages.analyze?.dialogue ?? null
   const style = current.stages.translate?.style_prompt ?? ''
   next.stages = {
     ...next.stages,
-    analyze: { ...next.stages.analyze, style_notes: notes },
+    analyze: { ...next.stages.analyze, style_notes: notes, dialogue },
     translate: { ...next.stages.translate, style_prompt: style },
   }
   return next

@@ -1,0 +1,17 @@
+# fr -> es. Seeds: avaliacao-haiku-2026-12-10/avaliacoes/miserables_fr.md
+- id: senator-letter-quoted-0001-00077
+  block_id: "0001-00077"
+  must_match: ['^\s*[«“"]']
+  note: the senator's letter is a quotation, not dialogue, so it keeps its quotation mark
+- id: no-french-honorifics
+  block_id: "*"
+  must_not_match: ['\bM\. ', '(?i)\bmadame\b', '(?i)\bmademoiselle\b', '\bMonsieur\b']
+  note: French titles are translated (señor, señora, señorita)
+- id: no-prone-0001-00097
+  block_id: "0001-00097"
+  must_not_match: ['(?i)\bprône\b']
+  note: '"prône" is French left in the Spanish text ("sermón")'
+- id: no-calotinos
+  block_id: "*"
+  must_not_match: ['(?i)\bcalotinos\b']
+  note: '"calotinos" is not a Spanish word'

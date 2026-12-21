@@ -170,3 +170,58 @@ def test_without_lingua_detection_is_skipped(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_lingua_is_installed_in_the_dev_environment() -> None:
     assert lingua_available()
+
+
+# ---------------------------------------------------------------- leftover words
+
+RUSSIAN = "Прасковья Федоровна сказала ему: дурак кислый. И он схватился за голову."
+
+
+def test_words_left_in_the_originals_script_are_flagged() -> None:
+    translation = "Praskovya Fedorovna said to him: — дуракъ кислый. And he held his head."
+    context = QAContext(target_language="en-US", source_language="auto")
+
+    [finding] = check_untranslated(item(translation, source=RUSSIAN), context)
+
+    assert finding.check == "untranslated"
+    assert finding.message == "Some words are still in the original: “дуракъ кислый”."
+    assert finding.data == {"detected_language": None, "leftovers": ["дуракъ", "кислый"]}
+
+
+def test_many_leftovers_are_shortened_in_the_message() -> None:
+    words = " ".join(["слово"] * 8)
+    translation = f"A long English sentence with plenty of words around them, {words}, and more."
+
+    [finding] = check_untranslated(item(translation, source=RUSSIAN), CONTEXT)
+
+    assert finding.message.endswith("слово слово …”.")
+    assert len(finding.data["leftovers"]) == 8  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        # A letter or two (a name's initial, a placeholder around an old letter): not words.
+        (RUSSIAN, "Praskovya Ѳedorovna said to him: you sour fool. И. P. held his head."),
+        # The same script on both sides: language detection's job, not this one's.
+        (ENGLISH, PORTUGUESE),
+        # The whole paragraph left untranslated: the same main script.
+        (RUSSIAN, RUSSIAN + " ."),
+        # No letters in the original.
+        ("1887", "1887 \u0433."),
+    ],
+)
+def test_no_leftover_words(source: str, translation: str) -> None:
+    context = QAContext(target_language="en-US", source_language="auto")
+
+    assert check_untranslated(item(translation, source=source), context) == []
+
+
+def test_two_kanji_left_in_a_translation_count_as_a_word() -> None:
+    source = "東京に行った。とても楽しかった。"
+    translation = "I went to 東京. It was great fun."
+    context = QAContext(target_language="en", source_language="ja")
+
+    [finding] = check_untranslated(item(translation, source=source), context)
+
+    assert finding.data["leftovers"] == ["東京"]

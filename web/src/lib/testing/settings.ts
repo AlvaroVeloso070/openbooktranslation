@@ -84,6 +84,7 @@ const caps = (o: Partial<EngineOut['capabilities']> = {}): EngineOut['capabiliti
   reports_usage: true,
   supports_effort: true,
   subscription_based: false,
+  review_scope: 'findings',
   ...o,
 })
 
@@ -110,7 +111,7 @@ export const ENGINES: EngineOut[] = [
     display_name: 'Ollama (local models)',
     subscription_based: false,
     setup_hint: 'Install and start Ollama, then pull a model.',
-    capabilities: caps({ supports_effort: false }),
+    capabilities: caps({ supports_effort: false, review_scope: 'all' }),
     // Installed, not running (its models say so).
     configured: true,
   },

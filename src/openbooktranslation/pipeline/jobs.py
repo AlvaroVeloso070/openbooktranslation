@@ -24,7 +24,9 @@ A job translates every block in its scope that is ``pending`` or ``failed``; ``d
   when the project has none yet (an engine error other than a rate limit or a sign-in problem
   is reported as ``stage.failed`` and the job translates without it). With
   ``stages.review.enabled``, a job whose translation completes runs the QA checks over its
-  scope, then the LLM review pass when ``llm_pass`` is on. :meth:`JobManager.analyze` and
+  scope, then the LLM review pass when ``llm_pass`` is on (a block it reports with a passage
+  left out is translated again with the job's engine, :meth:`TranslateStage.draft`, and kept
+  only if the review accepts it). :meth:`JobManager.analyze` and
   :meth:`JobManager.run_qa` run those on demand, under the project lock, and wait for them.
 - **Analysis in the background**: :meth:`JobManager.start_analysis` (``POST .../analyze``)
   runs the analysis in a task of its own and returns at once. The task holds the project lock
@@ -63,7 +65,7 @@ from openbooktranslation.engines.base import Engine
 from openbooktranslation.engines.errors import AuthRequired, EngineError, RateLimited
 from openbooktranslation.engines.registry import UnknownEngineError, create_engine
 from openbooktranslation.pipeline.chunker import Chunk
-from openbooktranslation.pipeline.config import PipelineConfig
+from openbooktranslation.pipeline.config import PipelineConfig, stage_engine_config
 from openbooktranslation.pipeline.events import EventBus, EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.runner import (
@@ -79,7 +81,7 @@ from openbooktranslation.pipeline.stages.metadata import (
     suggest_metadata,
 )
 from openbooktranslation.pipeline.stages.review import QASummary, ReviewPass, qa_context, run_qa
-from openbooktranslation.pipeline.stages.translate import TranslateStage
+from openbooktranslation.pipeline.stages.translate import Draft, TranslateStage
 from openbooktranslation.storage.errors import ProjectLockedError
 from openbooktranslation.storage.lock import ProjectLock
 from openbooktranslation.storage.project import Project
@@ -248,6 +250,27 @@ def settings_engine_factory(cli_path_for: Callable[[str], str | None]) -> Engine
         return default_engine_factory(config, cli_path=cli_path_for(config.engine.id))
 
     return factory
+
+
+class _EngineSet:
+    """The engines of one job: the translation engine, and the stage engines (E18-4), each
+    built at most once and only when asked for; a config that asks for the same engine, model
+    and effort gets the same instance."""
+
+    def __init__(self, factory: EngineFactory, config: PipelineConfig, engine: Engine) -> None:
+        self._factory = factory
+        self._engines: dict[tuple[str, str, str], Engine] = {self._key(config): engine}
+
+    @staticmethod
+    def _key(config: PipelineConfig) -> tuple[str, str, str]:
+        return (config.engine.id, config.engine.model, config.engine.effort)
+
+    def get(self, config: PipelineConfig) -> Engine:
+        key = self._key(config)
+        engine = self._engines.get(key)
+        if engine is None:
+            engine = self._engines[key] = self._factory(config)
+        return engine
 
 
 def _utcnow() -> datetime:
@@ -496,7 +519,7 @@ class JobManager:
         self._check_not_running(project)
         with self._lock(project):
             await self._ensure_recovered(project)
-            config = project.load_pipeline()
+            config = stage_engine_config(project.load_pipeline(), "analyze")
             engine = self._engine_factory(config)
             return await run_analysis(
                 project,
@@ -522,7 +545,7 @@ class JobManager:
         lock = self._lock(project)
         try:
             await self._ensure_recovered(project)
-            config = project.load_pipeline()
+            config = stage_engine_config(project.load_pipeline(), "analyze")
             engine = self._engine_factory(config)
         except BaseException:
             lock.release()
@@ -611,6 +634,7 @@ class JobManager:
             current = await project.repo.book_metadata(config.target_language)
             if current is not None and current.origin == "user" and not replace_edit:
                 raise MetadataEditedError(config.target_language)
+            config = stage_engine_config(config, "analyze")
             engine = self._engine_factory(config)
             return await suggest_metadata(
                 project, engine, config, mode="replace" if replace_edit else "keep_edit"
@@ -636,6 +660,7 @@ class JobManager:
                 config = project.load_pipeline()
                 if await project.repo.book_metadata(config.target_language) is not None:
                     return None
+                config = stage_engine_config(config, "analyze")
                 engine = self._engine_factory(config)
                 return await asyncio.wait_for(
                     suggest_metadata(project, engine, config, mode="insert"), timeout
@@ -850,9 +875,10 @@ class JobManager:
         def emit(type: EventType, data: dict[str, Any]) -> None:
             self._publish(handle, type, **data)
 
+        engines = _EngineSet(self._engine_factory, config, engine)
         try:
-            config = await self._analyze_first(handle, config, engine)
-            await self._suggest_metadata_first(handle, config, engine)
+            config = await self._analyze_first(handle, config, engines)
+            await self._suggest_metadata_first(handle, config, engines)
             glossary = project.load_glossary()
             runner = PipelineRunner(
                 repo=repo,
@@ -869,7 +895,7 @@ class JobManager:
                 outcome = await runner.run()
             if outcome == "completed" and config.stages.review.enabled:
                 async with self._timed(handle, "review"):
-                    outcome = await self._review(handle, config, engine, glossary)
+                    outcome = await self._review(handle, config, engines, glossary)
         except RateLimited as exc:
             resume_after = (
                 None
@@ -914,7 +940,7 @@ class JobManager:
             await repo.end_stage(run_id)
 
     async def _analyze_first(
-        self, handle: JobHandle, config: PipelineConfig, engine: Engine
+        self, handle: JobHandle, config: PipelineConfig, engines: _EngineSet
     ) -> PipelineConfig:
         """Run the analysis when it is enabled and has not run yet; returns the config with
         the new style notes (the rest of the job's config is kept)."""
@@ -924,12 +950,13 @@ class JobManager:
         if (await project.repo.project_info()).analyzed_at is not None:
             return config
         self._publish(handle, "stage.started", stage="analyze")
+        stage_config = stage_engine_config(config, "analyze")
         try:
             async with self._timed(handle, "analyze"):
                 result = await run_analysis(
                     project,
-                    engine,
-                    config,
+                    engines.get(stage_config),
+                    stage_config,
                     clock=self._clock,
                     embedder=self._analysis_embedder(config),
                 )
@@ -952,12 +979,18 @@ class JobManager:
             added=len(result.added),
             proposed=result.proposed,
         )
-        analyze = config.stages.analyze.model_copy(update={"style_notes": result.style_notes})
+        analyze = config.stages.analyze.model_copy(
+            update={
+                "style_notes": result.style_notes,
+                "dialogue": result.dialogue,
+                "source_dialogue": result.source_dialogue,
+            }
+        )
         stages = config.stages.model_copy(update={"analyze": analyze})
         return config.model_copy(update={"stages": stages})
 
     async def _suggest_metadata_first(
-        self, handle: JobHandle, config: PipelineConfig, engine: Engine
+        self, handle: JobHandle, config: PipelineConfig, engines: _EngineSet
     ) -> None:
         """Ask for the title and authors in the target language when none are stored. Engine
         errors are reported (``stage.failed``) and never stop the job."""
@@ -965,9 +998,12 @@ class JobManager:
         if await project.repo.book_metadata(config.target_language) is not None:
             return
         self._publish(handle, "stage.started", stage="metadata")
+        stage_config = stage_engine_config(config, "analyze")
         try:
             async with self._timed(handle, "analyze"):
-                outcome = await suggest_metadata(project, engine, config, mode="insert")
+                outcome = await suggest_metadata(
+                    project, engines.get(stage_config), stage_config, mode="insert"
+                )
         except EngineError as exc:
             logger.warning("title suggestion for %s failed: %s", project.slug, exc)
             self._publish(
@@ -992,16 +1028,35 @@ class JobManager:
         self,
         handle: JobHandle,
         config: PipelineConfig,
-        engine: Engine,
+        engines: _EngineSet,
         glossary: Sequence[GlossaryEntry],
     ) -> RunOutcome:
         repo = handle.project.repo
+        engine = engines.get(config)
+        review_config = stage_engine_config(config, "review")
         llm_pass = config.stages.review.llm_pass
         self._publish(handle, "stage.started", stage="review", llm_pass=llm_pass)
+        embedder = self._context_embedder(config)
+
+        async def repair(block: BlockRecord, note: str) -> Draft | None:
+            # A block the review reports with a passage left out or untranslated: translated
+            # again, alone, with the translation engine; the review keeps it or not.
+            stage = TranslateStage(
+                repo=repo,
+                engine=engine,
+                config=config,
+                glossary=glossary,
+                job_id=handle.job_id,
+                emit=lambda type, data: self._publish(handle, type, **data),
+                notes={block.id: note},
+                embedder=embedder,
+            )
+            return await stage.draft(block)
+
         stage = ReviewPass(
             repo=repo,
-            engine=engine,
-            config=config,
+            engine=engines.get(review_config),
+            config=review_config,
             glossary=glossary,
             context=qa_context(
                 config,
@@ -1012,6 +1067,7 @@ class JobManager:
             job_id=handle.job_id,
             emit=lambda type, data: self._publish(handle, type, **data),
             should_stop=lambda: handle.stop is not None,
+            repair=repair,
         )
         result = await stage.run(handle.scope)
         summary = await repo.finding_summary()
@@ -1027,6 +1083,12 @@ class JobManager:
             revised=len(result.revised),
             confirmed=len(result.confirmed),
             discarded=len(result.discarded),
+            followup=result.followup_sent,
+            unresolved=len(result.unresolved),
+            edits_applied=result.edits_applied,
+            edits_rejected=dict(result.edits_rejected),
+            repaired=len(result.repaired),
+            repair_failed=len(result.repair_failed),
         )
         return "stopped" if result.stopped else "completed"
 

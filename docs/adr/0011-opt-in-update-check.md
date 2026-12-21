@@ -1,6 +1,6 @@
 # ADR 0011: Opt-in update check and self-update for installer-based installs
 
-- **Status:** Accepted (amends the "no telemetry" rule in [architecture.md](../architecture.md#7-http-api))
+- **Status:** Accepted (amends the "no telemetry" rule in [architecture.md](../architecture.md#7-http-api); the update helper also installs add-ons and restarts the app since [ADR 0019](0019-no-shell-commands-in-the-ui.md))
 - **Date:** 2026-12-05
 
 ## Context

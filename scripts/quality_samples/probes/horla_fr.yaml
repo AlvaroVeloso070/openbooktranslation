@@ -1,0 +1,21 @@
+# fr -> pt-BR. Seeds: avaliacao-haiku-2026-12-10/avaliacoes/horla_fr.md
+- id: voltaire-quoted-0001-00072
+  block_id: "0001-00072"
+  must_match: ['Voltaire[.:]\s*[«“"‘'']\s*Deus fez']
+  note: the quotation from Voltaire keeps its quotation marks
+- id: no-opening-guillemet
+  block_id: "*"
+  must_not_match: ['^\s*«']
+  note: French guillemets do not open a pt-BR paragraph
+- id: bizarre-translated-0001-00026
+  block_id: "0001-00026"
+  must_not_match: ['(?i)bizarre id[eé]e']
+  note: the exclamation is French text left in the translation
+- id: jean-not-joao
+  block_id: "*"
+  must_not_match: ['\bJo[ãa]o\b']
+  note: the cabman Jean keeps his name (the glossary said "Joao")
+- id: no-capital-senhora-sable
+  block_id: "*"
+  must_not_match: ['\bSenhora Sabl[eé]']
+  note: the title is lowercase ("a senhora Sable")

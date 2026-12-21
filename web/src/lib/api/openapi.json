@@ -266,6 +266,203 @@
         }
       }
     },
+    "/api/system/addons": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "List Addons",
+        "description": "The optional add-ons, whether each is installed, and whether this install can add them\nand restart itself (no command is ever shown to the user, ADR 0019).",
+        "operationId": "list_addons",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddonsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/addons/{name}/install": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Install Addon",
+        "description": "Install an add-on and restart: start the helper, then stop the server; the app opens\nagain and tells how it went (``after_update`` with ``action: addon``). 404\n``unknown_addon``; 409 ``addon_installed``; 400 ``install_not_supported`` when the app was\nnot installed by the installer script; 409 ``job_running`` or ``busy``.",
+        "operationId": "install_addon",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateApplyOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/restart": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Restart App",
+        "description": "Restart the app (a changed address or port needs a new server): start the helper that\nopens the app again, then stop the server. 409 ``job_running``, ``busy`` or\n``quit_unavailable``; 400 ``restart_not_supported`` without the ``obt`` launcher.",
+        "operationId": "restart_app",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/engines": {
       "get": {
         "tags": [
@@ -2929,7 +3126,9 @@
                     "untranslated",
                     "glossary",
                     "artifacts",
-                    "meaning"
+                    "dialogue",
+                    "meaning",
+                    "alignment"
                   ],
                   "type": "string"
                 },
@@ -5409,7 +5608,9 @@
                     "untranslated",
                     "glossary",
                     "artifacts",
-                    "meaning"
+                    "dialogue",
+                    "meaning",
+                    "alignment"
                   ],
                   "type": "string"
                 },
@@ -5558,7 +5759,9 @@
                 "untranslated",
                 "glossary",
                 "artifacts",
-                "meaning"
+                "dialogue",
+                "meaning",
+                "alignment"
               ],
               "type": "string",
               "title": "Check"
@@ -5655,7 +5858,9 @@
                 "untranslated",
                 "glossary",
                 "artifacts",
-                "meaning"
+                "dialogue",
+                "meaning",
+                "alignment"
               ],
               "type": "string",
               "title": "Check"
@@ -5728,6 +5933,61 @@
   },
   "components": {
     "schemas": {
+      "AddonOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "embed",
+              "pdf"
+            ],
+            "title": "Name"
+          },
+          "installed": {
+            "type": "boolean",
+            "title": "Installed"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "installed",
+          "size"
+        ],
+        "title": "AddonOut",
+        "description": "An optional add-on of the app (one of the package's extras)."
+      },
+      "AddonsOut": {
+        "properties": {
+          "can_install": {
+            "type": "boolean",
+            "title": "Can Install"
+          },
+          "can_restart": {
+            "type": "boolean",
+            "title": "Can Restart"
+          },
+          "addons": {
+            "items": {
+              "$ref": "#/components/schemas/AddonOut"
+            },
+            "type": "array",
+            "title": "Addons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "can_install",
+          "can_restart",
+          "addons"
+        ],
+        "title": "AddonsOut",
+        "description": "The add-ons, and what this install can do by itself (ADR 0019)."
+      },
       "AnalysisRunOut": {
         "properties": {
           "status": {
@@ -5830,6 +6090,21 @@
             "type": "string",
             "title": "Style Notes"
           },
+          "dialogue": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dashes",
+                  "quotes"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dialogue"
+          },
           "sampled_blocks": {
             "type": "integer",
             "title": "Sampled Blocks"
@@ -5860,6 +6135,16 @@
             "type": "boolean",
             "title": "Enabled",
             "default": false
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageEngine"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sample_tokens": {
             "type": "integer",
@@ -5893,6 +6178,45 @@
             "maxLength": 10000,
             "title": "Style Notes",
             "default": ""
+          },
+          "dialogue": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dashes",
+                  "quotes"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dialogue"
+          },
+          "source_dialogue": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dashes",
+                  "quotes"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Dialogue"
+          },
+          "coverage": {
+            "type": "string",
+            "enum": [
+              "sample",
+              "full"
+            ],
+            "title": "Coverage",
+            "default": "sample"
           },
           "sampling": {
             "type": "string",
@@ -6697,6 +7021,15 @@
               }
             ],
             "title": "Analysis Batch Tokens"
+          },
+          "review_scope": {
+            "type": "string",
+            "enum": [
+              "findings",
+              "all"
+            ],
+            "title": "Review Scope",
+            "default": "findings"
           }
         },
         "type": "object",
@@ -7006,6 +7339,17 @@
               }
             ],
             "title": "Hint"
+          },
+          "addon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addon"
           }
         },
         "type": "object",
@@ -7238,7 +7582,9 @@
               "untranslated",
               "glossary",
               "artifacts",
-              "meaning"
+              "dialogue",
+              "meaning",
+              "alignment"
             ],
             "title": "Check"
           },
@@ -8299,6 +8645,7 @@
             "$ref": "#/components/schemas/StagesConfig",
             "default": {
               "analyze": {
+                "coverage": "sample",
                 "enabled": false,
                 "max_total_tokens": 24000,
                 "sample_tokens": 600,
@@ -8322,7 +8669,7 @@
                   "pairs": {}
                 },
                 "llm_pass": false,
-                "llm_scope": "findings",
+                "llm_scope": "auto",
                 "meaning": {
                   "enabled": true
                 },
@@ -8899,6 +9246,18 @@
         "title": "RecommendedModelOut",
         "description": "The model the app offers to download first."
       },
+      "RestartOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "restarting",
+            "title": "Status",
+            "default": "restarting"
+          }
+        },
+        "type": "object",
+        "title": "RestartOut"
+      },
       "RetranslateIn": {
         "properties": {
           "force": {
@@ -8959,6 +9318,16 @@
             "title": "Enabled",
             "default": false
           },
+          "engine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageEngine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "llm_pass": {
             "type": "boolean",
             "title": "Llm Pass",
@@ -8967,11 +9336,12 @@
           "llm_scope": {
             "type": "string",
             "enum": [
+              "auto",
               "findings",
               "all"
             ],
             "title": "Llm Scope",
-            "default": "findings"
+            "default": "auto"
           },
           "length_ratio": {
             "$ref": "#/components/schemas/LengthRatioConfig",
@@ -9047,6 +9417,39 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "type": "object",
@@ -9056,7 +9459,10 @@
           "job_id",
           "engine",
           "model",
-          "created_at"
+          "created_at",
+          "category",
+          "severity",
+          "reason"
         ],
         "title": "RevisionOut",
         "description": "A correction the LLM review pass made to a block."
@@ -9403,6 +9809,49 @@
         "title": "StageDurations",
         "description": "How long the stages of a book's jobs ran, summed over all its jobs. Pauses are not\ncounted: a pause ends a stage's run and resuming starts another."
       },
+      "StageEngine": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "StageEngine",
+        "description": "The engine of the analysis or of the review, when it is not the translation engine\n(E18-4). Absent (``None`` in its stage): the stage uses the translation engine."
+      },
       "StagesConfig": {
         "properties": {
           "analyze": {
@@ -9412,6 +9861,7 @@
               "sample_tokens": 600,
               "max_total_tokens": 24000,
               "style_notes": "",
+              "coverage": "sample",
               "sampling": "openings"
             }
           },
@@ -9432,7 +9882,7 @@
             "default": {
               "enabled": false,
               "llm_pass": false,
-              "llm_scope": "findings",
+              "llm_scope": "auto",
               "length_ratio": {
                 "max": 2.0,
                 "min": 0.5,
@@ -9769,6 +10219,26 @@
               }
             ],
             "title": "At"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "update",
+              "addon"
+            ],
+            "title": "Action",
+            "default": "update"
+          },
+          "addon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Addon"
           }
         },
         "type": "object",

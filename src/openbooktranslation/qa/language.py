@@ -95,3 +95,25 @@ def detector_for(source_language: str, target_language: str) -> PairDetector | N
     if source == target:
         return None
     return _detector(source, target)
+
+
+@cache
+def _multi_detector(codes: tuple[str, ...]) -> PairDetector | None:
+    if not lingua_available():
+        return None
+    languages: dict[str, Language] = {}
+    for code in codes:
+        language = _lingua_language(code)
+        if language is not None:
+            languages[code] = language
+    if len(languages) < 2:
+        return None
+    return _LinguaPairDetector(languages)
+
+
+def detect_among(text: str, codes: tuple[str, ...]) -> Detection | None:
+    """The language of ``text`` among those of ``codes`` (primary subtags that ``lingua``
+    knows; the others are ignored), or ``None`` without ``lingua`` or with fewer than two
+    usable languages. ``codes`` should be sorted, so that detectors are cached."""
+    detector = _multi_detector(tuple(dict.fromkeys(primary_subtag(code) for code in codes)))
+    return None if detector is None else detector.detect(text)

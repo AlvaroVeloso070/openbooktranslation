@@ -1,0 +1,25 @@
+# es -> pt-BR. Seeds: avaliacao-haiku-2026-12-10/avaliacoes/quijote_es.md
+- id: giant-speech-quoted-0002-00010
+  block_id: "0002-00010"
+  must_match: ['[''"“‘«]+\s*Eu, senhora']
+  note: the giant's imagined speech, inside Don Quixote's speech, keeps its quotation marks
+- id: imagined-chronicle-quoted-0002-00015
+  block_id: "0002-00015"
+  must_match: ['maneira\??:\s*[''"“‘«]']
+  note: the imagined chronicle opens with a quotation mark after the colon
+- id: no-trucha-0002-00039
+  block_id: "0002-00039"
+  must_not_match: ['(?i)\btrucha\b']
+  note: the pun needs "truta"; a style note said to keep "trucha"
+- id: no-astilheiro-0002-00001
+  block_id: "0002-00001"
+  must_not_match: ['(?i)astilheiro']
+  note: '"lanza en astillero" is not "lanca em astilheiro" (a word that does not exist)'
+- id: no-veludilho-0002-00001
+  block_id: "0002-00001"
+  must_not_match: ['(?i)veludilho']
+  note: velarte is not "veludilho"
+- id: no-quijada-0002-00001
+  block_id: "0002-00001"
+  must_not_match: ['\bQuijada\b']
+  note: the narrator plays on Quixada/Quixote; the name stays translated

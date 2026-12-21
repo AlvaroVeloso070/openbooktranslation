@@ -2,15 +2,18 @@
  * Advanced: where the library lives and where the server listens (read-only: they are set when
  * the server starts, with where each value came from), where `obt launch` opens the app (its own
  * window or a browser tab, ADR 0018), how much the log records and the largest book an import
- * accepts.
+ * accepts. A change that needs a new server offers "Restart now" (ADR 0019).
  */
-import { Copy } from 'lucide-react'
+import { Copy, Loader2, RotateCw } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Segmented } from '@/components/Segmented'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { restartApp, useAddons } from '@/features/system/addons'
+import { isTranslating } from '@/features/system/quit'
 import { getT, useT } from '@/i18n'
+import { useLibrary } from '@/stores/library'
 import { SOURCE_TEXT } from '../labels'
 import { Alert, Cmd, Group, Lead, NumberField, Row, SettingsGate } from '../parts'
 import { useSettingsPanel } from '../useSettingsPanel'
@@ -18,6 +21,28 @@ import type { LogLevel, SettingSource, WindowMode } from '../settingsApi'
 
 const LOG_LEVELS = ['ERROR', 'WARNING', 'INFO', 'DEBUG'] as const satisfies readonly LogLevel[]
 const WINDOW_MODES = ['app', 'browser'] as const satisfies readonly WindowMode[]
+
+/** The change applies after a restart: a button when this app can restart itself, else a sentence. */
+function RestartNotice() {
+  const r = useT().settings.advanced.restart
+  const { addons } = useAddons()
+  const translating = useLibrary(isTranslating)
+  const [restarting, setRestarting] = useState(false)
+  const restart = async () => {
+    setRestarting(true)
+    if (!(await restartApp())) setRestarting(false)
+  }
+  return (
+    <Alert tone="warn">
+      <p>{addons?.can_restart === false ? r.byHand : translating ? `${r.needed} ${r.translating}` : r.needed}</p>
+      {addons?.can_restart && (
+        <Button size="sm" className="mt-2" onClick={() => void restart()} disabled={restarting || translating}>
+          {restarting ? <Loader2 className="animate-spin" /> : <RotateCw />} {r.now}
+        </Button>
+      )}
+    </Alert>
+  )
+}
 
 function Source({ source, flag, env }: { source: SettingSource; flag: string; env: string }) {
   const t = useT()
@@ -131,13 +156,7 @@ export function AdvancedPanel() {
                 </div>
               </Row>
             </Group>
-            {s.restart_required && (
-              <Alert tone="warn">
-                <p>
-                  {a.restart.before} <Cmd>obt serve</Cmd> {a.restart.after}
-                </p>
-              </Alert>
-            )}
+            {s.restart_required && <RestartNotice />}
             {panel.formError && (
               <Alert>
                 <p>{panel.formError}</p>

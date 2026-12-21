@@ -115,6 +115,32 @@ describe('Glossary and style sheet', () => {
     expect(await screen.findByText('Glossary and style notes saved')).toBeInTheDocument()
   })
 
+  it('saves the dialogue style chosen in the sheet', async () => {
+    let stored: PipelineConfig = { ...STORED, stages: { ...STORED.stages, analyze: { ...STORED.stages.analyze, dialogue: 'quotes' } } }
+    const server = api({
+      [`GET ${BASE}/pipeline`]: () => stored,
+      [`PUT ${BASE}/pipeline`]: async (r: Request) => (stored = (await r.json()) as PipelineConfig),
+    })
+    const { sheet } = await openSheet()
+    const group = within(sheet).getByRole('radiogroup', { name: 'Dialogue' })
+    expect(within(group).getByRole('radio', { name: 'Quotation marks (“ ”)' })).toBeChecked()
+
+    fireEvent.click(within(group).getByRole('radio', { name: 'Dashes (—)' }))
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(1))
+    const pipeline = (await server.calls(`PUT ${BASE}/pipeline`)[0].json()) as PipelineConfig
+    expect(pipeline.stages.analyze.dialogue).toBe('dashes')
+    expect(pipeline.stages.analyze.style_notes).toBe('A wry narrator.')
+    expect(await within(sheet).findByText('All changes saved')).toBeInTheDocument()
+    expect(server.calls(`PUT ${BASE}/glossary`)).toHaveLength(0)
+
+    fireEvent.click(within(group).getByRole('radio', { name: 'No rule' }))
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(server.calls(`PUT ${BASE}/pipeline`)).toHaveLength(2))
+    expect(((await server.calls(`PUT ${BASE}/pipeline`)[1].json()) as PipelineConfig).stages.analyze.dialogue).toBeNull()
+  })
+
   it('saves only what changed', async () => {
     const server = api({ [`PUT ${BASE}/glossary`]: async (r: Request) => (await r.json()) as unknown })
     const { sheet } = await openSheet()

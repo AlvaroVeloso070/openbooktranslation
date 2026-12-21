@@ -13,7 +13,7 @@ from openbooktranslation.engines.base import MAX_NOTE_CHARS, EngineCapabilities,
 from openbooktranslation.engines.install.plan import InstallPlan
 from openbooktranslation.engines.install.recipes import InstallRecipe
 from openbooktranslation.model import BlockKind, BookFormat, InlineSpan
-from openbooktranslation.pipeline.config import OutputFormat
+from openbooktranslation.pipeline.config import DialogueStyle, OutputFormat
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.pipeline.stages.metadata import (
@@ -113,6 +113,10 @@ class UpdateOutcomeOut(BaseModel):
     """Why the update failed (the details are in ``logs/update.log``)."""
     at: datetime | None = None
     """When the helper finished (tells one update's notice from the next)."""
+    action: Literal["update", "addon"] = "update"
+    """What the helper did: an update, or an add-on install (ADR 0019)."""
+    addon: str | None = None
+    """The add-on installed, for ``action`` ``addon`` (``embed``, ``pdf``)."""
 
 
 class UpdateOut(BaseModel):
@@ -141,6 +145,29 @@ class UpdateOut(BaseModel):
 
 class UpdateApplyOut(BaseModel):
     status: Literal["restarting"] = "restarting"
+
+
+class RestartOut(BaseModel):
+    status: Literal["restarting"] = "restarting"
+
+
+class AddonOut(BaseModel):
+    """An optional add-on of the app (one of the package's extras)."""
+
+    name: Literal["embed", "pdf"]
+    installed: bool
+    size: int
+    """About how many bytes it adds once installed."""
+
+
+class AddonsOut(BaseModel):
+    """The add-ons, and what this install can do by itself (ADR 0019)."""
+
+    can_install: bool
+    """``POST /api/system/addons/{name}/install`` works here: the installer's install."""
+    can_restart: bool
+    """``POST /api/system/restart`` works here: started by ``obt``, with its launcher found."""
+    addons: list[AddonOut]
 
 
 class PresetOut(BaseModel):
@@ -396,6 +423,8 @@ class AnalyzeOut(BaseModel):
     """Terms the engine proposed (terms already in the glossary are not added again)."""
     style_notes: str
     """Saved as ``stages.analyze.style_notes`` when not empty."""
+    dialogue: DialogueStyle | None = None
+    """Saved as ``stages.analyze.dialogue`` when the analysis chose one."""
     sampled_blocks: int
     sampled_tokens: int
     batches: int
@@ -407,6 +436,7 @@ class AnalyzeOut(BaseModel):
             added=list(outcome.added),
             proposed=outcome.proposed,
             style_notes=outcome.style_notes,
+            dialogue=outcome.dialogue,
             sampled_blocks=outcome.sampled_blocks,
             sampled_tokens=outcome.sampled_tokens,
             batches=outcome.batches,
@@ -521,6 +551,13 @@ class RevisionOut(BaseModel):
     engine: str | None
     model: str | None
     created_at: datetime
+    category: str | None
+    """What was wrong: the categories of the review's edits, joined with ``, `` (``None`` for
+    corrections made before the review answered with edits)."""
+    severity: str | None
+    """The highest severity of those edits: ``minor``, ``major`` or ``critical``."""
+    reason: str | None
+    """The reviewer's reasons, one per line, in the target language."""
 
     @classmethod
     def of(cls, revision: RevisionRecord) -> RevisionOut:

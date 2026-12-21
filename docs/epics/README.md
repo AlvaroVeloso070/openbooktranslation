@@ -24,6 +24,7 @@ The implementation is split into epics. Each one is sized for one or a few focus
 | [E15](E15-guided-engine-setup.md) | Guided engine setup (install, sign-in) and first-run assistant | E09, E13 | | In progress (all stories done; waiting for the clean-machine demonstration) |
 | [E16](E16-pdf-export-and-translated-titles.md) | PDF export (Typst), and the translated title and authors in the exports and their file names | E04, E05, E07, E08, E11, E13 | | In progress (all stories done; the manual checks remain) |
 | [E17](E17-multilingual-embeddings.md) | Multilingual embeddings (Ollama or ONNX, no PyTorch): meaning QA check, similar passages, diverse sampling | E04, E07, E09 | | In progress |
+| [E18](E18-quality-pipeline-v2.md) | Quality pipeline v2: evaluation harness, vetted glossary, review as checked edits, an engine per stage | E07, E09, E13, E17 | | In progress |
 
 Status values: `Not started`, `In progress`, `Done`. Update this table when an epic changes status.
 

@@ -11,7 +11,7 @@ from openbooktranslation.embeddings.fake import FakeEmbedder
 from openbooktranslation.engines.fake import FakeEngine
 from openbooktranslation.pipeline.config import PipelineConfig, save_config
 from openbooktranslation.pipeline.stages.review import qa_context, run_qa
-from openbooktranslation.qa import QAInput
+from openbooktranslation.qa import Finding, QAInput
 from openbooktranslation.storage.db import text_hash
 from openbooktranslation.storage.project import Project, ProjectStore
 
@@ -89,6 +89,34 @@ async def test_run_qa_flags_the_omitted_sentence(project: Project) -> None:
     calls = len(embedder.calls)
     await run_qa(project.repo, await context_for(project, embedder))
     assert len(embedder.calls) == calls
+
+
+async def test_run_qa_flags_translations_shifted_to_the_next_block(project: Project) -> None:
+    repo = project.repo
+    blocks = {block.id: block for block in await repo.pending_blocks()}
+    texts = {block_id: "[pt] " + block.source for block_id, block in blocks.items()}
+    # The model drifted by one: the captain's block got the baker's text, and so on.
+    texts[SHIP] = "[pt] " + blocks[BAKER].source
+    texts[BAKER] = "[pt] " + blocks[SNOW].source
+    job = (await repo.create_job({"test": True})).id
+    await repo.mark_in_progress(list(texts), job)
+    await repo.save_translations(texts, "fake", "m", job)
+
+    # A meaning finding marked as fine for this text does not hide the misalignment.
+    await repo.replace_findings(
+        [SHIP], [Finding(block_id=SHIP, check="meaning", severity="warning", message="m")]
+    )
+    assert await repo.dismiss_finding(SHIP, "meaning")
+
+    summary = await run_qa(repo, await context_for(project, FakeEmbedder()))
+
+    assert summary.flagged == 2
+    findings = await repo.findings_for([SHIP, BAKER, SNOW])
+    assert list(findings) == [SHIP, BAKER]
+    for block_id in (SHIP, BAKER):
+        [finding] = findings[block_id]
+        assert (finding.check, finding.severity) == ("alignment", "error")
+        assert finding.data["direction"] == "next"
 
 
 async def test_without_an_embedder_nothing_changes(project: Project) -> None:

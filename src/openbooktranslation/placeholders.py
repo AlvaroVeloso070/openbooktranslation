@@ -264,6 +264,124 @@ def expand_nested(text: str, mapping: Mapping[int, Sequence[int]]) -> str:
     return render(expanded)
 
 
+Lifted = list[tuple[int, float]]
+"""Void placeholders taken out of a text: ``(n, where)``, ``where`` being the position in the
+text's plain characters as a fraction (``0.0`` at the start, ``1.0`` at the end)."""
+
+_INVISIBLE_TAGS = frozenset({"a", "span"})
+
+
+def invisible_voids(spans: Iterable[InlineSpan]) -> set[int]:
+    """The void placeholders of ``spans`` that show nothing: empty anchors and spans (page
+    markers such as ``<a id="Page_13"/>``, link targets), comments and processing
+    instructions. Where they sit in a sentence does not matter to a reader, so they need not
+    go through a model, which tends to drop them (:func:`lift_voids`). Line breaks, images and
+    opaque content (``<code>``) are not among them."""
+    return {
+        span.n
+        for span in spans
+        if span.void
+        and (
+            span.tag in (COMMENT_TAG, PI_TAG)
+            or (span.raw is None and span.tag.rpartition("}")[2] in _INVISIBLE_TAGS)
+        )
+    }
+
+
+def lift_voids(text: str, numbers: Iterable[int]) -> tuple[str, Lifted]:
+    """``text`` without the void placeholders ``numbers``, and where each one was.
+
+    :func:`restore_voids` puts them back into a translation at about the same place. A text
+    with stray brackets, or one with no other text than those placeholders, is returned
+    unchanged with nothing lifted. Two spaces left side by side become one.
+    """
+    wanted = set(numbers)
+    if not wanted:
+        return text, []
+    tokens, problems = tokenize(text)
+    if problems:
+        return text, []
+    total = sum(len(token.text) for token in tokens if token.kind == "text")
+    kept: list[Token] = []
+    lifted: Lifted = []
+    offset = 0
+    for token in tokens:
+        if token.kind == "void" and token.n in wanted:
+            lifted.append((token.n, offset / total if total else 0.0))
+            continue
+        if token.kind == "text":
+            offset += len(token.text)
+            if kept and kept[-1].kind == "text":  # rejoin the text around a lifted placeholder
+                left, right = kept[-1].text, token.text
+                if left.endswith(" ") and right.startswith(" "):
+                    right = right[1:]
+                kept[-1] = Token("text", text=left + right)
+                continue
+        kept.append(token)
+    if not lifted or not any(token.kind == "text" and token.text.strip() for token in kept):
+        return text, []
+    return render(kept), lifted
+
+
+def restore_voids(text: str, lifted: Lifted) -> str:
+    """Put the placeholders of :func:`lift_voids` back into ``text`` (a translation): each at
+    the start of the word nearest to its relative position (at the very start or end when it
+    was there), outside any pair that opens at that point. A text with stray brackets is
+    returned unchanged (validation rejects it)."""
+    if not lifted:
+        return text
+    tokens, problems = tokenize(text)
+    if problems:
+        return text
+    plain = "".join(token.text for token in tokens if token.kind == "text")
+    size = len(plain)
+    starts = [0, *(i for i in range(1, size) if plain[i - 1].isspace() and not plain[i].isspace())]
+    starts.append(size)
+    at: dict[int, list[int]] = {}
+    for n, where in lifted:
+        if where <= 0:
+            position = 0
+        elif where >= 1:
+            position = size
+        else:
+            target = where * size
+            position = min(starts, key=lambda start: (abs(start - target), start))
+        at.setdefault(position, []).append(n)
+    restored: list[Token] = []
+    offset = 0
+    for token in tokens:
+        if token.kind != "text":
+            if token.kind != "close":  # never inside a pair that ends here
+                restored += [Token("void", n) for n in at.pop(offset, [])]
+            restored.append(token)
+            continue
+        end = offset + len(token.text)
+        cut = offset
+        for position in sorted(p for p in at if offset <= p < end):
+            if position > cut:
+                restored.append(Token("text", text=token.text[cut - offset : position - offset]))
+                cut = position
+            restored += [Token("void", n) for n in at.pop(position)]
+        restored.append(Token("text", text=token.text[cut - offset :]))
+        offset = end
+    for position in sorted(at):
+        restored += [Token("void", n) for n in at[position]]
+    return render(restored)
+
+
+def restore_missing_voids(text: str, source: str, spans: Iterable[InlineSpan]) -> str:
+    """``text`` with the invisible void placeholders (:func:`invisible_voids`) of ``source``
+    that it lacks put back where they were in ``source`` (:func:`restore_voids`)."""
+    tokens, problems = tokenize(text)
+    if problems:
+        return text
+    present = {token.n for token in tokens if token.kind == "void"}
+    missing = invisible_voids(spans) - present
+    if not missing:
+        return text
+    return restore_voids(text, lift_voids(source, missing)[1])
+
+
 # ---------------------------------------------------------------- lxml encode / decode
 
 

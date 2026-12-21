@@ -9,7 +9,13 @@ from openbooktranslation.engines.base import DEFAULT_CLAUDE_MODEL
 from openbooktranslation.engines.models import STATIC_MODELS, engine_models
 from openbooktranslation.engines.ollama import OllamaEngine
 from openbooktranslation.engines.registry import EngineInfo, get_engine_info, list_engines
-from tests.helpers.ollama_mock import OllamaMock, tags_response
+from tests.helpers.ollama_mock import (
+    EMBEDDING_SHOW,
+    OllamaMock,
+    show_by_model,
+    show_response,
+    tags_response,
+)
 
 
 def ollama_info(mock: OllamaMock, **options: object) -> EngineInfo:
@@ -80,7 +86,46 @@ async def test_ollama_lists_the_installed_models() -> None:
         ("qwen3:8b", "qwen3:8b", False),
     ]
     assert result.unavailable_reason is None
-    assert [request.url.path for request in mock.requests] == ["/api/tags"]
+    # The tags, then what each model can do (to leave out embedding models).
+    assert [request.url.path for request in mock.requests] == [
+        "/api/tags",
+        "/api/show",
+        "/api/show",
+    ]
+
+
+async def test_ollama_leaves_out_embedding_models() -> None:
+    mock = OllamaMock(
+        tags=tags_response(["qwen3:8b", "bge-m3:latest", "nomic-embed-text:latest"]),
+        show=show_by_model(
+            {
+                "qwen3:8b": show_response(40960, family="qwen3"),
+                "bge-m3:latest": EMBEDDING_SHOW,
+                "nomic-embed-text:latest": EMBEDDING_SHOW,
+            }
+        ),
+    )
+
+    result = await engine_models(ollama_info(mock))
+
+    assert [m.id for m in result.models] == ["qwen3:8b"]
+
+
+@pytest.mark.parametrize(
+    "show",
+    [
+        None,  # 404: an Ollama that cannot tell
+        OllamaMock.refused,
+        httpx2.Response(200, json={"model_info": {}}),  # an older Ollama: no capabilities
+        httpx2.Response(200, content=b"not json"),
+    ],
+)
+async def test_ollama_keeps_a_model_whose_capabilities_are_unknown(show: object) -> None:
+    mock = OllamaMock(tags=tags_response(["gemma3:latest"]), show=show)  # type: ignore[arg-type]
+
+    result = await engine_models(ollama_info(mock))
+
+    assert [m.id for m in result.models] == ["gemma3:latest"]
 
 
 async def test_ollama_marks_its_configured_default_model() -> None:

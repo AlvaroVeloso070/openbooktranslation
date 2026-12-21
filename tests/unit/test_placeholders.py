@@ -22,8 +22,12 @@ from openbooktranslation.placeholders import (
     encode_element,
     escape,
     expand_nested,
+    invisible_voids,
+    lift_voids,
     parse,
     placeholder,
+    restore_missing_voids,
+    restore_voids,
     strip_placeholders,
     tokenize,
     validate,
@@ -518,3 +522,82 @@ def test_property_collapse_then_expand_is_the_identity(forest: Forest, data: st.
     assert expand_nested(collapsed, mapping) == text
     folded = {n for inner in mapping.values() for n in inner}
     assert validate(collapsed, [span for span in spans if span.n not in folded]) == []
+
+
+# ---------------------------------------------------------------- invisible void placeholders
+
+PAGE = InlineSpan(n=1, tag=f"{{{XHTML_NS}}}a", attrs={"id": "Page_13"}, void=True)
+EM = InlineSpan(n=2, tag=f"{{{XHTML_NS}}}em")
+BREAK = InlineSpan(n=3, tag=f"{{{XHTML_NS}}}br", void=True)
+TARGET = InlineSpan(n=4, tag=f"{{{XHTML_NS}}}span", attrs={"id": "n4"}, void=True)
+NOTE = InlineSpan(n=5, tag="#comment", void=True, raw="<!-- x -->")
+CODE = InlineSpan(n=6, tag=f"{{{XHTML_NS}}}span", void=True, raw="<span>x</span>")
+
+
+def test_invisible_voids_are_empty_anchors_spans_and_comments() -> None:
+    assert invisible_voids([PAGE, EM, BREAK, TARGET, NOTE, CODE]) == {1, 4, 5}
+
+
+@pytest.mark.parametrize(
+    ("text", "numbers", "lifted", "positions"),
+    [
+        ("Er fiel ⟦1/⟧ aus dem Bett.", {1}, "Er fiel aus dem Bett.", [(1, 8 / 22)]),
+        ("⟦1/⟧Er fiel.", {1}, "Er fiel.", [(1, 0.0)]),
+        ("Er fiel.⟦1/⟧", {1}, "Er fiel.", [(1, 1.0)]),
+        ("A ⟦2⟧b⟦/2⟧⟦1/⟧ c⟦4/⟧", {1, 4}, "A ⟦2⟧b⟦/2⟧ c", [(1, 3 / 5), (4, 1.0)]),
+        ("Line⟦3/⟧break", {1}, "Line⟦3/⟧break", []),  # nothing to lift
+        ("⟦1/⟧ ", {1}, "⟦1/⟧ ", []),  # nothing would be left to translate
+        ("a ⟦1/⟧ ⟦", {1}, "a ⟦1/⟧ ⟦", []),  # stray bracket
+        ("Er fiel ⟦1/⟧ aus.", set(), "Er fiel ⟦1/⟧ aus.", []),
+    ],
+)
+def test_lift_voids(text: str, numbers: set[int], lifted: str, positions: list[Any]) -> None:
+    assert lift_voids(text, numbers) == (lifted, positions)
+
+
+@pytest.mark.parametrize(
+    ("text", "lifted", "expected"),
+    [
+        # At the start of the nearest word, never before punctuation.
+        ("He fell out of bed.", [(1, 8 / 22)], "He fell ⟦1/⟧out of bed."),
+        ("He fell, then rose.", [(1, 0.4)], "He fell, ⟦1/⟧then rose."),
+        ("He fell.", [(1, 0.0)], "⟦1/⟧He fell."),
+        ("He fell.", [(1, 1.0)], "He fell.⟦1/⟧"),
+        # Outside a pair that opens or closes at that point.
+        ("A ⟦2⟧b⟦/2⟧ c", [(1, 0.4)], "A ⟦1/⟧⟦2⟧b⟦/2⟧ c"),
+        ("⟦2⟧He fell.⟦/2⟧", [(1, 1.0)], "⟦2⟧He fell.⟦/2⟧⟦1/⟧"),
+        ("⟦2⟧He fell.⟦/2⟧", [(1, 0.0)], "⟦1/⟧⟦2⟧He fell.⟦/2⟧"),
+        # Several, in order.
+        ("One two three", [(1, 0.3), (4, 0.3)], "One ⟦1/⟧⟦4/⟧two three"),
+        ("x ⟦", [(1, 0.5)], "x ⟦"),  # stray bracket: unchanged
+        ("Text.", [], "Text."),
+    ],
+)
+def test_restore_voids(text: str, lifted: list[Any], expected: str) -> None:
+    assert restore_voids(text, lifted) == expected
+
+
+def test_restore_missing_voids_puts_back_only_the_invisible_ones_missing() -> None:
+    source = "Er ⟦1/⟧fiel ⟦2⟧tief⟦/2⟧.⟦3/⟧"
+    spans = [PAGE, EM, BREAK]
+
+    assert restore_missing_voids("He fell ⟦2⟧deep⟦/2⟧.⟦3/⟧", source, spans) == (
+        "He ⟦1/⟧fell ⟦2⟧deep⟦/2⟧.⟦3/⟧"
+    )
+    assert restore_missing_voids("He ⟦1/⟧fell ⟦2⟧deep⟦/2⟧.", source, spans) == (
+        "He ⟦1/⟧fell ⟦2⟧deep⟦/2⟧."  # the line break is not invisible: validation decides
+    )
+    assert restore_missing_voids("x ⟦", source, spans) == "x ⟦"
+
+
+@given(forest=forest_strategy(), data=st.data())
+def test_property_lifted_voids_restore_to_a_valid_text(forest: Forest, data: st.DataObject) -> None:
+    spans: list[InlineSpan] = []
+    text = render(number(forest, spans), data.draw)
+    voids = {span.n for span in spans if span.void}
+
+    lifted, moved = lift_voids(text, voids)
+
+    assert validate(lifted, [s for s in spans if s.n not in {n for n, _ in moved}]) == []
+    assert validate(restore_voids(lifted, moved), spans) == []
+    assert all(0.0 <= where <= 1.0 for _, where in moved)

@@ -18,6 +18,7 @@ from openbooktranslation.engines.errors import (
     RateLimited,
 )
 from openbooktranslation.pipeline.config import PipelineConfig
+from openbooktranslation.pipeline.edits import SpanEdit, apply_edits
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.review import (
@@ -34,6 +35,7 @@ from openbooktranslation.server.fake_script import (
     FakeScriptError,
     ScriptedFakeEngine,
     override_factory,
+    unique_tail,
 )
 from openbooktranslation.settings import Settings
 from openbooktranslation.storage.project import ProjectStore
@@ -129,8 +131,29 @@ async def test_json_requests_answer_the_quality_stages() -> None:
         await engine.complete_json("s", review, ReviewResult)
 
     assert analysis == script.analysis
-    assert revised.translations == [ReviewedBlock(id="b1", text="[pt-BR] Hi (ok)")]
+    assert revised.blocks == [ReviewedBlock(id="b1", edits=[correction("[pt-BR] Hi", " (ok)")])]
+    assert apply_edits("[pt-BR] Hi", revised.blocks[0].edits).text == "[pt-BR] Hi (ok)"
     assert factory.calls == 3
+
+
+def correction(quote: str, suffix: str) -> SpanEdit:
+    """The fake review's edit: append ``suffix`` after ``quote``."""
+    return SpanEdit(
+        quote=quote,
+        fix=quote + suffix,
+        category="grammar",
+        severity="minor",
+        reason="Scripted correction.",
+    )
+
+
+def test_the_fake_review_quotes_the_shortest_unique_end_of_a_translation() -> None:
+    assert unique_tail("Oi") == "Oi"
+    assert unique_tail("a long translation here") == "slation here"
+    # The last 12 characters also occur earlier: the quote grows until it is unique.
+    assert unique_tail("Z" + "abc" * 5) == "c" + "abc" * 4
+    assert unique_tail("a" * 13) == "a" * 13  # unique only as a whole
+    assert unique_tail("") == ""
 
 
 async def test_the_review_can_call_scripted_checks_false_alarms() -> None:
@@ -150,13 +173,12 @@ async def test_the_review_can_call_scripted_checks_false_alarms() -> None:
 
     result = await engine.complete_json("s", review, ReviewResult)
 
-    assert result.translations == [
+    assert result.blocks == [
         ReviewedBlock(
             id="b1",
-            text="Oi",
             false_alarms=[FalseAlarm(check="glossary", reason="Scripted false alarm.")],
         ),
-        ReviewedBlock(id="b2", text="Ei (ok)"),
+        ReviewedBlock(id="b2", edits=[correction("Ei", " (ok)")]),
     ]
 
 
@@ -171,7 +193,7 @@ async def test_json_requests_default_to_no_terms_and_no_corrections() -> None:
     revised = await engine.complete_json("s", review, ReviewResult)
 
     assert (analysis.terms, analysis.style_notes) == ([], "")
-    assert revised.translations == []
+    assert revised.blocks == []
     assert await engine.complete_json("s", "{}", Other) == Other()
     assert await engine.complete_json("s", "{}", BookMetadataResult) == BookMetadataResult()
 

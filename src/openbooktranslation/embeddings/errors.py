@@ -26,7 +26,10 @@ class EmbeddingsExtraMissing(EmbeddingError):
     def __init__(self, module: str) -> None:
         super().__init__(
             f"The in-process embedding model needs {module!r}, which is not installed.",
-            hint="Install openbooktranslation[embed], or use Ollama for embeddings.",
+            hint=(
+                "Install the embed add-on in Settings → Quality (one click), "
+                "or use Ollama for embeddings."
+            ),
         )
         self.extra = "embed"
 

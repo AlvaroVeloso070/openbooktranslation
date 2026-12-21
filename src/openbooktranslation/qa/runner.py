@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable
 
 from openbooktranslation.qa.artifacts import check_artifacts
 from openbooktranslation.qa.base import CheckName, Finding, QAContext, QAInput
+from openbooktranslation.qa.dialogue import check_dialogue
 from openbooktranslation.qa.glossary import check_glossary
 from openbooktranslation.qa.length import check_length_ratio
 from openbooktranslation.qa.placeholders import check_placeholders
@@ -19,6 +20,7 @@ CHECKS: dict[CheckName, Check] = {
     "untranslated": check_untranslated,
     "glossary": check_glossary,
     "artifacts": check_artifacts,
+    "dialogue": check_dialogue,
 }
 """Every check, in the order findings are reported."""
 

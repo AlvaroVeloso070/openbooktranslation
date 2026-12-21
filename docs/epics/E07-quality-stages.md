@@ -102,6 +102,10 @@ As a user, I want these features in the interface.
 
 ## Notes / follow-ups
 
+**Later changes (0.3.1, 2026-12-09):** the LLM review pass splits a chunk whose answer is invalid (say, truncated by a local model's length limit) into halves instead of discarding it, and gives the blocks whose findings are still unanswered after the first round (kept without a false alarm, or corrected and still flagged by the same check) one follow-up round. `stage.completed` reports `followup` and `unresolved`. Review says **Corrected, still flagged** for a block the review corrected that the checks still flag.
+
+Also in 0.3.1, from a check of a real translation (*Brodeck*, en→pt-BR): the analysis's glossary renderings are reduced to base forms (`bare_rendering`: no added title or classifier, no leading article unless the term has one; the note keeps the proposal), the prompts say renderings are base forms to inflect and give articles or contractions, and the glossary check ignores a leading article of the rendering. The analysis also picks a dialogue style (`stages.analyze.dialogue`: `dashes` or `quotes`, editable in the Glossary and style sheet) that the translate and review prompts require and a new `dialogue` check enforces on paragraph openings. The translate and review prompts keep passages the original writes in another language (the review had translated a German song the `untranslated` check flagged).
+
 **Done in E07:**
 - `qa/` package: one pure function per check (`placeholders`, `length_ratio`, `untranslated`, `glossary`, `artifacts`), a `run_checks` runner and a `QAContext` (languages, glossary, ratio bounds, detection threshold). Built-in length bounds for Chinese, Japanese and Korean; per-pair bounds in `stages.review.length_ratio.pairs` (`"en:ja"`).
 - `stages/analyze.py` + `prompts/analyze.j2`; `stages/review.py` + `prompts/review.j2`. The analysis runs before a job's first translation (once per project: `project.analyzed_at`), the checks and the LLM pass after a completed translation. New job events: `stage.started`, `stage.completed`, `stage.failed`, `chunk.revised`.

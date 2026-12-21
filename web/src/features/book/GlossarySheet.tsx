@@ -1,20 +1,21 @@
 /**
  * The Glossary and style sheet, opened from the Translate screen: run the analysis, edit its style
- * notes (`stages.analyze.style_notes` of `pipeline.yaml`) and the glossary (`glossary.yaml`).
- * Saving writes only what changed: the style notes over the stored `pipeline.yaml` (read again
- * first, so nothing else in it is overwritten) and the glossary (`PUT .../glossary`); the server's
+ * notes and dialogue style (`stages.analyze.style_notes` and `.dialogue` of `pipeline.yaml`) and
+ * the glossary (`glossary.yaml`). Saving writes only what changed: the style notes and dialogue
+ * style over the stored `pipeline.yaml` (read again first, so nothing else in it is overwritten) and the glossary (`PUT .../glossary`); the server's
  * validation errors appear next to their fields. With unsaved changes, "Save and analyze" saves
  * them before the analysis runs.
  */
 import { AlertCircle, Loader2, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { Segmented } from '@/components/Segmented'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { getT, useT } from '@/i18n'
 import { ApiError, api, reportError } from '@/lib/api/client'
-import type { GlossaryEntry, ProjectOut } from '@/lib/api/types'
+import type { GlossaryEntry, PipelineConfig, ProjectOut } from '@/lib/api/types'
 import { cleanGlossary, fieldId, glossaryPath, mapFieldErrors, sameData } from '@/lib/configForm'
 import { formatDateTime } from '@/lib/format'
 import { Field, Section } from './formParts'
@@ -23,6 +24,13 @@ import { cellId, toRows, type GlossaryRow } from './glossaryRows'
 import type { Analysis } from './useAnalysis'
 
 const NOTES = 'stages.analyze.style_notes'
+const DIALOGUE = 'stages.analyze.dialogue'
+
+type Dialogue = 'dashes' | 'quotes' | null
+/** The segmented control's value for "no rule". */
+const NO_RULE = 'none'
+
+const dialogueOf = (pipeline: PipelineConfig): Dialogue => pipeline.stages.analyze?.dialogue ?? null
 
 interface Props {
   book: ProjectOut
@@ -59,6 +67,8 @@ export function GlossarySheet({ book, open, onOpenChange, analysis, jobRunning, 
 interface Loaded {
   notes: string
   savedNotes: string
+  dialogue: Dialogue
+  savedDialogue: Dialogue
   rows: GlossaryRow[]
   savedGlossary: GlossaryEntry[]
 }
@@ -77,7 +87,15 @@ function GlossaryForm({ book, analysis, jobRunning, onSaved, onClose }: Pick<Pro
   const load = async () => {
     const [pipeline, glossary] = await Promise.all([api.pipeline(book.slug, { toast: false }), api.glossary(book.slug, { toast: false })])
     const notes = pipeline.stages.analyze?.style_notes ?? ''
-    setForm({ notes, savedNotes: notes, rows: toRows(glossary.entries), savedGlossary: cleanGlossary(glossary.entries) })
+    const dialogue = dialogueOf(pipeline)
+    setForm({
+      notes,
+      savedNotes: notes,
+      dialogue,
+      savedDialogue: dialogue,
+      rows: toRows(glossary.entries),
+      savedGlossary: cleanGlossary(glossary.entries),
+    })
   }
 
   // Load once per opening (the form is mounted while the sheet is open).
@@ -103,7 +121,7 @@ function GlossaryForm({ book, analysis, jobRunning, onSaved, onClose }: Pick<Pro
 
   const { rows } = form
   const entries = cleanGlossary(rows.map((r) => r.entry))
-  const notesDirty = form.notes !== form.savedNotes
+  const notesDirty = form.notes !== form.savedNotes || form.dialogue !== form.savedDialogue
   const glossaryDirty = !sameData(entries, form.savedGlossary)
   const dirty = notesDirty || glossaryDirty
   const analyzing = analysis.running
@@ -111,7 +129,7 @@ function GlossaryForm({ book, analysis, jobRunning, onSaved, onClose }: Pick<Pro
   const showErrors = (error: unknown, scope: 'pipeline' | 'glossary') => {
     if (error instanceof ApiError && error.fields.length > 0) {
       const fields = scope === 'glossary' ? error.fields.map((f) => ({ ...f, path: glossaryPath(f.path) ?? f.path })) : error.fields
-      const mapped = mapFieldErrors(fields, (path) => path === NOTES || path.startsWith('glossary.'))
+      const mapped = mapFieldErrors(fields, (path) => path === NOTES || path === DIALOGUE || path.startsWith('glossary.'))
       setErrors(mapped.byField)
       setOtherErrors(mapped.other)
       toast.error(getT().book.glossarySheet.needsFixing)
@@ -133,15 +151,13 @@ function GlossaryForm({ book, analysis, jobRunning, onSaved, onClose }: Pick<Pro
     setOtherErrors([])
     if (notesDirty) {
       try {
-        // The stored settings, so only the style notes change.
+        // The stored settings, so only the style notes and the dialogue style change.
         const current = await api.pipeline(book.slug, { toast: false })
-        const stored = await api.savePipeline(
-          book.slug,
-          { ...current, stages: { ...current.stages, analyze: { ...current.stages.analyze, style_notes: form.notes } } },
-          { toast: false },
-        )
+        const analyze = { ...current.stages.analyze, style_notes: form.notes, dialogue: form.dialogue }
+        const stored = await api.savePipeline(book.slug, { ...current, stages: { ...current.stages, analyze } }, { toast: false })
         const notes = stored.stages.analyze?.style_notes ?? ''
-        setForm((f) => (f ? { ...f, notes, savedNotes: notes } : f))
+        const dialogue = dialogueOf(stored)
+        setForm((f) => (f ? { ...f, notes, savedNotes: notes, dialogue, savedDialogue: dialogue } : f))
       } catch (error) {
         showErrors(error, 'pipeline')
         setSaving(false)
@@ -213,6 +229,22 @@ function GlossaryForm({ book, analysis, jobRunning, onSaved, onClose }: Pick<Pro
                 const notes = e.target.value
                 setForm((f) => (f ? { ...f, notes } : f))
               }}
+            />
+          </Field>
+          <Field label={t.dialogue} path={DIALOGUE} error={errors[DIALOGUE]} hint={t.dialogueHint}>
+            <Segmented
+              aria-label={t.dialogue}
+              value={form.dialogue ?? NO_RULE}
+              disabled={analyzing}
+              onValueChange={(value) => {
+                const dialogue = value === NO_RULE ? null : value
+                setForm((f) => (f ? { ...f, dialogue } : f))
+              }}
+              items={[
+                { value: NO_RULE, label: t.dialogueStyles.none },
+                { value: 'dashes', label: t.dialogueStyles.dashes },
+                { value: 'quotes', label: t.dialogueStyles.quotes },
+              ]}
             />
           </Field>
         </Section>

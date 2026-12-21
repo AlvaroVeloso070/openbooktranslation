@@ -271,15 +271,22 @@ def can_apply(method: InstallMethod, info: InstallInfo | None) -> bool:
 # ---------------------------------------------------------------- applying an update
 
 
+OutcomeAction = Literal["update", "addon"]
+
+
 @dataclass(frozen=True)
 class UpdateOutcome:
-    """What the helper reported after an update (``<data>/run/update-result.json``)."""
+    """What the helper reported after an update or an add-on install
+    (``<data>/run/update-result.json``)."""
 
     ok: bool
     old_version: str | None
     new_version: str | None
     error: str | None
     at: datetime | None
+    action: OutcomeAction = "update"
+    addon: str | None = None
+    """The add-on installed (``action`` ``addon``), e.g. ``embed``."""
 
 
 def result_path(run_dir: Path) -> Path:
@@ -314,6 +321,8 @@ def read_outcome(run_dir: Path) -> UpdateOutcome | None:
         new_version=text("to"),
         error=text("error"),
         at=when,
+        action="addon" if raw.get("action") == "addon" else "update",
+        addon=text("addon"),
     )
 
 
@@ -340,21 +349,38 @@ def copy_helper(temp_root: Path | None = None) -> Path:
     return target
 
 
+HelperAction = Literal["upgrade", "addon", "restart", "uninstall"]
+
+
 def helper_command(
-    action: Literal["upgrade", "uninstall"],
+    action: HelperAction,
     *,
     python: str,
     helper: Path,
-    uv_path: str,
+    uv_path: str | None,
     wait_pids: Sequence[int],
     log: Path | None,
     result: Path | None = None,
     old_version: str | None = None,
     relaunch: Sequence[str] = (),
+    addon: str | None = None,
+    spec: str | None = None,
+    python_request: str | None = None,
+    with_requirements: Sequence[str] = (),
 ) -> list[str]:
     """The helper's command line (``-I``: isolated, so nothing from the app's environment or
     the current folder is imported)."""
-    command = [python, "-I", str(helper), action, "--uv", uv_path]
+    command = [python, "-I", str(helper), action]
+    if uv_path is not None:
+        command += ["--uv", uv_path]
+    if addon is not None:
+        command += ["--addon", addon]
+    if spec is not None:
+        command += ["--spec", spec]
+    if python_request is not None:
+        command += ["--python", python_request]
+    for requirement in with_requirements:
+        command += ["--with", requirement]
     for pid in wait_pids:
         command += ["--wait-pid", str(pid)]
     if log is not None:

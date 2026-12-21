@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockApi, renderApp, resetStores } from '@/lib/testing/app'
-import { project } from '@/lib/testing/fixtures'
+import { jsonResponse, project } from '@/lib/testing/fixtures'
 import { MockXhr } from '@/lib/testing/mockXhr'
 import { settingsOut } from '@/lib/testing/settings'
 import { useLibrary } from '@/stores/library'
@@ -119,20 +119,40 @@ describe('Import sheet', () => {
   })
 
   it("shows the server's message and hint in the sheet, and can try again", async () => {
-    const pdf = new File(['%PDF-1.4'], 'Scan.pdf', { type: 'application/pdf' })
-    const { dialog, user } = await openSheet(pdf)
+    const { dialog, user } = await openSheet()
     await user.click(within(dialog).getByRole('button', { name: 'Add to library' }))
-    act(() =>
-      MockXhr.last.respond(415, {
-        error: { code: 'missing_extra', message: 'PDF import needs the optional pdf extra.', hint: "uv tool install 'openbooktranslation[pdf]'" },
-      }),
-    )
+    act(() => MockXhr.last.respond(422, { error: { code: 'invalid_book', message: 'The book is encrypted.', hint: 'Remove the DRM first.' } }))
     const alert = await within(dialog).findByRole('alert')
-    expect(alert).toHaveTextContent('PDF import needs the optional pdf extra.')
-    expect(alert).toHaveTextContent("uv tool install 'openbooktranslation[pdf]'")
+    expect(alert).toHaveTextContent('The book is encrypted.')
+    expect(alert).toHaveTextContent('Remove the DRM first.')
     expect(toast.error).not.toHaveBeenCalled()
     await user.click(within(dialog).getByRole('button', { name: 'Try again' }))
     expect(MockXhr.instances).toHaveLength(2)
+  })
+
+  it('offers to install a missing add-on in one click, never a command', async () => {
+    const server = serve({
+      'GET /api/system/addons': {
+        can_install: true,
+        can_restart: true,
+        addons: [
+          { name: 'embed', installed: false, size: 155 * 1024 * 1024 },
+          { name: 'pdf', installed: false, size: 1024 * 1024 * 1024 },
+        ],
+      },
+      'POST /api/system/addons/pdf/install': () => jsonResponse(202, { status: 'restarting' }),
+    })
+    const pdf = new File(['%PDF-1.4'], 'Scan.pdf', { type: 'application/pdf' })
+    const { dialog, user } = await openSheet(pdf)
+    await user.click(within(dialog).getByRole('button', { name: 'Add to library' }))
+    act(() => MockXhr.last.respond(415, { error: { code: 'missing_extra', message: 'OBT_PDF_READER=docling needs the PDF add-on.', addon: 'pdf' } }))
+    const alert = await within(dialog).findByRole('alert')
+    expect(await within(alert).findByText('About 1.0 GB. The app closes, installs it and opens again.')).toBeInTheDocument()
+    expect(alert).not.toHaveTextContent(/uv tool|pip install/)
+
+    await user.click(within(alert).getByRole('button', { name: 'Install add-on' }))
+    expect(await screen.findByRole('heading', { name: 'Installing the PDF add-on…' })).toBeInTheDocument()
+    expect(server.calls('POST /api/system/addons/pdf/install')).toHaveLength(1)
   })
 
   it('warns that complex PDFs are still in development, only for a PDF', async () => {

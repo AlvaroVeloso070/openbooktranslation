@@ -19,7 +19,7 @@ from functools import cache
 
 import jinja2
 
-from openbooktranslation.pipeline.config import AUTO_LANGUAGE
+from openbooktranslation.pipeline.config import AUTO_LANGUAGE, DialogueStyle
 from openbooktranslation.pipeline.glossary import GlossaryEntry
 from openbooktranslation.placeholders import strip_placeholders
 
@@ -105,6 +105,8 @@ def render_translate_system(
     style_notes: str = "",
     glossary: Sequence[GlossaryEntry] = (),
     similar_passages: bool = False,
+    dialogue: DialogueStyle | None = None,
+    source_dialogue: DialogueStyle | None = None,
 ) -> str:
     """The system prompt of a translate request.
 
@@ -112,6 +114,10 @@ def render_translate_system(
     that would push the prompt over :data:`MAX_SYSTEM_PROMPT_BYTES` are dropped from the end.
     ``style_notes`` come from the analyze stage (``stages.analyze.style_notes``).
     ``similar_passages``: the context starts with similar passages from elsewhere (E17).
+    ``dialogue``: the dialogue punctuation to require (``stages.analyze.dialogue``).
+    ``source_dialogue``: how the original itself marks speech
+    (``stages.analyze.source_dialogue``): when it uses dashes, what it puts between quotation
+    marks is a thought or a quotation, and the prompt says so.
     """
     template = _environment().get_template(TRANSLATE_TEMPLATE)
 
@@ -123,6 +129,8 @@ def render_translate_system(
             style_notes=style_notes.strip(),
             glossary=entries,
             similar_passages=similar_passages,
+            dialogue=dialogue,
+            source_dialogue=source_dialogue,
         )
 
     return _render_with_glossary(render, glossary)
@@ -135,8 +143,13 @@ def render_review_system(
     style_prompt: str = "",
     style_notes: str = "",
     glossary: Sequence[GlossaryEntry] = (),
+    followup: bool = False,
+    dialogue: DialogueStyle | None = None,
+    source_dialogue: DialogueStyle | None = None,
 ) -> str:
-    """The system prompt of the LLM review pass (same glossary handling as translate)."""
+    """The system prompt of the LLM review pass (same glossary handling, ``dialogue`` and
+    ``source_dialogue`` as translate); ``followup`` for its second look at the blocks whose
+    findings are still unanswered."""
     template = _environment().get_template(REVIEW_TEMPLATE)
 
     def render(entries: Sequence[GlossaryEntry]) -> str:
@@ -146,6 +159,9 @@ def render_review_system(
             style_prompt=style_prompt.strip(),
             style_notes=style_notes.strip(),
             glossary=entries,
+            followup=followup,
+            dialogue=dialogue,
+            source_dialogue=source_dialogue,
         )
 
     return _render_with_glossary(render, glossary)

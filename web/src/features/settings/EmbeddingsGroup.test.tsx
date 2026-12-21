@@ -29,6 +29,15 @@ function status(overrides: Partial<EmbeddingsStatus> = {}): EmbeddingsStatus {
   }
 }
 
+const addonsOut = (canInstall: boolean) => ({
+  can_install: canInstall,
+  can_restart: canInstall,
+  addons: [
+    { name: 'embed', installed: false, size: 155 * MB },
+    { name: 'pdf', installed: false, size: 1024 * MB },
+  ],
+})
+
 const downloadOut = (name: string) => ({ id: 'd1', name, status: 'running', message: null, started_at: '2026-12-08T10:00:00Z', finished_at: null })
 
 function setup(pipelineDefaults: Record<string, unknown>, routes: Record<string, unknown> = {}) {
@@ -121,11 +130,69 @@ describe('Meaning checks', () => {
     expect(await within(dialog).findByText('Downloaded and ready · 127.0 MB · Apache-2.0')).toBeInTheDocument()
   })
 
-  it('says how to install the add-on when ONNX Runtime is missing', async () => {
-    setup({ embeddings: { provider: 'onnx', model: 'multilingual-e5-small' } }, { 'GET /api/embeddings': status({ extra_installed: false }) })
-    const { dialog } = await openQuality()
-    expect(await within(dialog).findByText("uv tool install 'openbooktranslation[embed]'")).toBeInTheDocument()
+  it('installs the add-on in one click when ONNX Runtime is missing, and never shows a command', async () => {
+    setup(
+      { embeddings: { provider: 'onnx', model: 'multilingual-e5-small' } },
+      {
+        'GET /api/embeddings': status({ extra_installed: false }),
+        'GET /api/system/addons': addonsOut(true),
+        'POST /api/system/addons/embed/install': () => jsonResponse(202, { status: 'restarting' }),
+      },
+    )
+    const { dialog, user } = await openQuality()
+    expect(await within(dialog).findByText('Running a model inside the app needs the embed add-on.')).toBeInTheDocument()
+    expect(await within(dialog).findByText('About 155.0 MB. The app closes, installs it and opens again.')).toBeInTheDocument()
     expect(within(dialog).getByText('Downloaded and ready · 135.0 MB · MIT')).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent(/uv tool|pip install|openbooktranslation\[/)
+
+    await user.click(within(dialog).getByRole('button', { name: 'Install add-on' }))
+    expect(server.calls('POST /api/system/addons/embed/install')).toHaveLength(1)
+    expect(await screen.findByRole('heading', { name: 'Installing the embed add-on…' })).toBeInTheDocument()
+    expect(screen.getByText(/opens again in a new tab when it is done/)).toBeInTheDocument()
+    expect(useUi.getState().stopped).toEqual({ reason: 'addon', addon: 'embed' })
+  })
+
+  it('stays put when the server refuses the install', async () => {
+    setup(
+      { embeddings: { provider: 'onnx', model: null } },
+      {
+        'GET /api/embeddings': status({ extra_installed: false }),
+        'GET /api/system/addons': addonsOut(true),
+        'POST /api/system/addons/embed/install': () => jsonResponse(409, { error: { code: 'busy', message: 'a download or an install is running' } }),
+      },
+    )
+    const { dialog, user } = await openQuality()
+    await user.click(await within(dialog).findByRole('button', { name: 'Install add-on' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(useUi.getState().stopped).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Install add-on' })).toBeEnabled()
+  })
+
+  it('says in words, without a command, when this copy of the app cannot add the add-on', async () => {
+    setup(
+      { embeddings: { provider: 'onnx', model: null } },
+      { 'GET /api/embeddings': status({ extra_installed: false }), 'GET /api/system/addons': addonsOut(false) },
+    )
+    const { dialog } = await openQuality()
+    expect(await within(dialog).findByText(/was not installed with the installer, so it cannot add the add-on by itself/)).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: 'Install add-on' })).toBeNull()
+    expect(dialog).not.toHaveTextContent(/uv tool|pip install|openbooktranslation\[/)
+  })
+
+  it('cannot install the add-on while the model downloads', async () => {
+    setup(
+      { embeddings: { provider: 'onnx', model: null } },
+      {
+        'GET /api/embeddings': status({ extra_installed: false }),
+        'GET /api/system/addons': addonsOut(true),
+        'POST /api/embeddings/models/download': () => jsonResponse(202, downloadOut('paraphrase-multilingual-minilm-l12-v2')),
+      },
+    )
+    const { dialog, user } = await openQuality()
+    await user.click(await within(dialog).findByRole('button', { name: 'Download' }))
+    await waitFor(() => expect(MockEventSource.last.url).toBe('/api/embeddings/models/download/events'))
+    expect(await within(dialog).findByRole('button', { name: 'Install add-on' })).toBeDisabled()
+    expect(within(dialog).getByText(/Wait for the download or install to finish first/)).toBeInTheDocument()
   })
 
   it('offers to download an Ollama model through Ollama, and knows when Ollama is off', async () => {

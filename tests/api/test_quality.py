@@ -42,9 +42,10 @@ class Answers:
         self.analysis: Any = {
             "terms": [
                 {"term": "Alpha", "translation": "Alfa", "kind": "name", "note": "hero"},
-                {"term": "Beta", "translation": "Beta", "kind": "term"},
+                {"term": "Beta", "translation": "Beta", "kind": "name"},
             ],
             "style_notes": "Short, plain sentences.",
+            "dialogue": "quotes",
         }
         self.review_suffix = " (revisto)"
         self.book_metadata: Any = {}
@@ -56,9 +57,36 @@ class Answers:
         if schema is BookMetadataResult:
             return self.book_metadata
         blocks = json.loads(user)["blocks"]
+        if "second look" in _system:
+            # The follow-up round: the findings left are judged false alarms.
+            return {
+                "blocks": [
+                    {
+                        "id": block["id"],
+                        "edits": [],
+                        "false_alarms": [
+                            {"check": f["check"], "reason": "ok"} for f in block["findings"]
+                        ],
+                    }
+                    for block in blocks
+                ]
+            }
+        # The first round: one edit per block, appending the suffix to its translation.
         return {
-            "translations": [
-                {"id": block["id"], "text": block["translation"] + self.review_suffix}
+            "blocks": [
+                {
+                    "id": block["id"],
+                    "edits": [
+                        {
+                            "quote": block["translation"],
+                            "fix": block["translation"] + self.review_suffix,
+                            "category": "grammar",
+                            "severity": "minor",
+                            "reason": "Falta a revisão.",
+                        }
+                    ],
+                    "false_alarms": [],
+                }
                 for block in blocks
             ]
         }
@@ -137,6 +165,7 @@ async def test_analyze_adds_glossary_entries_and_style_notes(api: Api, tmp_path:
     ]
     assert body["proposed"] == 2
     assert body["style_notes"] == "Short, plain sentences."
+    assert body["dialogue"] == "dashes"  # pt-BR's convention, whatever the engine says
     assert body["sampled_blocks"] > 0
     assert body["sampled_tokens"] > 0
     assert body["batches"] == 1
@@ -144,6 +173,7 @@ async def test_analyze_adds_glossary_entries_and_style_notes(api: Api, tmp_path:
     assert [(e["term"], e["source"]) for e in glossary] == [("beta", "user"), ("Alpha", "analyze")]
     config = (await api.client.get(url(project, "/pipeline"))).json()
     assert config["stages"]["analyze"]["style_notes"] == "Short, plain sentences."
+    assert config["stages"]["analyze"]["dialogue"] == "dashes"
     details = (await api.client.get(url(project))).json()
     assert details["analyzed_at"] == "2026-12-04T12:00:00Z"
     assert details["analysis"] == run
@@ -452,3 +482,11 @@ async def test_a_quality_job_analyzes_translates_reviews_and_records_revisions(
     assert revision["new_text"] == block["translation"]
     assert revision["job_id"] == details["latest_job"]["id"]
     assert revision["engine"] == "fake"
+    # Why the review changed it (E18-3).
+    assert (revision["category"], revision["severity"]) == ("grammar", "minor")
+    assert revision["reason"] == "Falta a revisão."
+    # "(revisto)" did not apply the glossary ("Alfa"): the follow-up round looked again and
+    # marked the finding as fine, so the block is corrected and no longer flagged.
+    findings = block["findings"]
+    assert [(f["check"], f["dismissed"]) for f in findings] == [("glossary", True)]
+    assert findings[0]["dismissal"]["by"] == "review"

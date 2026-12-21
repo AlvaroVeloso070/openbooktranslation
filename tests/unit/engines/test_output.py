@@ -17,6 +17,7 @@ from openbooktranslation.engines.output import (
     parse_json_output,
     parse_translation_output,
     spans_from_text,
+    strip_json_debris,
     validate_translation_payload,
 )
 from openbooktranslation.placeholders import PlaceholderError
@@ -215,6 +216,32 @@ class TestCheckPlaceholders:
     )
     def test_drop_unknown_placeholders(self, source: str, translation: str, expected: str) -> None:
         assert drop_unknown_placeholders(source, translation) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "translation", "expected"),
+        [
+            # The JSON string's own closing quote goes with the debris.
+            ("Er ging.", 'He went."}, {', "He went."),
+            ("Er ging.", 'He went." } , {  ', "He went."),
+            ("Er ging.", 'He went."}]}', "He went."),
+            # The quote closes a quotation of the text: it stays.
+            ("»Komm!« rief er.", '"Come!" he cried, "now."}, {', '"Come!" he cried, "now."'),
+            ("Er ging.", 'He said: "go."}, {', 'He said: "go."'),
+            ("Er ging.", "He went.}, {", "He went."),
+            # Nothing to strip, or the source ends that way too.
+            ("Er ging.", "He went.", "He went."),
+            ("Er ging.", 'He said "}" twice.', 'He said "}" twice.'),
+            ('Code: "}, {', 'Código: "}, {', 'Código: "}, {'),
+        ],
+    )
+    def test_strip_json_debris(self, source: str, translation: str, expected: str) -> None:
+        assert strip_json_debris(source, translation) == expected
+
+    def test_json_debris_is_stripped_from_translations(self) -> None:
+        items = good_items()
+        items[1]["text"] = items[1]["text"] + '"}, {'
+
+        assert parse_translation_output(dump(items), REQUEST) == GOOD
 
     def test_check_spans_maps_placeholder_error_to_invalid_output(self) -> None:
         spans = spans_from_text("⟦1⟧a⟦/1⟧ ⟦2/⟧")

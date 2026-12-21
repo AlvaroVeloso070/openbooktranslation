@@ -81,6 +81,7 @@ OPF_NS = "http://www.idpf.org/2007/opf"
 SVG_NS = "http://www.w3.org/2000/svg"
 XLINK_NS = "http://www.w3.org/1999/xlink"
 MATHML_NS = "http://www.w3.org/1998/Math/MathML"
+XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
 
 DEFAULT_CHARS_PER_PAGE = 1850
 """Characters per generated page (the size Kindle uses for its approximate page numbers)."""
@@ -260,6 +261,116 @@ def inspect_epub(source: Path) -> EpubInspection:
     with open_archive(source) as archive:
         pass_ = _Optimizer(archive, EreaderOptions(), "und", False, datetime.now(UTC))
         return pass_.inspect()
+
+
+_MEDIA_TYPE = re.compile(r"^[\w!#$&+^-]+/[\w!#$&+^-]+")
+_BLOCK_ALIGN = frozenset(
+    {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th", "tr", "caption", "col"}
+    | {"colgroup", "tbody", "thead", "tfoot", "hr", "legend"}
+)
+_NOT_SIZED = frozenset({"img", "canvas", "video", "iframe", "object", "embed", "input"})
+_RENAMED = {
+    "center": ("div", "text-align: center;"),
+    "big": ("span", "font-size: larger;"),
+    "tt": ("span", "font-family: monospace;"),
+    "strike": ("s", ""),
+    "font": ("span", ""),
+    "acronym": ("abbr", ""),
+}
+
+
+def _add_style(node: Element, rule: str) -> None:
+    style = (node.get("style") or "").strip()
+    node.set("style", f"{style.rstrip(';')}; {rule}" if style else rule)
+
+
+def _css_length(value: str) -> str:
+    value = value.strip()
+    return f"{value}px" if value.isdigit() else value
+
+
+def _convert_presentational(root: Element) -> None:
+    """HTML 4 presentational attributes and elements that HTML5 dropped, turned into the CSS
+    that keeps their look (Project Gutenberg books carry many of them)."""
+    for node in root.iter():
+        if not isinstance(node.tag, str) or not _is_html_element(node):
+            continue
+        name = local_name(node)
+        attrib = node.attrib
+        align = attrib.pop("align", None)
+        if align is not None:
+            value = align.lower()
+            if name in ("img", "object"):
+                if value in ("left", "right"):
+                    _add_style(node, f"float: {value};")
+                elif value in ("top", "middle", "bottom"):
+                    _add_style(node, f"vertical-align: {value};")
+            elif name == "table":
+                if value == "center":
+                    _add_style(node, "margin-left: auto; margin-right: auto;")
+                elif value in ("left", "right"):
+                    _add_style(node, f"float: {value};")
+            elif name in _BLOCK_ALIGN and value in ("left", "right", "center", "justify"):
+                _add_style(node, f"text-align: {value};")
+        valign = attrib.pop("valign", None)
+        if valign and valign.lower() in ("top", "middle", "bottom", "baseline"):
+            _add_style(node, f"vertical-align: {valign.lower()};")
+        bgcolor = attrib.pop("bgcolor", None)
+        if bgcolor:
+            _add_style(node, f"background-color: {bgcolor};")
+        if name not in _NOT_SIZED:
+            for attr in ("width", "height"):
+                value = attrib.pop(attr, None)
+                if value:
+                    _add_style(node, f"{attr}: {_css_length(value)};")
+        if attrib.pop("nowrap", None) is not None:
+            _add_style(node, "white-space: nowrap;")
+        if name == "table":
+            border = attrib.get("border")
+            if border not in (None, "", "1"):
+                if border.isdigit() and int(border) > 0:
+                    attrib["border"] = "1"
+                else:
+                    del attrib["border"]
+            spacing = attrib.pop("cellspacing", None)
+            if spacing:
+                _add_style(node, f"border-spacing: {_css_length(spacing)};")
+            for attr in ("cellpadding", "frame", "rules"):
+                attrib.pop(attr, None)
+        elif name == "img":
+            for attr in ("border", "hspace", "vspace"):
+                attrib.pop(attr, None)
+        elif name == "br":
+            clear = attrib.pop("clear", None)
+            if clear:
+                _add_style(node, f"clear: {'both' if clear.lower() == 'all' else clear.lower()};")
+        elif name in ("ul", "ol", "li", "dl"):
+            attrib.pop("compact", None)
+            parent = node.getparent()
+            if name == "ul" or (name == "li" and parent is not None and local_name(parent) == "ul"):
+                kind = attrib.pop("type", None)
+                if kind:
+                    _add_style(node, f"list-style-type: {kind.lower()};")
+        elif name == "hr":
+            for attr in ("noshade", "size"):
+                attrib.pop(attr, None)
+    for node in list(root.iter()):
+        if not isinstance(node.tag, str) or not _is_html_element(node):
+            continue
+        renamed = _RENAMED.get(local_name(node))
+        if renamed is None:
+            continue
+        is_font = local_name(node) == "font"
+        namespace = etree.QName(node).namespace
+        node.tag = f"{{{namespace}}}{renamed[0]}" if namespace else renamed[0]
+        if is_font:
+            color = node.attrib.pop("color", None)
+            for attr in ("size", "face"):
+                node.attrib.pop(attr, None)
+            if color:
+                _add_style(node, f"color: {color};")
+        if renamed[1]:
+            _add_style(node, renamed[1])
 
 
 def _xhtml(tag: str) -> str:
@@ -520,7 +631,11 @@ class _Optimizer:
             if path not in self.package.names or path in self.docs:
                 continue
             data = self.archive.read(path)
-            self.docs[path] = _Doc(path, parse_document(data, name=path), data)
+            doc = _Doc(path, parse_document(data, name=path), data)
+            self.docs[path] = doc
+            if media_type == "text/html" and not doc.parsed.is_html:
+                # Well-formed XHTML declared as HTML: EPUB wants a fallback for ``text/html``.
+                item.set("media-type", "application/xhtml+xml")
         self.nav_path = self.package.nav_path if self.epub3 else None
 
     def _load_ncx(self) -> None:
@@ -543,10 +658,19 @@ class _Optimizer:
         self.report.upgraded_from_epub2 = True
         self.opf.set("version", "3.0")
         metadata = self._metadata()
+        # EPUB 3 allows one dc:date: the publication date.
+        dates = self._dc("date")
+        kept = next((d for d in dates if d.get(f"{{{OPF_NS}}}event") == "publication"), None)
+        for date in dates:
+            if date is not (kept if kept is not None else dates[0]):
+                _remove(date, keep_space=False)
         refines: list[tuple[str, str, str]] = []
         for node in list(metadata):
             if not isinstance(node.tag, str):
                 continue
+            for name in list(node.attrib):
+                if name.startswith(f"{{{XSI_NS}}}"):
+                    del node.attrib[name]
             role = node.attrib.pop(f"{{{OPF_NS}}}role", None)
             file_as = node.attrib.pop(f"{{{OPF_NS}}}file-as", None)
             for name in list(node.attrib):
@@ -570,6 +694,43 @@ class _Optimizer:
                 continue
             doc.parsed.prolog = _DOCTYPE.sub(b"<!DOCTYPE html>", doc.parsed.prolog, count=1)
             self._fix_named_anchors(doc)
+            self._fix_obsolete_markup(doc)
+
+    def _fix_obsolete_markup(self, doc: _Doc) -> None:
+        """XHTML 1.1 markup that HTML5 (EPUB 3) rejects, as real EPUB 2 books carry it."""
+        root = doc.parsed.root
+        for meta in root.iter(_xhtml("meta")):
+            if (meta.get("http-equiv") or "").lower() == "content-type":
+                meta.set("content", "text/html; charset=utf-8")
+            value = meta.attrib.pop("value", None)
+            if value is not None and meta.get("content") is None:
+                meta.set("content", value)
+            if (meta.get("name") is not None or meta.get("http-equiv") is not None) and meta.get(
+                "content"
+            ) is None:
+                meta.set("content", "")
+        for title in root.iter(_xhtml("title")):
+            if normalize_ws("".join(title.itertext())):
+                continue
+            heading = next(
+                (
+                    text
+                    for name in ("h1", "h2", "h3")
+                    for node in root.iter(_xhtml(name))
+                    if (text := normalize_ws("".join(node.itertext())))
+                ),
+                None,
+            )
+            for child in list(title):
+                title.remove(child)
+            title.text = heading or self._book_title() or posixpath.basename(doc.path)
+        for anchor in root.iter(_xhtml("a")):
+            kind = anchor.get("type")
+            if kind is not None and not _MEDIA_TYPE.match(kind):
+                del anchor.attrib["type"]
+        for table in root.iter(_xhtml("table")):
+            table.attrib.pop("summary", None)
+        _convert_presentational(root)
 
     @staticmethod
     def _fix_named_anchors(doc: _Doc) -> None:
@@ -1253,9 +1414,15 @@ class _Optimizer:
         of a block (and the block reads back unchanged). Where the content model allows no
         ``span`` between blocks (lists, tables, definition lists; in XHTML 1.1 everything but
         flow containers), and when ``block`` is the body, the marker becomes the block's first
-        child instead."""
+        child instead. In a ``nav`` (a contents page in the spine) it goes inside the label:
+        a navigation holds only a heading and a list, whose items start with a link."""
         parent = block.getparent()
-        if parent is None or is_body:
+        if any(local_name(node) == "nav" for node in block.iterancestors()):
+            inside = True
+            if local_name(block) == "li":
+                label = next((n for n in block if local_name(n) in ("a", "span")), None)
+                block = block if label is None else label
+        elif parent is None or is_body:
             inside = True
         elif self.epub3:
             inside = local_name(parent) in NO_PHRASING_CHILDREN

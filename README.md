@@ -2,6 +2,8 @@
 
 > Read any book in your own language. Translate whole books on your own computer, with an AI you already use or a free model that runs offline.
 
+**Website:** [openbooktranslation.app](https://openbooktranslation.app) (in English, Portuguese and Spanish)
+
 OpenBookTranslation is a free, open-source app for people who want to **read** a book that was never translated into their language, or whose translation they cannot find. You add an EPUB, Word, PDF, text or Markdown book; it translates the whole book, keeps its layout (chapters, styles, images, footnotes, table of contents), and gives you back a file ready for your e-reader: an EPUB for Kindle, Kobo or any reading app, a PDF, or a bilingual edition with the original next to the translation.
 
 The translation is done by an AI you choose:
@@ -178,6 +180,14 @@ Pipeline: **ingest → normalize → (analyze) → chunk → translate → (revi
 ## Please translate responsibly
 
 Translate books you have the right to translate: public-domain works, your own texts, or books for personal use where your local law allows it. Do not use this tool to distribute copyrighted translations. DRM-protected files are not supported.
+
+## Support the project
+
+OpenBookTranslation is free, and always will be. It is built in the open; if it brought you a book you could not read before, a coffee helps keep it going.
+
+[![Buy me a coffee](https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=&slug=veloso.dev&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff)](https://buymeacoffee.com/veloso.dev)
+
+Other ways to help: star the project, [report a problem](https://github.com/AlvaroVeloso070/openbooktranslation/issues), or translate a public-domain classic and share how it went.
 
 ## License
 

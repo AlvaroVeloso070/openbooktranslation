@@ -27,7 +27,7 @@ const engine = (overrides: Partial<EngineOut> = {}): EngineOut => ({
   display_name: 'Anthropic API',
   subscription_based: false,
   setup_hint: '',
-  capabilities: { structured_output: true, reports_usage: true, supports_effort: true, subscription_based: false },
+  capabilities: { structured_output: true, reports_usage: true, supports_effort: true, subscription_based: false, review_scope: 'findings' },
   ...overrides,
 })
 

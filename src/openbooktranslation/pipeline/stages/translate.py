@@ -5,7 +5,10 @@ For each chunk:
 1. ``mark_in_progress`` (blocks that were edited or translated meanwhile are left out);
 2. render the system prompt (glossary filtered to the chunk), gather the continuity context
    and call ``engine.translate``; pairs of placeholders that wrap the same content
-   (``⟦1⟧⟦2⟧x⟦/2⟧⟦/1⟧``) are sent folded into one and unfolded in the answer;
+   (``⟦1⟧⟦2⟧x⟦/2⟧⟦/1⟧``) are sent folded into one and unfolded in the answer, and void
+   placeholders that show nothing (page markers, link targets:
+   :func:`~openbooktranslation.placeholders.invisible_voids`) are not sent at all but put
+   back into the answer at about the same place (a small model tends to drop them);
 3. check every translation against the block's stored placeholder spans;
 4. on success, ``save_translations`` and ``record_usage``;
 5. on :class:`InvalidOutput`, save the blocks whose answers were valid, then retry the others
@@ -14,6 +17,10 @@ For each chunk:
 6. :class:`RateLimited` and :class:`AuthRequired` propagate (the job manager pauses the job);
    any other :class:`EngineError` (including :class:`ContentRefused`) marks the blocks
    ``failed`` and the job goes on.
+
+:meth:`TranslateStage.draft` sends one block the same way (steps 2 and 3, with the retries of
+step 5) without claiming or saving it: the review's repair (E18-3) decides whether the new
+translation replaces the old one.
 """
 
 from __future__ import annotations
@@ -37,9 +44,18 @@ from openbooktranslation.pipeline.chunker import Chunk, build_context
 from openbooktranslation.pipeline.config import PipelineConfig
 from openbooktranslation.pipeline.events import EventType
 from openbooktranslation.pipeline.glossary import GlossaryEntry
+from openbooktranslation.pipeline.postprocess import normalize_translation
 from openbooktranslation.pipeline.prompts import filter_glossary, render_translate_system
 from openbooktranslation.pipeline.similar import SimilarPassages
-from openbooktranslation.placeholders import NestedMap, collapse_nested, expand_nested
+from openbooktranslation.placeholders import (
+    Lifted,
+    NestedMap,
+    collapse_nested,
+    expand_nested,
+    invisible_voids,
+    lift_voids,
+    restore_voids,
+)
 from openbooktranslation.storage.errors import InvalidTransition
 from openbooktranslation.storage.repository import BlockRecord, Repository
 
@@ -58,6 +74,15 @@ def _feedback(error: InvalidOutput) -> str:
     if len(details) > _MAX_FEEDBACK_DETAILS:
         details = details[:_MAX_FEEDBACK_DETAILS] + "…"
     return f"{error.reason.value}: {details}"
+
+
+@dataclass(frozen=True)
+class Draft:
+    """A translation of one block that was not saved (:meth:`TranslateStage.draft`)."""
+
+    text: str
+    engine: str
+    model: str | None
 
 
 @dataclass
@@ -113,22 +138,69 @@ class TranslateStage:
         if error is None:
             return outcome
         if len(blocks) > 1:
-            middle = len(blocks) // 2
             logger.info(
                 "chunk %s..%s: invalid output after %d attempts; retrying as two halves",
                 blocks[0].id,
                 blocks[-1].id,
                 1 + retries,
             )
-            for half in (blocks[:middle], blocks[middle:]):
-                half_error, rest = await self._attempt(
-                    half, outcome, attempts=1, feedback=_feedback(error)
-                )
-                if half_error is not None:
-                    await self._fail(rest, half_error, outcome)
+            await self._halves(blocks, error, outcome)
             return outcome
         await self._fail(blocks, error, outcome)
         return outcome
+
+    async def draft(self, block: BlockRecord) -> Draft | None:
+        """Translate ``block`` again, alone, without touching its state or text: the same
+        request and checks as :meth:`run_chunk` (its reviewer note included), up to
+        ``1 + max_retries`` attempts. ``None`` when every answer was invalid or the engine
+        failed; :class:`RateLimited` and :class:`AuthRequired` propagate. The usage is
+        recorded. The review's repair (E18-3) decides whether to keep the result."""
+        attempts = 1 + self.config.stages.translate.max_retries
+        feedback: str | None = None
+        for attempt in range(1, attempts + 1):
+            try:
+                result = await self._call([block], ChunkOutcome(), feedback)
+            except InvalidOutput as exc:
+                logger.info(
+                    "retranslation of %s: invalid output (attempt %d/%d): %s",
+                    block.id,
+                    attempt,
+                    attempts,
+                    exc.reason.value,
+                )
+                feedback = _feedback(exc)
+                continue
+            except (RateLimited, AuthRequired):
+                raise
+            except EngineError as exc:
+                logger.warning("retranslation of %s failed: %s", block.id, exc.message)
+                return None
+            model = result.model or self.config.engine.model
+            if result.usage is not None:
+                await self.repo.record_usage(self.job_id, self.engine.id, model, result.usage)
+            return Draft(result.translations[block.id], self.engine.id, model)
+        return None
+
+    async def _halves(
+        self, blocks: list[BlockRecord], error: InvalidOutput, outcome: ChunkOutcome
+    ) -> None:
+        """One attempt per half of ``blocks``. A half whose answer is still truncated is
+        split again, down to single blocks (a chunk of many short blocks, such as a book's
+        notes, can exceed the model's output limit); any other failure fails the half."""
+        middle = len(blocks) // 2
+        for half in (blocks[:middle], blocks[middle:]):
+            half_error, rest = await self._attempt(
+                half, outcome, attempts=1, feedback=_feedback(error)
+            )
+            if half_error is None:
+                continue
+            if half_error.reason is InvalidOutputReason.TRUNCATED and len(rest) > 1:
+                logger.info(
+                    "%s..%s: still truncated; retrying as two halves", rest[0].id, rest[-1].id
+                )
+                await self._halves(rest, half_error, outcome)
+            else:
+                await self._fail(rest, half_error, outcome)
 
     # ------------------------------------------------------------ steps
 
@@ -217,9 +289,17 @@ class TranslateStage:
             style_notes=self.config.stages.analyze.style_notes,
             glossary=filter_glossary(self.glossary, texts),
             similar_passages=bool(similar),
+            dialogue=self.config.stages.analyze.dialogue,
+            source_dialogue=self.config.stages.analyze.source_dialogue,
         )
         context = similar + context
-        folded = {block.id: collapse_nested(block.source) for block in blocks}
+        # Placeholders that show nothing (page markers, link targets) are not sent: a model
+        # tends to drop them, and the block would fail. They are put back in the answer.
+        lifted: dict[str, Lifted] = {}
+        folded: dict[str, tuple[str, NestedMap]] = {}
+        for block in blocks:
+            text, lifted[block.id] = lift_voids(block.source, invisible_voids(block.spans))
+            folded[block.id] = collapse_nested(text)
         request = TranslationRequest(
             system=system,
             context=[
@@ -240,9 +320,9 @@ class TranslateStage:
         except InvalidOutput as exc:
             if not exc.valid:
                 raise
-            good, _ = self._checked(blocks, exc.valid, folded)
+            good, _ = self._checked(blocks, exc.valid, folded, lifted)
             raise InvalidOutput(exc.reason, exc.details, valid=good) from exc
-        good, problems = self._checked(blocks, result.translations, folded)
+        good, problems = self._checked(blocks, result.translations, folded, lifted)
         if problems:
             missing = any(block.id not in result.translations for block in blocks)
             reason = InvalidOutputReason.PLACEHOLDERS
@@ -251,14 +331,16 @@ class TranslateStage:
             raise InvalidOutput(reason, " | ".join(problems[:3]), valid=good)
         return result.model_copy(update={"translations": good})
 
-    @staticmethod
     def _checked(
+        self,
         blocks: Sequence[BlockRecord],
         translations: Mapping[str, str],
         folded: Mapping[str, tuple[str, NestedMap]],
+        lifted: Mapping[str, Lifted],
     ) -> tuple[dict[str, str], list[str]]:
-        """The answers that keep their block's spans (unfolded), and the problems of the
-        others."""
+        """The answers that keep their block's spans (unfolded, with the lifted placeholders
+        back, and the mechanical slips fixed by :func:`~openbooktranslation.pipeline.postprocess.
+        normalize_translation`), and the problems of the others."""
         good: dict[str, str] = {}
         problems: list[str] = []
         for block in blocks:
@@ -266,7 +348,13 @@ class TranslateStage:
             if text is None:
                 problems.append(f"missing id: {block.id}")
                 continue
-            text = expand_nested(text, folded[block.id][1])
+            text = restore_voids(expand_nested(text, folded[block.id][1]), lifted[block.id])
+            text = normalize_translation(
+                block.source,
+                text,
+                dialogue=self.config.stages.analyze.dialogue,
+                target_language=self.config.target_language,
+            )
             try:
                 check_spans(block.id, text, block.spans)
             except InvalidOutput as exc:

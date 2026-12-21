@@ -83,7 +83,7 @@ The first time the app opens, a short **setup assistant** gets one engine ready.
 2. **Which AI do you already use?** Pick a card: *Claude Pro or Max* (your Claude subscription), *ChatGPT* (the Codex CLI), *A Google account* (the Gemini CLI), *Free and offline* (Ollama) or *An Anthropic API key*. Each card shows whether that engine already works on this computer; one that is **Ready** is selected for you.
 3. **Install** (only when its tool is missing): the exact command, who publishes it and the page that documents it. Nothing runs until you click **Install**; then you see the installer's output as it runs, with **Cancel install**. Installers that need your password open in a terminal window instead, where you answer them yourself.
 4. **Sign in** (only when it is not ready yet): **Open sign-in window** opens the vendor's own sign-in in a terminal window (for Claude, type `/login` there). The assistant says "Waiting for you to sign in…" and checks every 5 seconds, for up to 10 minutes, until the engine is ready; **Check again** checks at once. For an API key, this step is the key field; for Ollama, it downloads a first model.
-5. **Also check the meaning?** (only when you picked an engine): where the embedding model of the [meaning checks](#meaning-checks-with-embeddings-optional) runs. Choose *In the app* (recommended, about 130 MB, selected for you when its add-on is installed), *In Ollama*, or *Not now*. The model can be downloaded right there. Choosing one also turns on the free checks for new books.
+5. **Also check the meaning?** (only when you picked an engine): where the embedding model of the [meaning checks](#meaning-checks-with-embeddings-optional) runs. Choose *In the app* (recommended, about 130 MB, selected for you when its add-on is installed), *In Ollama*, or *Not now*. The model can be downloaded right there. Choosing one also turns on the free checks for new books. When *In the app* needs its add-on, **Install the embed add-on when I finish** (on by default) installs it as you finish the assistant: the app closes, installs it and opens again, once.
 6. **Updates**: whether the app may check for new versions by itself (see [Updates](#updates)).
 7. **Done**: the engine becomes the one new books use (unless you switch that off), and **Add a book** opens the file picker.
 
@@ -249,7 +249,7 @@ Out of the box, a built-in reader does the conversion, in seconds even for a lon
 
 It has limits: it cannot read scanned pages (it says the PDF has no text layer), tables come out as plain paragraphs, and unusual layouts may come out in the wrong order.
 
-For those, install the optional `pdf` extra, which adds [docling](https://github.com/docling-project/docling) (MIT): layout models and OCR. It is not in the default install because docling and the PyTorch library it runs on take about 1 GB:
+For those, install the optional `pdf` extra, which adds [docling](https://github.com/docling-project/docling) (MIT): layout models and OCR. It is not in the default install because docling and the PyTorch library it runs on take about 1 GB. With `OBT_PDF_READER=docling` set, a PDF import without it offers **Install add-on**, which closes the app, installs it and opens the app again. From a terminal:
 
 ```bash
 uvx --from 'openbooktranslation[pdf]' obt serve         # run it once with PDF support
@@ -307,19 +307,19 @@ The `quality` preset (**Careful**) turns these on; each one is a switch in the *
 
 - **Analyze the book first.** Before the first run, one request reads the headings and the opening of every chapter and proposes glossary entries (names, places, key terms) and **style notes** (tone, register, how characters address each other). New entries are added to the glossary, marked **From the analysis**; your own entries are never changed. The style notes are sent with every translation request; edit them as you like. The [Glossary and style](#glossary-and-style) card on the Translate screen runs it at once, so you can review the glossary before translating.
 - **Check the translation.** After each run, free checks (no engine requests) flag parts that need a look: broken formatting markers, a translation much shorter or longer than the original, text left untranslated, glossary terms not used, and stray JSON or markup. They show in Review. Detecting untranslated text by language needs the optional `qa` extra (see below); without it, only text identical to the original is flagged.
-- **Let the engine correct its translation.** Then the engine gets the flagged parts (or every part, with **Paragraphs to send: All of them**) with what the checks found, and may return corrections. A correction is kept only when its formatting is intact, and your own edits are never touched. When the engine judges a finding wrong (say, a glossary term that means something else in that passage), it marks it as fine and says why. This costs extra requests.
+- **Let the engine correct its translation.** Then the engine reads the flagged parts (or every part, with **Paragraphs to send: All of them**, which the Careful preset uses) next to the original, with what the checks found as hints, and points out real errors only: a wrong meaning, something left out or added, words left in the original language, a grammar or spelling mistake, a name that breaks the glossary. It does not rewrite a paragraph: each correction replaces a few words it quotes from the translation, with the kind of error, how serious it is and why. A correction is kept only when those words are found exactly once, the formatting stays intact, it does not bring back a word of the original, and the checks find nothing new in the result; your own edits are never touched. A paragraph the engine reports with a passage left out or left untranslated is translated again on its own, with the engine's note, and the new translation is kept only if the checks find nothing new in it; otherwise the paragraph stays as it was. When the engine judges a finding wrong (say, a glossary term that means something else in that passage), it marks it as fine and says why. The default, **Automatic**, sends every part with a local model (Ollama), where requests cost nothing and the checks miss most of a small model's mistakes, and only the flagged parts with the other engines. This costs extra requests.
 
 To detect untranslated text by language, install the app with the `qa` extra (about 300 MB, for the language models): `uvx --from 'openbooktranslation[qa]' openbooktranslation serve`, or `uv tool install 'openbooktranslation[qa]'`.
 
 #### Meaning checks with embeddings (optional)
 
-An embedding model compares the meaning of the original and the translation across languages, without engine requests. With it, the checks also flag **sentences left out of the translation, or added to it** (shown as **Meaning** in Review), so that the correction pass looks at exactly those parts. It can also send the engine the most similar passages already translated elsewhere in the book (consistent recurring phrases and voices), and let the analysis read varied passages instead of only chapter openings. None of this needs PyTorch. For every new book, turn it on in **Settings → Quality → Meaning checks**: choose **In the app** or **In Ollama**, and download the model from there, with progress. Or set it in a book's `pipeline.yaml` (or, for every new book, in `pipeline_defaults` in `settings.yaml`):
+An embedding model compares the meaning of the original and the translation across languages, without engine requests. With it, the checks also flag **sentences left out of the translation, or added to it** (shown as **Meaning** in Review), so that the correction pass looks at exactly those parts. It can also send the engine the most similar passages already translated elsewhere in the book (consistent recurring phrases and voices), and let the analysis read varied passages instead of only chapter openings. None of this needs PyTorch. For every new book, turn it on in **Settings → Quality → Meaning checks**: choose **In the app** or **In Ollama**, and download the model from there, with progress. *In the app* needs the `embed` add-on (about 155 MB): when it is missing, **Install add-on** closes the app, installs it and opens the app again (only for an app installed with the installer; otherwise add the `embed` extra the way you installed the app). Or set it in a book's `pipeline.yaml` (or, for every new book, in `pipeline_defaults` in `settings.yaml`):
 
 ```yaml
 embeddings:
   provider: ollama        # your Ollama: run `ollama pull bge-m3` once (about 1.2 GB)
-  # provider: onnx        # in the app: install `openbooktranslation[embed]`, then
-  #                       # `obt embeddings pull` (about 130 MB, downloaded once)
+  # provider: onnx        # in the app: the embed add-on (Install in Settings → Quality),
+  #                       # then `obt embeddings pull` (about 130 MB, downloaded once)
 stages:
   translate:
     context:
@@ -329,6 +329,20 @@ stages:
 ```
 
 The meaning check runs whenever a provider is set and the checks are on; `stages.review.meaning.min_similarity` makes it stricter or looser (each model has its own default). If the model is missing or Ollama is not running, these features are skipped and the translation goes on as usual.
+
+### Another model for the analysis and the review
+
+You can translate with one engine and have another read the book first or check the result. In `pipeline.yaml` (or in the app settings under `pipeline_defaults`), give a stage its own engine; `model` and `effort` are optional (without them: that engine's own model, and the translation's effort), and `null` (the default) means the translation engine:
+
+```yaml
+stages:
+  analyze:
+    engine: { id: claude-subscription, model: claude-haiku-4-5 }   # the analysis and the title suggestion
+  review:
+    engine: { id: ollama, model: gemma4:e4b, effort: null }        # the LLM review; fixes that need a new translation still use the translation engine
+```
+
+On the command line: `obt translate book.epub --to pt-BR --analyze-engine ollama --analyze-model gemma4:e4b --review-model claude-haiku-4-5`. A usage limit or sign-in problem of any of these engines pauses the book like the translation engine's does.
 
 ### Review
 
@@ -458,7 +472,7 @@ obt shortcuts remove
 obt uninstall                 # remove the icons and the program, keep your data (--purge: delete it too)
 ```
 
-`obt translate` options: `--engine` (`claude-subscription`, `anthropic-api`, `codex-cli`, `gemini-cli`, `ollama` or `fake`), `--model`, `--preset fast|quality` (new projects only), `--format` (`pdf` for every book, `bilingual-epub` for EPUB and PDF books, `epub` for Word books), `--out` (a file name of your own; by default the export goes to the project's `output/` as "Title - Author.epub"). With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
+`obt translate` options: `--engine` (`claude-subscription`, `anthropic-api`, `codex-cli`, `gemini-cli`, `ollama` or `fake`), `--model`, `--analyze-engine`, `--analyze-model`, `--review-engine`, `--review-model` (translate with one model and analyze or review with another; a model without an engine means the same engine as before, another model; all are saved in `pipeline.yaml`), `--preset fast|quality` (new projects only), `--format` (`pdf` for every book, `bilingual-epub` for EPUB and PDF books, `epub` for Word books), `--out` (a file name of your own; by default the export goes to the project's `output/` as "Title - Author.epub"). With the analysis and the checks on in `pipeline.yaml` (the `quality` preset), `obt translate` runs them too. `obt analyze` exits like `obt translate` on a usage limit (`75`) or a sign-in problem (`77`). `obt --help` and `obt <command> --help` list everything.
 
 Exit codes of `obt translate`, for scripts:
 

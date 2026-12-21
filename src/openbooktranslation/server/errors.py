@@ -65,6 +65,9 @@ class ErrorInfo(BaseModel):
     """For ``rate_limited``: when the engine said it can be used again (ISO 8601), if known."""
     hint: str | None = None
     """What the user can do about it (e.g. how to sign in), when there is something."""
+    addon: str | None = None
+    """For ``missing_extra``: the add-on that would fix it (``pdf``, ``embed``); the UI offers
+    to install it (``POST /api/system/addons/{name}/install``)."""
 
 
 class ErrorResponse(BaseModel):
@@ -165,6 +168,8 @@ async def _domain_error(_request: Request, exc: Exception) -> JSONResponse:
         if isinstance(exc, cls):
             if status >= 500:
                 logger.error("%s: %s", code, exc)
+            if isinstance(exc, MissingExtraError):
+                return error_response(status, code, str(exc), addon=exc.extra)
             return error_response(status, code, str(exc))
     raise exc  # pragma: no cover - only registered for the classes above
 

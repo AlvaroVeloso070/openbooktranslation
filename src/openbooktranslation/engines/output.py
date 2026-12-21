@@ -6,7 +6,8 @@ same things with the same :class:`~openbooktranslation.engines.errors.InvalidOut
 
 Placeholder checks delegate to :func:`openbooktranslation.placeholders.validate` (E01). The
 engine only sees block texts, so the expected placeholders are read from the source text, and
-placeholders the source does not have are dropped first (:func:`drop_unknown_placeholders`).
+placeholders the source does not have are dropped first (:func:`drop_unknown_placeholders`),
+as is JSON syntax a model left at the end of a text (:func:`strip_json_debris`).
 When only some blocks break their placeholders, the :class:`InvalidOutput` carries the valid
 ones (``valid``). The pipeline re-checks each translation against the block's stored spans
 before saving it (:func:`check_spans`), mapping
@@ -84,6 +85,25 @@ def drop_unknown_placeholders(source: str, translation: str) -> str:
     return placeholders.render(kept)
 
 
+_DEBRIS_RE = re.compile(r'(")?\s*\}\s*(?:,\s*\{|\]\s*\})\s*"?\s*$')
+"""JSON syntax left at the end of a text: ``…"}, {`` (the model began the next item inside
+this one) or ``…"}]}`` (it closed the whole answer inside it)."""
+
+
+def strip_json_debris(source: str, translation: str) -> str:
+    """``translation`` without the JSON syntax a model left at its end (``"}, {``), unless
+    the source ends that way too. The ``"`` before the brace stays when it closes a quotation
+    of the text (the rest of the text has an odd number of ``"``); otherwise it was the JSON
+    string's own closing quote."""
+    match = _DEBRIS_RE.search(translation)
+    if match is None or _DEBRIS_RE.search(source):
+        return translation
+    text = translation[: match.start()].rstrip()
+    if match.group(1) and text.count('"') % 2 == 1:
+        text += '"'
+    return text
+
+
 def check_spans(block_id: str, translation: str, spans: Sequence[InlineSpan]) -> None:
     """Check ``translation`` against a block's stored spans; raises :class:`InvalidOutput`
     (``placeholders``) when :func:`placeholders.parse` rejects it."""
@@ -134,7 +154,8 @@ def validate_translation_payload(data: Any, request: TranslationRequest) -> dict
     Returns block id → text. Raises :class:`InvalidOutput` with a precise reason when the
     shape is wrong, ids differ from the request (duplicate, missing, extra) or a translation
     breaks placeholders (then ``valid`` holds the blocks that kept theirs). Placeholders the
-    source does not have are removed, not rejected.
+    source does not have are removed, not rejected, and so is JSON syntax left at the end of
+    a text (:func:`strip_json_debris`).
     """
     if not isinstance(data, dict) or "translations" not in data:
         raise InvalidOutput(
@@ -177,7 +198,8 @@ def validate_translation_payload(data: Any, request: TranslationRequest) -> dict
     valid: dict[str, str] = {}  # in request order
     problems: list[str] = []
     for block in request.blocks:
-        text = drop_unknown_placeholders(block.text, translations[block.id])
+        text = strip_json_debris(block.text, translations[block.id])
+        text = drop_unknown_placeholders(block.text, text)
         problem = check_placeholders(block.text, text)
         if problem is None:
             valid[block.id] = text

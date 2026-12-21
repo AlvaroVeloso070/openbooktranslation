@@ -105,6 +105,10 @@ class EngineCapabilities(BaseModel):
     """Split the book analysis into calls of about this many sample tokens (small local models
     find more terms in shorter prompts); ``None``: one call. ``stages.analyze.batch_tokens``
     overrides it."""
+    review_scope: Literal["findings", "all"] = "findings"
+    """The blocks the LLM review pass sends when ``stages.review.llm_scope`` is ``auto``:
+    those with QA findings, or every translated block. ``all`` for local models, which cost
+    nothing per request and whose translations have errors the checks rarely see."""
 
 
 class HealthStatus(StrEnum):

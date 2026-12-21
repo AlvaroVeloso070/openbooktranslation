@@ -39,11 +39,14 @@ interface ReviewState {
   /** Blocks being translated again. */
   busy: Record<string, boolean>
   generation: number
+  /** In "Needs attention" and "Corrected", show what the review pass changed in every corrected paragraph. */
+  showChanges: boolean
 
   /** Start over for a book. */
   open: (slug: string) => void
   setFilter: (filter: ReviewFilter) => void
   setQuery: (query: string) => void
+  setShowChanges: (show: boolean) => void
   /** Load the next page of a chapter (or wait for the one on its way; nothing once complete). */
   loadMore: (idx: number) => Promise<void>
   /** Load the rest of these chapters, one page after another, while a search is on. */
@@ -109,9 +112,10 @@ export const useReviewStore = create<ReviewState>()((set, get) => {
     issues: null,
     busy: {},
     generation: 0,
+    showChanges: true,
 
     open: (slug) => {
-      set((s) => ({ slug, filter: 'all', query: '', chapters: {}, issues: null, busy: {}, generation: s.generation + 1 }))
+      set((s) => ({ slug, filter: 'all', query: '', chapters: {}, issues: null, busy: {}, generation: s.generation + 1, showChanges: true }))
       void get().loadIssues()
     },
 
@@ -121,6 +125,8 @@ export const useReviewStore = create<ReviewState>()((set, get) => {
     },
 
     setQuery: (query) => set({ query }),
+
+    setShowChanges: (showChanges) => set({ showChanges }),
 
     loadMore: (idx) => {
       const { slug, filter, generation } = get()

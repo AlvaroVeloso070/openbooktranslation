@@ -24,9 +24,10 @@ fake engine::
 
 The quality stages (E07) ask for JSON: the analyze stage gets ``analysis`` (no terms and no
 style notes by default) and the LLM review pass corrects every block it is sent by appending
-``review_suffix`` to its translation (no corrections without it). A block sent with a finding
-of a check listed in ``review_false_alarms`` is kept as it is instead, and those findings are
-reported as false alarms.
+``review_suffix`` to its translation (no corrections without it): one span edit (E18-3) whose
+quote is the shortest end of the translation that occurs only once in it. A block sent with a
+finding of a check listed in ``review_false_alarms`` is kept as it is instead, and those
+findings are reported as false alarms.
 
 The import (and a job, when the import got none) also asks for the book's title and authors in
 the target language (E16): the answer is ``book_metadata`` (none by default, so the library
@@ -63,6 +64,7 @@ from openbooktranslation.engines.errors import (
 from openbooktranslation.engines.fake import FakeEngine
 from openbooktranslation.engines.output import validate_json_payload
 from openbooktranslation.pipeline.config import PipelineConfig
+from openbooktranslation.pipeline.edits import count_occurrences
 from openbooktranslation.pipeline.stages.analyze import AnalysisResult
 from openbooktranslation.pipeline.stages.metadata import BookMetadataResult
 from openbooktranslation.pipeline.stages.review import ReviewResult
@@ -171,7 +173,7 @@ class ScriptedFakeEngine(FakeEngine):
             payload = self._analysis.model_dump()
         elif schema is ReviewResult:
             blocks: list[dict[str, Any]] = json.loads(user)["blocks"]
-            payload = {"translations": [r for b in blocks if (r := self._review(b)) is not None]}
+            payload = {"blocks": [r for b in blocks if (r := self._review(b)) is not None]}
         else:
             return await super().complete_json(system, user, schema, model=model, effort=effort)
         self.json_calls.append((system, user))
@@ -185,12 +187,30 @@ class ScriptedFakeEngine(FakeEngine):
         if alarms:
             return {
                 "id": block["id"],
-                "text": block["translation"],
+                "edits": [],
                 "false_alarms": [{"check": c, "reason": "Scripted false alarm."} for c in alarms],
             }
         if self._review_suffix is None:
             return None
-        return {"id": block["id"], "text": block["translation"] + self._review_suffix}
+        quote = unique_tail(block["translation"])
+        edit = {
+            "quote": quote,
+            "fix": quote + self._review_suffix,
+            "category": "grammar",
+            "severity": "minor",
+            "reason": "Scripted correction.",
+        }
+        return {"id": block["id"], "edits": [edit], "false_alarms": []}
+
+
+def unique_tail(text: str, shortest: int = 12) -> str:
+    """The shortest end of ``text`` (at least ``shortest`` characters, or all of it) that
+    occurs only once in it."""
+    for size in range(min(shortest, len(text)), len(text)):
+        tail = text[-size:]
+        if count_occurrences(text, tail) == 1:
+            return tail
+    return text  # the whole text occurs once
 
 
 class FakeEngineFactory:

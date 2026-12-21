@@ -85,7 +85,7 @@ export function Alert({ children, tone = 'danger' }: { children: ReactNode; tone
       )}
     >
       <AlertCircle className={cn('mt-0.5 size-4 shrink-0', tone === 'danger' ? 'text-destructive' : tone === 'warn' ? 'text-warn' : 'text-muted-foreground')} />
-      <div className="min-w-0">{children}</div>
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   )
 }

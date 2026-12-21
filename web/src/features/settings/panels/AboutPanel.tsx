@@ -1,4 +1,4 @@
-import { BookOpenCheck, Loader2, RefreshCw } from 'lucide-react'
+import { BookOpenCheck, Coffee, Loader2, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
@@ -152,6 +152,10 @@ function Updates() {
   )
 }
 
+const WEBSITE = 'https://openbooktranslation.app'
+const SOURCE = 'https://github.com/AlvaroVeloso070/openbooktranslation'
+const SUPPORT = 'https://buymeacoffee.com/veloso.dev'
+
 export function AboutPanel() {
   const a = useT().settings.about
   const health = useServer((s) => s.health)
@@ -173,13 +177,24 @@ export function AboutPanel() {
         <Updates />
       </section>
       <p className="mt-6 max-w-sm text-[0.88rem] leading-relaxed text-muted-foreground">{a.blurb}</p>
+      <div className="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-1 text-[0.88rem]">
+        <a href={WEBSITE} target="_blank" rel="noreferrer" className="text-primary underline-offset-4 hover:underline">
+          {a.website}
+        </a>
+        <a href={SOURCE} target="_blank" rel="noreferrer" className="text-primary underline-offset-4 hover:underline">
+          {a.sourceCode}
+        </a>
+      </div>
+      <p className="mt-6 max-w-sm text-[0.85rem] leading-relaxed text-muted-foreground">{a.supportNote}</p>
+      {/* A plain link styled as Buy Me a Coffee's button: the app loads nothing from third parties. */}
       <a
-        href="https://github.com/AlvaroVeloso070/openbooktranslation"
+        href={SUPPORT}
         target="_blank"
         rel="noreferrer"
-        className="mt-4 text-[0.88rem] text-primary underline-offset-4 hover:underline"
+        className="mt-3 inline-flex h-10 items-center gap-2 rounded-lg border border-black bg-[#FFDD00] px-4 text-[0.95rem] font-semibold text-black shadow-sm transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       >
-        {a.sourceCode}
+        <Coffee className="size-4" strokeWidth={2} aria-hidden="true" />
+        {a.support}
       </a>
     </div>
   )
